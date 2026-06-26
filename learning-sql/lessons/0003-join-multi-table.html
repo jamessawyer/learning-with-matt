@@ -1,0 +1,453 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 03 — 多表关联 JOIN</title>
+  <link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+
+<h1>Lesson 03 — 多表关联 JOIN</h1>
+<div class="lesson-meta">
+  <span>📅 预计 30 分钟</span>
+  <span>🎯 核心概念 + 可视化理解 + 实战</span>
+  <span>前置：<a href="0002-aggregate-functions-and-group-by.html">Lesson 02</a></span>
+</div>
+
+<h2>一、为什么需要 JOIN</h2>
+
+<p>在真实项目中，数据不会全挤在一张表里。就像前端项目会把代码拆成多个组件文件一样，数据库也会把数据拆成多张表——这叫做<strong>数据库规范化</strong>。</p>
+
+<p>比如一个电商系统，通常会有这些表：</p>
+
+<pre><code>users          <span class="cmt">-- 用户信息（id, name, email, city）</span>
+orders         <span class="cmt">-- 订单信息（id, user_id, product_id, amount, order_date）</span>
+products       <span class="cmt">-- 商品信息（id, name, category, price）</span></code></pre>
+
+<p>当你要查询「张三买了什么商品」时，需要从 users 表找到张三，通过 orders 表的 user_id 找到他的订单，再通过 product_id 找到他买的商品。<strong>JOIN 就是把这种跨表关系连接起来的工具</strong>。</p>
+
+<div class="callout callout-analogy">
+  <p>JOIN 就像 React 中的「组件组合」——父组件通过 props（外键）把数据传给子组件。JOIN 通过外键（Foreign Key）把两张表的相关数据拼在一起，就像组件通过 ID 关联一样。</p>
+</div>
+
+<h2>二、理解表之间的关系</h2>
+
+<p>在写 JOIN 之前，先理解表之间是怎么连接的。核心概念是<strong>主键</strong>和<strong>外键</strong>：</p>
+
+<pre><code><span class="cmt">-- users 表</span>
+┌─────────┬──────────┬─────────────────┬────────┐
+│ id (PK) │ name     │ email           │ city   │
+├─────────┼──────────┼─────────────────┼────────┤
+│    1    │ 张三     │ zhang@mail.com  │ 上海   │
+│    2    │ 李四     │ li@mail.com     │ 北京   │
+│    3    │ 王五     │ wang@mail.com   │ 深圳   │
+└─────────┴──────────┴─────────────────┴────────┘
+
+<span class="cmt">-- orders 表</span>
+┌─────────┬──────────────┬──────────────┬────────┬────────────┐
+│ id (PK) │ user_id (FK) │ product_id   │ amount │ order_date │
+├─────────┼──────────────┼──────────────┼────────┼────────────┤
+│  101    │      1       │    201       │  299   │ 2026-06-01 │
+│  102    │      1       │    203       │  59    │ 2026-06-10 │
+│  103    │      2       │    201       │  299   │ 2026-06-15 │
+└─────────┴──────────────┴──────────────┴────────┴────────────┘
+
+<span class="cmt">-- products 表</span>
+┌─────────┬──────────────┬──────────┬────────┐
+│ id (PK) │ name         │ category │ price  │
+├─────────┼──────────────┼──────────┼────────┤
+│   201   │ 机械键盘     │ 电子产品 │  299   │
+│   202   │ 无线鼠标     │ 电子产品 │   79   │
+│   203   │ 编程书籍     │ 图书     │   59   │
+└─────────┴──────────────┴──────────┴────────┘</code></pre>
+
+<div class="callout callout-tip">
+  <p><strong>PK</strong> = Primary Key（主键，唯一标识每一行）<br>
+  <strong>FK</strong> = Foreign Key（外键，指向另一张表的主键）<br><br>
+  <code>orders.user_id</code> 是外键，指向 <code>users.id</code>。这就是两张表的「连接点」。</p>
+</div>
+
+<h2>三、INNER JOIN：取交集</h2>
+
+<p>INNER JOIN 是最常用的 JOIN 类型。它只返回两张表中<strong>都匹配</strong>的行——数学上的「交集」。</p>
+
+<pre><code><span class="cmt">-- 查询每个用户的订单信息</span>
+<span class="kw">SELECT</span>
+  <span class="tbl">u</span>.<span class="tbl">name</span>,
+  <span class="tbl">u</span>.<span class="tbl">city</span>,
+  <span class="tbl">o</span>.<span class="tbl">amount</span>,
+  <span class="tbl">o</span>.<span class="tbl">order_date</span>
+<span class="kw">FROM</span> <span class="tbl">users</span> <span class="tbl">u</span>
+<span class="kw">INNER JOIN</span> <span class="tbl">orders</span> <span class="tbl">o</span> <span class="kw">ON</span> <span class="tbl">u</span>.<span class="tbl">id</span> <span class="op">=</span> <span class="tbl">o</span>.<span class="tbl">user_id</span>;</code></pre>
+
+<p>结果：</p>
+
+<table>
+  <thead>
+    <tr><th>name</th><th>city</th><th>amount</th><th>order_date</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>张三</td><td>上海</td><td>299</td><td>2026-06-01</td></tr>
+    <tr><td>张三</td><td>上海</td><td>59</td><td>2026-06-10</td></tr>
+    <tr><td>李四</td><td>北京</td><td>299</td><td>2026-06-15</td></tr>
+  </tbody>
+</table>
+
+<p>注意：王五没有出现在结果中——因为他没有订单。<strong>INNER JOIN 只保留两边都匹配的行。</strong></p>
+
+<h3>表别名</h3>
+
+<p>上面的查询用了表别名（<code>users u</code>、<code>orders o</code>），就像变量重命名一样，让查询更简洁。在 JOIN 查询中，表别名几乎是必须的，因为不同的表可能有同名列（比如都有 <code>id</code>），用别名可以明确指定来自哪张表。</p>
+
+<div class="callout callout-analogy">
+  <p>INNER JOIN 就像 JS 中两个数组的「内连接」：<br><br>
+  <code>users.filter(u => orders.some(o => o.user_id === u.id))</code><br>
+  <code>&nbsp;&nbsp;.flatMap(u => orders.filter(o => o.user_id === u.id).map(o => ({...u, ...o})))</code><br><br>
+  只保留在 orders 中有匹配的用户。</p>
+</div>
+
+<h2>四、LEFT JOIN：保留左表全部</h2>
+
+<p>LEFT JOIN 返回左表的<strong>所有行</strong>，即使右表没有匹配——没匹配的部分填 NULL。</p>
+
+<pre><code><span class="cmt">-- 查询所有用户及其订单（包括没下过单的用户）</span>
+<span class="kw">SELECT</span>
+  <span class="tbl">u</span>.<span class="tbl">name</span>,
+  <span class="tbl">u</span>.<span class="tbl">city</span>,
+  <span class="tbl">o</span>.<span class="tbl">amount</span>,
+  <span class="tbl">o</span>.<span class="tbl">order_date</span>
+<span class="kw">FROM</span> <span class="tbl">users</span> <span class="tbl">u</span>
+<span class="kw">LEFT JOIN</span> <span class="tbl">orders</span> <span class="tbl">o</span> <span class="kw">ON</span> <span class="tbl">u</span>.<span class="tbl">id</span> <span class="op">=</span> <span class="tbl">o</span>.<span class="tbl">user_id</span>;</code></pre>
+
+<p>结果：</p>
+
+<table>
+  <thead>
+    <tr><th>name</th><th>city</th><th>amount</th><th>order_date</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>张三</td><td>上海</td><td>299</td><td>2026-06-01</td></tr>
+    <tr><td>张三</td><td>上海</td><td>59</td><td>2026-06-10</td></tr>
+    <tr><td>李四</td><td>北京</td><td>299</td><td>2026-06-15</td></tr>
+    <tr><td><strong>王五</strong></td><td><strong>深圳</strong></td><td><strong>NULL</strong></td><td><strong>NULL</strong></td></tr>
+  </tbody>
+</table>
+
+<p>王五出现了！虽然他没有订单，但 LEFT JOIN 保留了左表（users）的全部数据，订单部分填了 NULL。</p>
+
+<h3>什么时候用 LEFT JOIN</h3>
+
+<p>LEFT JOIN 的典型场景是<strong>「我要看所有的 X，不管它有没有关联的 Y」</strong>：</p>
+
+<ul>
+  <li>所有用户，不管有没有下过单 → LEFT JOIN orders</li>
+  <li>所有商品，不管有没有被买过 → LEFT JOIN orders</li>
+  <li>所有部门，不管有没有员工 → LEFT JOIN employees</li>
+</ul>
+
+<div class="callout callout-warn">
+  <p><strong>常见错误</strong>：把 LEFT JOIN 和 INNER JOIN 搞混。如果你需要看「所有用户」，但用了 INNER JOIN，那些没有订单的用户就会被丢掉——这通常是 bug 的来源。</p>
+</div>
+
+<h2>五、RIGHT JOIN 和 FULL JOIN</h2>
+
+<p><strong>RIGHT JOIN</strong> 和 LEFT JOIN 方向相反——保留右表的全部。实际上很少用，因为你可以交换左右表的位置，用 LEFT JOIN 实现同样效果。</p>
+
+<p><strong>FULL OUTER JOIN</strong> 保留两边的全部，互相没有匹配的都填 NULL。MySQL 不支持 FULL OUTER JOIN，但可以用 UNION 模拟（后面会讲到）。</p>
+
+<pre><code><span class="cmt">-- 四种 JOIN 类型一览</span>
+
+<span class="kw">INNER JOIN</span>      <span class="cmt">→ 只取交集（两边都匹配的行）</span>
+<span class="kw">LEFT JOIN</span>       <span class="cmt">→ 左表全部 + 右表匹配部分（不匹配填 NULL）</span>
+<span class="kw">RIGHT JOIN</span>      <span class="cmt">→ 右表全部 + 左表匹配部分（很少用）</span>
+<span class="kw">CROSS JOIN</span>      <span class="cmt">→ 笛卡尔积（左表每行 × 右表每行，通常不是你要的）</span></code></pre>
+
+<div class="callout callout-tip">
+  <p><strong>日常开发中 90% 的场景只需要 INNER JOIN 和 LEFT JOIN。</strong> 先把这两种练熟。</p>
+</div>
+
+<h2>六、三表 JOIN：真正有用的查询</h2>
+
+<p>实际业务中，JOIN 两张表往往不够。让我们把 users、orders、products 三张表连起来：</p>
+
+<pre><code><span class="cmt">-- 查询：每个用户买了什么商品</span>
+<span class="kw">SELECT</span>
+  <span class="tbl">u</span>.<span class="tbl">name</span>        <span class="kw">AS</span> <span class="tbl">用户</span>,
+  <span class="tbl">p</span>.<span class="tbl">name</span>        <span class="kw">AS</span> <span class="tbl">商品</span>,
+  <span class="tbl">p</span>.<span class="tbl">category</span>    <span class="kw">AS</span> <span class="tbl">类别</span>,
+  <span class="tbl">o</span>.<span class="tbl">amount</span>      <span class="kw">AS</span> <span class="tbl">金额</span>,
+  <span class="tbl">o</span>.<span class="tbl">order_date</span>  <span class="kw">AS</span> <span class="tbl">日期</span>
+<span class="kw">FROM</span> <span class="tbl">users</span> <span class="tbl">u</span>
+<span class="kw">INNER JOIN</span> <span class="tbl">orders</span> <span class="tbl">o</span>   <span class="kw">ON</span> <span class="tbl">u</span>.<span class="tbl">id</span> <span class="op">=</span> <span class="tbl">o</span>.<span class="tbl">user_id</span>
+<span class="kw">INNER JOIN</span> <span class="tbl">products</span> <span class="tbl">p</span> <span class="kw">ON</span> <span class="tbl">o</span>.<span class="tbl">product_id</span> <span class="op">=</span> <span class="tbl">p</span>.<span class="tbl">id</span>
+<span class="kw">ORDER BY</span> <span class="tbl">o</span>.<span class="tbl">order_date</span>;</code></pre>
+
+<p>执行过程就像接力赛：</p>
+
+<pre><code>users ──(user_id)──→ orders ──(product_id)──→ products
+  u.id = o.user_id        o.product_id = p.id</code></pre>
+
+<p>结果：</p>
+
+<table>
+  <thead>
+    <tr><th>用户</th><th>商品</th><th>类别</th><th>金额</th><th>日期</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>张三</td><td>机械键盘</td><td>电子产品</td><td>299</td><td>2026-06-01</td></tr>
+    <tr><td>张三</td><td>编程书籍</td><td>图书</td><td>59</td><td>2026-06-10</td></tr>
+    <tr><td>李四</td><td>机械键盘</td><td>电子产品</td><td>299</td><td>2026-06-15</td></tr>
+  </tbody>
+</table>
+
+<h3>JOIN + 聚合：实战报表</h3>
+
+<p>把 JOIN 和上一课的 GROUP BY 结合，就能生成真正的业务报表：</p>
+
+<pre><code><span class="cmt">-- 每个用户的消费统计</span>
+<span class="kw">SELECT</span>
+  <span class="tbl">u</span>.<span class="tbl">name</span>,
+  <span class="tbl">u</span>.<span class="tbl">city</span>,
+  <span class="fn">COUNT</span>(<span class="tbl">o</span>.<span class="tbl">id</span>)        <span class="kw">AS</span> <span class="tbl">订单数</span>,
+  <span class="fn">SUM</span>(<span class="tbl">o</span>.<span class="tbl">amount</span>)      <span class="kw">AS</span> <span class="tbl">总消费</span>,
+  <span class="fn">ROUND</span>(<span class="fn">AVG</span>(<span class="tbl">o</span>.<span class="tbl">amount</span>), <span class="num">2</span>) <span class="kw">AS</span> <span class="tbl">平均客单价</span>
+<span class="kw">FROM</span> <span class="tbl">users</span> <span class="tbl">u</span>
+<span class="kw">LEFT JOIN</span> <span class="tbl">orders</span> <span class="tbl">o</span> <span class="kw">ON</span> <span class="tbl">u</span>.<span class="tbl">id</span> <span class="op">=</span> <span class="tbl">o</span>.<span class="tbl">user_id</span>
+<span class="kw">GROUP BY</span> <span class="tbl">u</span>.<span class="tbl">id</span>, <span class="tbl">u</span>.<span class="tbl">name</span>, <span class="tbl">u</span>.<span class="tbl">city</span>
+<span class="kw">ORDER BY</span> <span class="tbl">总消费</span> <span class="kw">DESC</span>;</code></pre>
+
+<table>
+  <thead>
+    <tr><th>name</th><th>city</th><th>订单数</th><th>总消费</th><th>平均客单价</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>张三</td><td>上海</td><td>2</td><td>358</td><td>179.00</td></tr>
+    <tr><td>李四</td><td>北京</td><td>1</td><td>299</td><td>299.00</td></tr>
+    <tr><td>王五</td><td>深圳</td><td>0</td><td>NULL</td><td>NULL</td></tr>
+  </tbody>
+</table>
+
+<div class="callout callout-tip">
+  <p>注意这里用了 <strong>LEFT JOIN</strong> 而不是 INNER JOIN——因为我们要看<strong>所有</strong>用户，包括没有订单的王五。如果用 INNER JOIN，王五就不会出现在结果中。</p>
+</div>
+
+<h2>七、自关联（Self JOIN）</h2>
+
+<p>有时候一张表需要和自己 JOIN。最典型的场景是<strong>员工-经理关系</strong>：</p>
+
+<pre><code><span class="cmt">-- employees 表</span>
+┌─────┬────────┬──────────────┐
+│ id  │ name   │ manager_id   │
+├─────┼────────┼──────────────┤
+│ 1   │ Alice  │ NULL         │  <span class="cmt">-- 老板，没有经理</span>
+│ 2   │ Bob    │ 1            │  <span class="cmt">-- 经理是 Alice</span>
+│ 3   │ Carol  │ 1            │  <span class="cmt">-- 经理是 Alice</span>
+│ 4   │ Dave   │ 2            │  <span class="cmt">-- 经理是 Bob</span>
+└─────┴────────┴──────────────┘</code></pre>
+
+<pre><code><span class="cmt">-- 查询每个员工及其经理的名字</span>
+<span class="kw">SELECT</span>
+  <span class="tbl">e</span>.<span class="tbl">name</span>   <span class="kw">AS</span> <span class="tbl">员工</span>,
+  <span class="tbl">m</span>.<span class="tbl">name</span>   <span class="kw">AS</span> <span class="tbl">经理</span>
+<span class="kw">FROM</span> <span class="tbl">employees</span> <span class="tbl">e</span>
+<span class="kw">LEFT JOIN</span> <span class="tbl">employees</span> <span class="tbl">m</span> <span class="kw">ON</span> <span class="tbl">e</span>.<span class="tbl">manager_id</span> <span class="op">=</span> <span class="tbl">m</span>.<span class="tbl">id</span>;</code></pre>
+
+<table>
+  <thead>
+    <tr><th>员工</th><th>经理</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Alice</td><td>NULL</td></tr>
+    <tr><td>Bob</td><td>Alice</td></tr>
+    <tr><td>Carol</td><td>Alice</td></tr>
+    <tr><td>Dave</td><td>Bob</td></tr>
+  </tbody>
+</table>
+
+<div class="callout callout-analogy">
+  <p>Self JOIN 就像在同一个组件树里，子节点引用父节点——数据在同一张表中，但通过不同的「角色」出现。用表别名（<code>e</code> 和 <code>m</code>）把同一张表当成两张表来用。</p>
+</div>
+
+<h2>八、UNION：纵向合并</h2>
+
+<p>JOIN 是横向拼接（增加列），UNION 是纵向拼接（增加行）——把两个查询结果上下叠在一起。</p>
+
+<pre><code><span class="cmt">-- 合并两个查询的结果</span>
+<span class="kw">SELECT</span> <span class="tbl">name</span>, <span class="str">'用户'</span> <span class="kw">AS</span> <span class="tbl">类型</span> <span class="kw">FROM</span> <span class="tbl">users</span> <span class="kw">WHERE</span> <span class="tbl">city</span> <span class="op">=</span> <span class="str">'上海'</span>
+<span class="kw">UNION</span>
+<span class="kw">SELECT</span> <span class="tbl">name</span>, <span class="str">'商品'</span> <span class="kw">AS</span> <span class="tbl">类型</span> <span class="kw">FROM</span> <span class="tbl">products</span> <span class="kw">WHERE</span> <span class="tbl">category</span> <span class="op">=</span> <span class="str">'电子产品'</span>;</code></pre>
+
+<p>UNION 和 UNION ALL 的区别：</p>
+
+<table>
+  <thead>
+    <tr><th></th><th>UNION</th><th>UNION ALL</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><strong>去重</strong></td><td>✅ 自动去重</td><td>❌ 保留所有行（包括重复）</td></tr>
+    <tr><td><strong>性能</strong></td><td>较慢（需要去重操作）</td><td>较快</td></tr>
+    <tr><td><strong>使用场景</strong></td><td>需要去重时</td><td>不需要去重，或确定无重复时</td></tr>
+  </tbody>
+</table>
+
+<div class="callout callout-analogy">
+  <p>UNION ≈ <code>[...arr1, ...arr2]</code> 后去重，UNION ALL ≈ <code>[...arr1, ...arr2]</code> 不去重。</p>
+</div>
+
+<h2>九、JOIN 的思考框架</h2>
+
+<p>写 JOIN 查询时，按照这个思维流程来：</p>
+
+<pre><code><span class="num">1.</span> 我要查什么？           <span class="cmt">→ 确定 SELECT 的列</span>
+<span class="num">2.</span> 数据在哪几张表里？      <span class="cmt">→ 确定 FROM 和 JOIN</span>
+<span class="num">3.</span> 表之间怎么连接？        <span class="cmt">→ 确定 ON 条件（外键关系）</span>
+<span class="num">4.</span> 需要保留哪边的全部？    <span class="cmt">→ 选 INNER JOIN 还是 LEFT JOIN</span>
+<span class="num">5.</span> 需要过滤吗？            <span class="cmt">→ WHERE（行级）/ HAVING（组级）</span>
+<span class="num">6.</span> 需要分组统计吗？        <span class="cmt">→ GROUP BY + 聚合函数</span></code></pre>
+
+<h2>十、实战练习</h2>
+
+<pre><code><span class="cmt">-- 练习 1：查询每个商品类别被哪些用户购买过</span>
+<span class="kw">SELECT DISTINCT</span>
+  <span class="tbl">p</span>.<span class="tbl">category</span>,
+  <span class="tbl">u</span>.<span class="tbl">name</span>
+<span class="kw">FROM</span> <span class="tbl">users</span> <span class="tbl">u</span>
+<span class="kw">INNER JOIN</span> <span class="tbl">orders</span> <span class="tbl">o</span>   <span class="kw">ON</span> <span class="tbl">u</span>.<span class="tbl">id</span> <span class="op">=</span> <span class="tbl">o</span>.<span class="tbl">user_id</span>
+<span class="kw">INNER JOIN</span> <span class="tbl">products</span> <span class="tbl">p</span> <span class="kw">ON</span> <span class="tbl">o</span>.<span class="tbl">product_id</span> <span class="op">=</span> <span class="tbl">p</span>.<span class="tbl">id</span>
+<span class="kw">ORDER BY</span> <span class="tbl">p</span>.<span class="tbl">category</span>;</code></pre>
+
+<pre><code><span class="cmt">-- 练习 2：找出从未被购买过的商品</span>
+<span class="kw">SELECT</span>
+  <span class="tbl">p</span>.<span class="tbl">name</span>,
+  <span class="tbl">p</span>.<span class="tbl">price</span>
+<span class="kw">FROM</span> <span class="tbl">products</span> <span class="tbl">p</span>
+<span class="kw">LEFT JOIN</span> <span class="tbl">orders</span> <span class="tbl">o</span> <span class="kw">ON</span> <span class="tbl">p</span>.<span class="tbl">id</span> <span class="op">=</span> <span class="tbl">o</span>.<span class="tbl">product_id</span>
+<span class="kw">WHERE</span> <span class="tbl">o</span>.<span class="tbl">id</span> <span class="kw">IS NULL</span>;  <span class="cmt">-- 没有匹配的订单</span></code></pre>
+
+<pre><code><span class="cmt">-- 练习 3：每个类别的销售总额</span>
+<span class="kw">SELECT</span>
+  <span class="tbl">p</span>.<span class="tbl">category</span>,
+  <span class="fn">SUM</span>(<span class="tbl">o</span>.<span class="tbl">amount</span>) <span class="kw">AS</span> <span class="tbl">total_sales</span>,
+  <span class="fn">COUNT</span>(<span class="tbl">o</span>.<span class="tbl">id</span>)   <span class="kw">AS</span> <span class="tbl">order_count</span>
+<span class="kw">FROM</span> <span class="tbl">products</span> <span class="tbl">p</span>
+<span class="kw">INNER JOIN</span> <span class="tbl">orders</span> <span class="tbl">o</span> <span class="kw">ON</span> <span class="tbl">p</span>.<span class="tbl">id</span> <span class="op">=</span> <span class="tbl">o</span>.<span class="tbl">product_id</span>
+<span class="kw">GROUP BY</span> <span class="tbl">p</span>.<span class="tbl">category</span>
+<span class="kw">ORDER BY</span> <span class="tbl">total_sales</span> <span class="kw">DESC</span>;</code></pre>
+
+<h2>🧪 知识检验（5 道题）</h2>
+
+<div class="quiz" id="quiz">
+  <div class="quiz-question" data-correct="1">
+    <p><strong>Q1.</strong> 想看「所有用户」的订单信息（包括没下过单的用户），应该用？</p>
+    <ul class="quiz-options">
+      <li data-idx="0">INNER JOIN</li>
+      <li data-idx="1">LEFT JOIN</li>
+      <li data-idx="2">RIGHT JOIN</li>
+      <li data-idx="3">CROSS JOIN</li>
+    </ul>
+    <div class="quiz-feedback correct-fb">✅ 正确！LEFT JOIN 保留左表（users）的全部行，没有订单的用户会出现，订单列为 NULL。</div>
+    <div class="quiz-feedback wrong-fb">❌ 要保留「所有用户」，需要用 LEFT JOIN——它保留左表的全部数据，右表没有匹配的填 NULL。</div>
+  </div>
+
+  <div class="quiz-question" data-correct="2">
+    <p><strong>Q2.</strong> <code>users u INNER JOIN orders o ON u.id = o.user_id</code> 中，ON 子句的作用是？</p>
+    <ul class="quiz-options">
+      <li data-idx="0">过滤结果中的行</li>
+      <li data-idx="1">限制只返回一列</li>
+      <li data-idx="2">指定两张表之间的连接条件</li>
+      <li data-idx="3">对结果排序</li>
+    </ul>
+    <div class="quiz-feedback correct-fb">✅ 正确！ON 定义两张表如何关联——哪些行应该被匹配到一起。它是 JOIN 的核心。</div>
+    <div class="quiz-feedback wrong-fb">❌ ON 子句定义的是两张表的连接条件——告诉数据库哪些行应该被匹配到一起。</div>
+  </div>
+
+  <div class="quiz-question" data-correct="0">
+    <p><strong>Q3.</strong> 查询「从未被购买过的商品」，正确的思路是？</p>
+    <ul class="quiz-options">
+      <li data-idx="0">products LEFT JOIN orders，WHERE orders.id IS NULL</li>
+      <li data-idx="1">products INNER JOIN orders，WHERE orders.id IS NULL</li>
+      <li data-idx="2">products LEFT JOIN orders，WHERE orders.id IS NOT NULL</li>
+      <li data-idx="3">products RIGHT JOIN orders，WHERE orders.id IS NULL</li>
+    </ul>
+    <div class="quiz-feedback correct-fb">✅ 正确！LEFT JOIN 保留所有商品，没有订单的商品 orders.id 为 NULL，再用 WHERE 筛出来。</div>
+    <div class="quiz-feedback wrong-fb">❌ 正确思路：LEFT JOIN 保留所有商品 → 没被买的商品 orders 列为 NULL → WHERE IS NULL 筛出来。</div>
+  </div>
+
+  <div class="quiz-question" data-correct="3">
+    <p><strong>Q4.</strong> 表 A 有 5 行，表 B 有 3 行。<code>A CROSS JOIN B</code> 的结果有多少行？</p>
+    <ul class="quiz-options">
+      <li data-idx="0">3 行</li>
+      <li data-idx="1">5 行</li>
+      <li data-idx="2">8 行</li>
+      <li data-idx="3">15 行</li>
+    </ul>
+    <div class="quiz-feedback correct-fb">✅ 正确！CROSS JOIN 是笛卡尔积，A 的每一行和 B 的每一行组合：5 × 3 = 15 行。所以它通常不是你想要的。</div>
+    <div class="quiz-feedback wrong-fb">❌ CROSS JOIN 产生笛卡尔积：A 的每一行和 B 的每一行组合，结果是 5 × 3 = 15 行。</div>
+  </div>
+
+  <div class="quiz-question" data-correct="1">
+    <p><strong>Q5.</strong> 以下哪种说法是正确的？</p>
+    <ul class="quiz-options">
+      <li data-idx="0">JOIN 和 UNION 都是横向合并（增加列）</li>
+      <li data-idx="1">JOIN 是横向合并（增加列），UNION 是纵向合并（增加行）</li>
+      <li data-idx="2">JOIN 是纵向合并（增加行），UNION 是横向合并（增加列）</li>
+      <li data-idx="3">JOIN 和 UNION 都是纵向合并（增加行）</li>
+    </ul>
+    <div class="quiz-feedback correct-fb">✅ 正确！JOIN 把两张表的列拼到一起（横向），UNION 把两个查询结果叠在一起（纵向）。</div>
+    <div class="quiz-feedback wrong-fb">❌ 记住：JOIN = 横向（把两张表的列拼起来），UNION = 纵向（把两个结果集上下叠起来）。</div>
+  </div>
+</div>
+
+<h2>📖 推荐阅读</h2>
+
+<ul>
+  <li><strong>首选</strong>：<a href="https://sqlbolt.com/lesson/sql_joins" target="_blank">SQLBolt — JOINs</a> — 浏览器内交互式学习 JOIN，有可视化图解。</li>
+  <li><strong>可视化</strong>：<a href="https://blog.codinghorror.com/a-visual-explanation-of-sql-joins/" target="_blank">A Visual Explanation of SQL Joins</a> — 经典的韦恩图解释，非常直观。</li>
+  <li><strong>练习</strong>：<a href="https://sqlzoo.net/wiki/JOIN" target="_blank">SQLZoo — JOIN</a> — 渐进式练习，从简单到三表关联。</li>
+  <li><strong>深度</strong>：<a href="https://www.oreilly.com/library/view/learning-sql-3rd/9781492057604/" target="_blank">Learning SQL, 3rd Ed.</a> 第 5 章 — 系统讲解多表查询。</li>
+</ul>
+
+<div class="callout callout-tip">
+  <p><strong>🤖 随时问我！</strong> JOIN 是 SQL 中最容易搞混的部分之一。如果你对 INNER JOIN 和 LEFT JOIN 的区别有疑问、想让我画更多的图解、或者想练习更复杂的三表 JOIN 场景，直接问我。</p>
+</div>
+
+<div class="lesson-nav">
+  <a href="0002-aggregate-functions-and-group-by.html">← 上一课：聚合与 GROUP BY</a>
+  <a href="#">下一课：子查询与 CTE →</a>
+</div>
+
+<div class="lesson-footer">
+  <p>Lesson 03 — SQL 学习系列 | 基于 MySQL 8.0 | <a href="../reference/glossary.html">术语表</a> | <a href="../reference/join-types.html">JOIN 类型速查</a></p>
+</div>
+
+<script>
+document.querySelectorAll('.quiz-question').forEach(question => {
+  const correct = parseInt(question.dataset.correct);
+  const options = question.querySelectorAll('.quiz-options li');
+  const feedbacks = question.querySelectorAll('.quiz-feedback');
+
+  options.forEach(option => {
+    option.addEventListener('click', () => {
+      if (question.classList.contains('answered')) return;
+      question.classList.add('answered');
+
+      const idx = parseInt(option.dataset.idx);
+      const isCorrect = idx === correct;
+
+      options.forEach(o => o.style.pointerEvents = 'none');
+      option.classList.add(isCorrect ? 'correct' : 'wrong');
+
+      if (!isCorrect) {
+        options[correct].classList.add('correct');
+      }
+
+      feedbacks.forEach(fb => fb.classList.remove('show'));
+      feedbacks[isCorrect ? 0 : 1].classList.add('show');
+    });
+  });
+});
+</script>
+
+</body>
+</html>

@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 05 — 窗口函数</title>
+  <link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+
+<h1>Lesson 05 — 窗口函数</h1>
+<div class="lesson-meta">
+  <span>📅 预计 30 分钟</span>
+  <span>🎯 分析查询的核心武器</span>
+  <span>前置：<a href="0004-subqueries-and-cte.html">Lesson 04</a></span>
+</div>
+
+<h2>一、聚合函数的局限</h2>
+
+<p>在前面的课程中，我们学会了用聚合函数（COUNT/SUM/AVG）配合 GROUP BY 来统计数据。但 GROUP BY 有一个明显的局限——<strong>它会把多行「压缩」成一行</strong>。</p>
+
+<pre><code><span class="cmt">-- 每个类别的平均价格</span>
+<span class="kw">SELECT</span> <span class="tbl">category</span>, <span class="fn">AVG</span>(<span class="tbl">price</span>) <span class="kw">AS</span> <span class="tbl">avg_price</span>
+<span class="kw">FROM</span> <span class="tbl">products</span>
+<span class="kw">GROUP BY</span> <span class="tbl">category</span>;</code></pre>
+
+<p>结果每个类别只有一行，你<strong>看不到</strong>每个商品的原价和均价的对比。如果你想在每一行后面都加上「该类别的均价」，GROUP BY 做不到。</p>
+
+<p>窗口函数就是为了解决这个问题——<strong>在每一行旁边显示汇总信息，同时不减少行数</strong>。</p>
+
+<div class="callout callout-analogy">
+  <p>GROUP BY 就像 <code>Array.reduce()</code>——把数组压缩成一个值。<br>
+  窗口函数就像 <code>Array.map()</code> + 在回调里访问整个数组——保留每一行，但附加全局信息。</p>
+</div>
+
+<h2>二、OVER() 语法：窗口函数的心脏</h2>
+
+<p>所有窗口函数都有一个共同的结构：<code>函数名() OVER (窗口定义)</code>。OVER 后面的括号定义了「窗口的范围」。</p>
+
+<pre><code><span class="cmt">-- 最简单的窗口：整个表作为一个窗口</span>
+<span class="kw">SELECT</span>
+  <span class="tbl">name</span>,
+  <span class="tbl">price</span>,
+  <span class="fn">AVG</span>(<span class="tbl">price</span>) <span class="kw">OVER</span> () <span class="kw">AS</span> <span class="tbl">overall_avg</span>      <span class="cmt">-- 全表均价</span>
+<span class="kw">FROM</span> <span class="tbl">products</span>;</code></pre>
+
+<p>注意：结果中<strong>每一行</strong>都保留了原始数据，同时附加了一个全表均价列。这和 GROUP BY 完全不同——GROUP BY 会把每个类别压缩成一行。</p>
+
+<h3>PARTITION BY：分窗口</h3>
+
+<p>OVER() 里加 PARTITION BY，就是按某个列分组，每个分组是一个独立的「窗口」：</p>
+
+<pre><code><span class="cmt">-- 每个商品显示自己的价格 + 同类别均价 + 与均价的差距</span>
+<span class="kw">SELECT</span>
+  <span class="tbl">name</span>,
+  <span class="tbl">category</span>,
+  <span class="tbl">price</span>,
+  <span class="fn">ROUND</span>(<span class="fn">AVG</span>(<span class="tbl">price</span>) <span class="kw">OVER</span> (<span class="kw">PARTITION BY</span> <span class="tbl">category</span>), <span class="num">2</span>) <span class="kw">AS</span> <span class="tbl">category_avg</span>,
+  <span class="tbl">price</span> <span class="op">-</span> <span class="fn">ROUND</span>(<span class="fn">AVG</span>(<span class="tbl">price</span>) <span class="kw">OVER</span> (<span class="kw">PARTITION BY</span> <span class="tbl">category</span>), <span class="num">2</span>) <span class="kw">AS</span> <span class="tbl">diff_from_avg</span>
+<span class="kw">FROM</span> <span class="tbl">products</span>
+<span class="kw">ORDER BY</span> <span class="tbl">category</span>, <span class="tbl">price</span>;</code></pre>
+
+<table>
+  <thead>
+    <tr><th>name</th><th>category</th><th>price</th><th>category_avg</th><th>diff_from_avg</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>机械键盘</td><td>电子产品</td><td>299</td><td>189.00</td><td>+110.00</td></tr>
+    <tr><td>无线鼠标</td><td>电子产品</td><td>79</td><td>189.00</td><td>-110.00</td></tr>
+    <tr><td>编程书籍</td><td>图书</td><td>59</td><td>45.50</td><td>+13.50</td></tr>
+    <tr><td>算法导论</td><td>图书</td><td>32</td><td>45.50</td><td>-13.50</td></tr>
+  </tbody>
+</table>
+
+<div class="callout callout-analogy">
+  <p>PARTITION BY 之于窗口函数，如同 GROUP BY 之于聚合函数——都是「分组计算」。但 PARTITION BY 不减少行数，GROUP BY 会。</p>
+</div>
+
+<h2>三、排名函数</h2>
+
+<p>窗口函数最强大的能力之一是<strong>排名</strong>——给每一行一个序号。三个排名函数各有特色：</p>
+
+<table>
+  <thead>
+    <tr><th>函数</th><th>行为</th><th>遇到并列</th><th>示例（分数 100, 100, 90, 80）</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>ROW_NUMBER()</code></td>
+      <td>每行一个唯一编号</td>
+      <td>随机分配不同编号</td>
+      <td>1, 2, 3, 4</td>
+    </tr>
+    <tr>
+      <td><code>RANK()</code></td>
+      <td>相同值相同排名</td>
+      <td>跳号（1, 1, 3, 4）</td>
+      <td>1, 1, 3, 4</td>
+    </tr>
+    <tr>
+      <td><code>DENSE_RANK()</code></td>
+      <td>相同值相同排名</td>
+      <td>不跳号（1, 1, 2, 3）</td>
+      <td>1, 1, 2, 3</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3>实战：按类别排名</h3>
+
+<pre><code><span class="cmt">-- 每个类别的商品按价格排名</span>
+<span class="kw">SELECT</span>
+  <span class="tbl">name</span>,
+  <span class="tbl">category</span>,
+  <span class="tbl">price</span>,
+  <span class="fn">ROW_NUMBER</span>() <span class="kw">OVER</span> (<span class="kw">PARTITION BY</span> <span class="tbl">category</span> <span class="kw">ORDER BY</span> <span class="tbl">price</span> <span class="kw">DESC</span>) <span class="kw">AS</span> <span class="tbl">row_num</span>,
+  <span class="fn">RANK</span>()       <span class="kw">OVER</span> (<span class="kw">PARTITION BY</span> <span class="tbl">category</span> <span class="kw">ORDER BY</span> <span class="tbl">price</span> <span class="kw">DESC</span>) <span class="kw">AS</span> <span class="tbl">rank_num</span>,
+  <span class="fn">DENSE_RANK</span>() <span class="kw">OVER</span> (<span class="kw">PARTITION BY</span> <span class="tbl">category</span> <span class="kw">ORDER BY</span> <span class="tbl">price</span> <span class="kw">DESC</span>) <span class="kw">AS</span> <span class="tbl">dense_num</span>
+<span class="kw">FROM</span> <span class="tbl">products</span>;</code></pre>
+
+<p>排名窗口里 <strong>ORDER BY 是必须的</strong>——不排序就没法排名。它和全局 ORDER BY 不同：这里的 ORDER BY 只决定窗口内的排名顺序，不影响最终显示的行顺序。</p>
+
+<h3>经典场景：每组取 Top N</h3>
+
+<p>这是面试和实战中最常见的窗口函数用法——「每个类别中价格最高的 3 个商品」：</p>
+
+<pre><code><span class="kw">WITH</span> <span class="tbl">ranked</span> <span class="kw">AS</span> (
+  <span class="kw">SELECT</span>
+    <span class="tbl">name</span>, <span class="tbl">category</span>, <span class="tbl">price</span>,
+    <span class="fn">ROW_NUMBER</span>() <span class="kw">OVER</span> (
+      <span class="kw">PARTITION BY</span> <span class="tbl">category</span>
+      <span class="kw">ORDER BY</span> <span class="tbl">price</span> <span class="kw">DESC</span>
+    ) <span class="kw">AS</span> <span class="tbl">rn</span>
+  <span class="kw">FROM</span> <span class="tbl">products</span>
+)
+<span class="kw">SELECT</span> <span class="tbl">name</span>, <span class="tbl">category</span>, <span class="tbl">price</span>
+<span class="kw">FROM</span> <span class="tbl">ranked</span>
+<span class="kw">WHERE</span> <span class="tbl">rn</span> <span class="op"><=</span> <span class="num">3</span>
+<span class="kw">ORDER BY</span> <span class="tbl">category</span>, <span class="tbl">rn</span>;</code></pre>
+
+<p>注意这里用了 CTE（上一课学的）配合窗口函数——先用 CTE 计算排名，再用 WHERE 筛选。这是窗口函数的标准搭配。</p>
+
+<h2>四、偏移函数：LAG 和 LEAD</h2>
+
+<p>LAG 取「前面第 N 行」的值，LEAD 取「后面第 N 行」的值。它们用于比较<strong>相邻行</strong>的数据。</p>
+
+<pre><code><span class="cmt">-- 每个月的销售额和环比变化</span>
+<span class="kw">WITH</span> <span class="tbl">monthly</span> <span class="kw">AS</span> (
+  <span class="kw">SELECT</span>
+    <span class="fn">DATE_FORMAT</span>(<span class="tbl">order_date</span>, <span class="str">'%Y-%m'</span>) <span class="kw">AS</span> <span class="tbl">month</span>,
+    <span class="fn">SUM</span>(<span class="tbl">amount</span>) <span class="kw">AS</span> <span class="tbl">revenue</span>
+  <span class="kw">FROM</span> <span class="tbl">orders</span>
+  <span class="kw">GROUP BY</span> <span class="fn">DATE_FORMAT</span>(<span class="tbl">order_date</span>, <span class="str">'%Y-%m'</span>)
+)
+<span class="kw">SELECT</span>
+  <span class="tbl">month</span>,
+  <span class="tbl">revenue</span>,
+  <span class="fn">LAG</span>(<span class="tbl">revenue</span>, <span class="num">1</span>) <span class="kw">OVER</span> (<span class="kw">ORDER BY</span> <span class="tbl">month</span>) <span class="kw">AS</span> <span class="tbl">prev_month</span>,
+  <span class="tbl">revenue</span> <span class="op">-</span> <span class="fn">LAG</span>(<span class="tbl">revenue</span>, <span class="num">1</span>) <span class="kw">OVER</span> (<span class="kw">ORDER BY</span> <span class="tbl">month</span>) <span class="kw">AS</span> <span class="tbl">change_amount</span>,
+  <span class="fn">ROUND</span>(
+    (<span class="tbl">revenue</span> <span class="op">-</span> <span class="fn">LAG</span>(<span class="tbl">revenue</span>, <span class="num">1</span>) <span class="kw">OVER</span> (<span class="kw">ORDER BY</span> <span class="tbl">month</span>)) <span class="op">/</span>
+    <span class="fn">LAG</span>(<span class="tbl">revenue</span>, <span class="num">1</span>) <span class="kw">OVER</span> (<span class="kw">ORDER BY</span> <span class="tbl">month</span>) <span class="op">*</span> <span class="num">100</span>, <span class="num">1</span>
+  ) <span class="kw">AS</span> <span class="tbl">change_pct</span>
+<span class="kw">FROM</span> <span class="tbl">monthly</span>
+<span class="kw">ORDER BY</span> <span class="tbl">month</span>;</code></pre>
+
+<table>
+  <thead>
+    <tr><th>month</th><th>revenue</th><th>prev_month</th><th>change_amount</th><th>change_pct</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>2026-01</td><td>12000</td><td>NULL</td><td>NULL</td><td>NULL</td></tr>
+    <tr><td>2026-02</td><td>15000</td><td>12000</td><td>+3000</td><td>+25.0%</td></tr>
+    <tr><td>2026-03</td><td>13500</td><td>15000</td><td>-1500</td><td>-10.0%</td></tr>
+    <tr><td>2026-04</td><td>18000</td><td>13500</td><td>+4500</td><td>+33.3%</td></tr>
+  </tbody>
+</table>
+
+<div class="callout callout-analogy">
+  <p>LAG/LEAD 就像 JS 数组中访问相邻元素：<br><br>
+  <code>const prev = arr[i - 1];  // LAG(arr, 1)</code><br>
+  <code>const next = arr[i + 1];  // LEAD(arr, 1)</code><br><br>
+  只不过是在 SQL 的「窗口」里做的。</p>
+</div>
+
+<h3>语法细节</h3>
+
+<pre><code><span class="fn">LAG</span>(<span class="tbl">column</span>, <span class="tbl">offset</span>, <span class="tbl">default_value</span>)
+<span class="fn">LEAD</span>(<span class="tbl">column</span>, <span class="tbl">offset</span>, <span class="tbl">default_value</span>)
+
+<span class="cmt">-- offset 默认是 1（前一行/后一行）</span>
+<span class="cmt">-- default_value 可选：窗口边界外返回什么（默认 NULL）</span>
+
+<span class="fn">LAG</span>(<span class="tbl">revenue</span>, <span class="num">1</span>) <span class="kw">OVER</span> (<span class="kw">ORDER BY</span> <span class="tbl">month</span>)        <span class="cmt">-- 上一月</span>
+<span class="fn">LAG</span>(<span class="tbl">revenue</span>, <span class="num">3</span>) <span class="kw">OVER</span> (<span class="kw">ORDER BY</span> <span class="tbl">month</span>)        <span class="cmt">-- 三个月前</span>
+<span class="fn">LEAD</span>(<span class="tbl">revenue</span>, <span class="num">1</span>, <span class="num">0</span>) <span class="kw">OVER</span> (<span class="kw">ORDER BY</span> <span class="tbl">month</span>)   <span class="cmt">-- 下一月，没有则返回 0</span></code></pre>
+
+<h2>五、累积与滑动窗口</h2>
+
+<p>窗口函数还可以定义更精细的「窗口范围」——用 ROWS 或 RANGE 指定窗口包含哪些行。</p>
+
+<h3>累积求和（Running Total）</h3>
+
+<pre><code><span class="cmt">-- 每日累积销售额</span>
+<span class="kw">SELECT</span>
+  <span class="tbl">order_date</span>,
+  <span class="fn">SUM</span>(<span class="tbl">amount</span>) <span class="kw">AS</span> <span class="tbl">daily_revenue</span>,
+  <span class="fn">SUM</span>(<span class="fn">SUM</span>(<span class="tbl">amount</span>)) <span class="kw">OVER</span> (
+    <span class="kw">ORDER BY</span> <span class="tbl">order_date</span>
+    <span class="kw">ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW</span>
+  ) <span class="kw">AS</span> <span class="tbl">running_total</span>
+<span class="kw">FROM</span> <span class="tbl">orders</span>
+<span class="kw">GROUP BY</span> <span class="tbl">order_date</span>
+<span class="kw">ORDER BY</span> <span class="tbl">order_date</span>;</code></pre>
+
+<table>
+  <thead>
+    <tr><th>order_date</th><th>daily_revenue</th><th>running_total</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>2026-06-01</td><td>1200</td><td>1200</td></tr>
+    <tr><td>2026-06-02</td><td>800</td><td>2000</td></tr>
+    <tr><td>2026-06-03</td><td>1500</td><td>3500</td></tr>
+    <tr><td>2026-06-04</td><td>900</td><td>4400</td></tr>
+  </tbody>
+</table>
+
+<h3>三天滑动平均</h3>
+
+<pre><code><span class="cmt">-- 最近 3 天的滑动平均销售额</span>
+<span class="kw">SELECT</span>
+  <span class="tbl">order_date</span>,
+  <span class="fn">SUM</span>(<span class="tbl">amount</span>) <span class="kw">AS</span> <span class="tbl">daily_revenue</span>,
+  <span class="fn">ROUND</span>(<span class="fn">AVG</span>(<span class="fn">SUM</span>(<span class="tbl">amount</span>)) <span class="kw">OVER</span> (
+    <span class="kw">ORDER BY</span> <span class="tbl">order_date</span>
+    <span class="kw">ROWS BETWEEN</span> <span class="num">2</span> <span class="kw">PRECEDING AND CURRENT ROW</span>
+  ), <span class="num">2</span>) <span class="kw">AS</span> <span class="tbl">avg_3days</span>
+<span class="kw">FROM</span> <span class="tbl">orders</span>
+<span class="kw">GROUP BY</span> <span class="tbl">order_date</span>
+<span class="kw">ORDER BY</span> <span class="tbl">order_date</span>;</code></pre>
+
+<h3>窗口范围速查</h3>
+
+<table>
+  <thead>
+    <tr><th>窗口定义</th><th>含义</th><th>典型用途</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>ROWS UNBOUNDED PRECEDING</code></td><td>从第一行到当前行</td><td>累积求和</td></tr>
+    <tr><td><code>ROWS BETWEEN 2 PRECEDING AND CURRENT ROW</code></td><td>当前行 + 前 2 行（共 3 行）</td><td>3 天滑动平均</td></tr>
+    <tr><td><code>ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING</code></td><td>前一行 + 当前行 + 后一行（共 3 行）</td><td>平滑处理</td></tr>
+    <tr><td><code>ROWS UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING</code></td><td>整个分区</td><td>等同于 OVER() 无范围</td></tr>
+  </tbody>
+</table>
+
+<h2>六、窗口函数 vs GROUP BY：何时用哪个</h2>
+
+<table>
+  <thead>
+    <tr><th></th><th>GROUP BY</th><th>窗口函数</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><strong>结果行数</strong></td><td>减少（每组一行）</td><td>不变（每行都保留）</td></tr>
+    <tr><td><strong>适用场景</strong></td><td>需要汇总报表</td><td>需要在明细行上附加统计</td></tr>
+    <tr><td><strong>排名</strong></td><td>❌ 不能</td><td>✅ ROW_NUMBER / RANK</td></tr>
+    <tr><td><strong>环比/同比</strong></td><td>❌ 不能</td><td>✅ LAG / LEAD</td></tr>
+    <tr><td><strong>累积/滑动</strong></td><td>❌ 不能</td><td>✅ ROWS BETWEEN</td></tr>
+    <tr><td><strong>前端类比</strong></td><td><code>reduce()</code></td><td><code>map()</code> + 全局上下文</td></tr>
+  </tbody>
+</table>
+
+<div class="callout callout-tip">
+  <p><strong>经验法则</strong>：如果你需要在结果中同时看到<strong>明细数据和汇总数据</strong>，就用窗口函数。如果只需要汇总结果，GROUP BY 就够了。</p>
+</div>
+
+<h2>七、实战：用户消费分层</h2>
+
+<p>让我们组合窗口函数来解决一个真实的业务问题——对用户进行消费分层：</p>
+
+<pre><code><span class="kw">WITH</span> <span class="tbl">user_stats</span> <span class="kw">AS</span> (
+  <span class="kw">SELECT</span>
+    <span class="tbl">u</span>.<span class="tbl">name</span>,
+    <span class="tbl">u</span>.<span class="tbl">city</span>,
+    <span class="fn">COUNT</span>(<span class="tbl">o</span>.<span class="tbl">id</span>) <span class="kw">AS</span> <span class="tbl">order_count</span>,
+    <span class="fn">SUM</span>(<span class="tbl">o</span>.<span class="tbl">amount</span>) <span class="kw">AS</span> <span class="tbl">total_spent</span>
+  <span class="kw">FROM</span> <span class="tbl">users</span> <span class="tbl">u</span>
+  <span class="kw">LEFT JOIN</span> <span class="tbl">orders</span> <span class="tbl">o</span> <span class="kw">ON</span> <span class="tbl">u</span>.<span class="tbl">id</span> <span class="op">=</span> <span class="tbl">o</span>.<span class="tbl">user_id</span>
+  <span class="kw">GROUP BY</span> <span class="tbl">u</span>.<span class="tbl">id</span>, <span class="tbl">u</span>.<span class="tbl">name</span>, <span class="tbl">u</span>.<span class="tbl">city</span>
+)
+<span class="kw">SELECT</span>
+  <span class="tbl">name</span>,
+  <span class="tbl">city</span>,
+  <span class="tbl">order_count</span>,
+  <span class="tbl">total_spent</span>,
+  <span class="fn">DENSE_RANK</span>() <span class="kw">OVER</span> (<span class="kw">ORDER BY</span> <span class="tbl">total_spent</span> <span class="kw">DESC</span>) <span class="kw">AS</span> <span class="tbl">spending_rank</span>,
+  <span class="fn">ROUND</span>(<span class="tbl">total_spent</span> <span class="op">/</span> <span class="fn">SUM</span>(<span class="tbl">total_spent</span>) <span class="kw">OVER</span> () <span class="op">*</span> <span class="num">100</span>, <span class="num">1</span>) <span class="kw">AS</span> <span class="tbl">pct_of_total</span>,
+  <span class="fn">NTILE</span>(<span class="num">4</span>) <span class="kw">OVER</span> (<span class="kw">ORDER BY</span> <span class="tbl">total_spent</span> <span class="kw">DESC</span>) <span class="kw">AS</span> <span class="tbl">quartile</span>,
+  <span class="kw">CASE</span> <span class="fn">NTILE</span>(<span class="num">4</span>) <span class="kw">OVER</span> (<span class="kw">ORDER BY</span> <span class="tbl">total_spent</span> <span class="kw">DESC</span>)
+    <span class="kw">WHEN</span> <span class="num">1</span> <span class="kw">THEN</span> <span class="str">'VIP'</span>
+    <span class="kw">WHEN</span> <span class="num">2</span> <span class="kw">THEN</span> <span class="str">'高价值'</span>
+    <span class="kw">WHEN</span> <span class="num">3</span> <span class="kw">THEN</span> <span class="str">'普通'</span>
+    <span class="kw">ELSE</span> <span class="str">'低活跃'</span>
+  <span class="kw">END</span> <span class="kw">AS</span> <span class="tbl">tier</span>
+<span class="kw">FROM</span> <span class="tbl">user_stats</span>
+<span class="kw">WHERE</span> <span class="tbl">total_spent</span> <span class="kw">IS NOT NULL</span>
+<span class="kw">ORDER BY</span> <span class="tbl">spending_rank</span>;</code></pre>
+
+<p>这个查询用了多种窗口函数组合：</p>
+<ul>
+  <li><code>DENSE_RANK()</code> — 消费排名</li>
+  <li><code>SUM() OVER ()</code> — 计算每个用户占总消费的百分比</li>
+  <li><code>NTILE(4)</code> — 把用户分成四等份（四分位）</li>
+  <li><code>CASE</code> — 把四分位映射为业务标签（VIP/高价值/普通/低活跃）</li>
+</ul>
+
+<h2>八、NTILE：分桶函数</h2>
+
+<p>上面用到了 <code>NTILE(n)</code>，它把分区内的行尽量均匀地分成 n 组，每组编号 1 到 n。</p>
+
+<pre><code><span class="fn">NTILE</span>(<span class="num">4</span>) <span class="kw">OVER</span> (<span class="kw">ORDER BY</span> <span class="tbl">score</span> <span class="kw">DESC</span>)   <span class="cmt">-- 分成 4 组（四分位）</span>
+<span class="fn">NTILE</span>(<span class="num">10</span>) <span class="kw">OVER</span> (<span class="kw">ORDER BY</span> <span class="tbl">score</span> <span class="kw">DESC</span>)  <span class="cmt">-- 分成 10 组（十分位）</span>
+<span class="fn">NTILE</span>(<span class="num">100</span>) <span class="kw">OVER</span> (<span class="kw">ORDER BY</span> <span class="tbl">score</span> <span class="kw">DESC</span>) <span class="cmt">-- 分成 100 组（百分位）</span></code></pre>
+
+<p>典型用途：用户分层、成绩等级、价格区间。</p>
+
+<h2>🧪 知识检验（5 道题）</h2>
+
+<div class="quiz" id="quiz">
+  <div class="quiz-question" data-correct="2">
+    <p><strong>Q1.</strong> 窗口函数和 GROUP BY 最本质的区别是？</p>
+    <ul class="quiz-options">
+      <li data-idx="0">窗口函数只能用在 MySQL 8.0+</li>
+      <li data-idx="1">GROUP BY 更快，窗口函数更慢</li>
+      <li data-idx="2">GROUP BY 减少行数（压缩），窗口函数保留所有行（附加）</li>
+      <li data-idx="3">窗口函数不能做聚合计算</li>
+    </ul>
+    <div class="quiz-feedback correct-fb">✅ 正确！GROUP BY 把每组多行压缩为一行，窗口函数在每一行旁边附加汇总信息，行数不变。</div>
+    <div class="quiz-feedback wrong-fb">❌ 核心区别在于行数：GROUP BY 压缩（每组一行），窗口函数保留（每行都附加统计）。</div>
+  </div>
+
+  <div class="quiz-question" data-correct="1">
+    <p><strong>Q2.</strong> 分数为 [100, 100, 90, 80]，用 <code>RANK()</code> 排名的结果是？</p>
+    <ul class="quiz-options">
+      <li data-idx="0">1, 2, 3, 4</li>
+      <li data-idx="1">1, 1, 3, 4</li>
+      <li data-idx="2">1, 1, 2, 3</li>
+      <li data-idx="3">1, 1, 2, 2</li>
+    </ul>
+    <div class="quiz-feedback correct-fb">✅ 正确！RANK() 遇到相同值给相同排名，但下一个排名会跳号：1, 1, 3, 4。</div>
+    <div class="quiz-feedback wrong-fb">❌ RANK() 的规则：相同值相同排名，下一个跳号。1, 1（两个 100），跳 2 → 3（90），4（80）。DENSE_RANK() 才是不跳号的 1, 1, 2, 3。</div>
+  </div>
+
+  <div class="quiz-question" data-correct="0">
+    <p><strong>Q3.</strong> <code>LAG(revenue, 1) OVER (ORDER BY month)</code> 返回的是？</p>
+    <ul class="quiz-options">
+      <li data-idx="0">上一个月的 revenue 值</li>
+      <li data-idx="1">下一个月的 revenue 值</li>
+      <li data-idx="2">当前月的 revenue 值</li>
+      <li data-idx="3">所有月份的 revenue 总和</li>
+    </ul>
+    <div class="quiz-feedback correct-fb">✅ 正确！LAG 取前面第 N 行的值。LAG(col, 1) 就是「上一行的值」。</div>
+    <div class="quiz-feedback wrong-fb">❌ LAG = 取「前面」的值（像回头看），LEAD = 取「后面」的值（像往前看）。LAG(revenue, 1) 取上一行。</div>
+  </div>
+
+  <div class="quiz-question" data-correct="3">
+    <p><strong>Q4.</strong> 要实现「每个类别中取价格最高的 3 个商品」，最合适的组合是？</p>
+    <ul class="quiz-options">
+      <li data-idx="0">GROUP BY + HAVING</li>
+      <li data-idx="1">子查询 + LIMIT</li>
+      <li data-idx="2">LEFT JOIN + WHERE IS NULL</li>
+      <li data-idx="3">CTE + ROW_NUMBER() + WHERE</li>
+    </ul>
+    <div class="quiz-feedback correct-fb">✅ 正确！先用 CTE 中 ROW_NUMBER() PARTITION BY category 排名，再用 WHERE rn <= 3 筛选。这是标准的 Top N 模式。</div>
+    <div class="quiz-feedback wrong-fb">❌ 标准做法：CTE 定义窗口 → ROW_NUMBER() PARTITION BY category ORDER BY price DESC → WHERE rn <= 3。</div>
+  </div>
+
+  <div class="quiz-question" data-correct="2">
+    <p><strong>Q5.</strong> 在窗口函数中，<code>PARTITION BY</code> 的作用是？</p>
+    <ul class="quiz-options">
+      <li data-idx="0">对结果排序</li>
+      <li data-idx="1">限制返回的行数</li>
+      <li data-idx="2">把数据分成多个独立窗口，各自计算</li>
+      <li data-idx="3">删除重复的行</li>
+    </ul>
+    <div class="quiz-feedback correct-fb">✅ 正确！PARTITION BY 把数据分成多个分区，窗口函数在每个分区内独立计算——就像 GROUP BY 但不减少行数。</div>
+    <div class="quiz-feedback wrong-fb">❌ PARTITION BY 是分窗口——把数据按某列分组，每个分组是一个独立窗口。窗口函数在各自窗口内计算。</div>
+  </div>
+</div>
+
+<h2>📖 推荐阅读</h2>
+
+<ul>
+  <li><strong>首选</strong>：<a href="https://mode.com/sql-tutorial/sql-window-functions" target="_blank">Mode — SQL Window Functions</a> — 基于真实数据集的交互式教程，讲解清晰。</li>
+  <li><strong>深度</strong>：<a href="https://www.oreilly.com/library/view/learning-sql-3rd/9781492057604/" target="_blank">Learning SQL, 3rd Ed.</a> 第 12 章 — 窗口函数的系统讲解。</li>
+  <li><strong>官方</strong>：<a href="https://dev.mysql.com/doc/refman/8.0/en/window-functions.html" target="_blank">MySQL 8.0 Window Functions</a> — 最权威的语法参考。</li>
+  <li><strong>练习</strong>：<a href="https://leetcode.com/problemset/database/" target="_blank">LeetCode SQL</a> — 搜索 "window" 标签，专门练习窗口函数题目。</li>
+</ul>
+
+<div class="callout callout-tip">
+  <p><strong>🤖 随时问我！</strong> 窗口函数的语法一开始会觉得很复杂。如果你对 OVER() 的用法有疑问、想看更多实战案例（环比分析、排名、累积统计）、或者想理解 NTILE 和 ROWS BETWEEN 的细节，直接问我。</p>
+</div>
+
+<div class="lesson-nav">
+  <a href="0004-subqueries-and-cte.html">← 上一课：子查询与 CTE</a>
+  <a href="#">下一课：数据操作 INSERT/UPDATE/DELETE →</a>
+</div>
+
+<div class="lesson-footer">
+  <p>Lesson 05 — SQL 学习系列 | 基于 MySQL 8.0 | <a href="../reference/glossary.html">术语表</a> | <a href="../reference/window-functions.html">窗口函数速查</a></p>
+</div>
+
+<script>
+document.querySelectorAll('.quiz-question').forEach(question => {
+  const correct = parseInt(question.dataset.correct);
+  const options = question.querySelectorAll('.quiz-options li');
+  const feedbacks = question.querySelectorAll('.quiz-feedback');
+
+  options.forEach(option => {
+    option.addEventListener('click', () => {
+      if (question.classList.contains('answered')) return;
+      question.classList.add('answered');
+
+      const idx = parseInt(option.dataset.idx);
+      const isCorrect = idx === correct;
+
+      options.forEach(o => o.style.pointerEvents = 'none');
+      option.classList.add(isCorrect ? 'correct' : 'wrong');
+
+      if (!isCorrect) {
+        options[correct].classList.add('correct');
+      }
+
+      feedbacks.forEach(fb => fb.classList.remove('show'));
+      feedbacks[isCorrect ? 0 : 1].classList.add('show');
+    });
+  });
+});
+</script>
+
+</body>
+</html>

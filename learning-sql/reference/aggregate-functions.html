@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>聚合函数速查 — SQL 学习系列</title>
+  <link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+
+<h1>聚合函数速查表</h1>
+<div class="lesson-meta">
+  <span>📋 快速查阅参考</span>
+  <span>打印友好</span>
+</div>
+
+<h2>五大标准聚合函数</h2>
+
+<table>
+  <thead>
+    <tr><th>函数</th><th>作用</th><th>语法</th><th>NULL 处理</th><th>前端类比</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>COUNT(*)</code></td>
+      <td>统计行数</td>
+      <td><code>COUNT(*)</code></td>
+      <td>不跳过 NULL（统计所有行）</td>
+      <td><code>arr.length</code></td>
+    </tr>
+    <tr>
+      <td><code>COUNT(col)</code></td>
+      <td>统计非 NULL 行数</td>
+      <td><code>COUNT(email)</code></td>
+      <td>跳过 NULL</td>
+      <td><code>arr.filter(x => x != null).length</code></td>
+    </tr>
+    <tr>
+      <td><code>COUNT(DISTINCT col)</code></td>
+      <td>统计不重复值</td>
+      <td><code>COUNT(DISTINCT city)</code></td>
+      <td>跳过 NULL</td>
+      <td><code>new Set(arr).size</code></td>
+    </tr>
+    <tr>
+      <td><code>SUM(col)</code></td>
+      <td>求和</td>
+      <td><code>SUM(amount)</code></td>
+      <td>跳过 NULL</td>
+      <td><code>arr.reduce((a,b) => a+b, 0)</code></td>
+    </tr>
+    <tr>
+      <td><code>AVG(col)</code></td>
+      <td>平均值</td>
+      <td><code>AVG(price)</code></td>
+      <td>跳过 NULL（分母为非 NULL 行数）</td>
+      <td><code>sum / arr.length</code></td>
+    </tr>
+    <tr>
+      <td><code>MIN(col)</code></td>
+      <td>最小值</td>
+      <td><code>MIN(price)</code></td>
+      <td>跳过 NULL</td>
+      <td><code>Math.min(...arr)</code></td>
+    </tr>
+    <tr>
+      <td><code>MAX(col)</code></td>
+      <td>最大值</td>
+      <td><code>MAX(price)</code></td>
+      <td>跳过 NULL</td>
+      <td><code>Math.max(...arr)</code></td>
+    </tr>
+  </tbody>
+</table>
+
+<h2>常用模式</h2>
+
+<h3>全局统计</h3>
+<pre><code><span class="kw">SELECT</span> <span class="fn">COUNT</span>(*), <span class="fn">SUM</span>(<span class="tbl">amount</span>), <span class="fn">AVG</span>(<span class="tbl">amount</span>)
+<span class="kw">FROM</span> <span class="tbl">orders</span>;</code></pre>
+
+<h3>分组统计</h3>
+<pre><code><span class="kw">SELECT</span> <span class="tbl">category</span>, <span class="fn">COUNT</span>(*), <span class="fn">AVG</span>(<span class="tbl">price</span>)
+<span class="kw">FROM</span> <span class="tbl">products</span>
+<span class="kw">GROUP BY</span> <span class="tbl">category</span>;</code></pre>
+
+<h3>带行过滤的分组统计</h3>
+<pre><code><span class="kw">SELECT</span> <span class="tbl">category</span>, <span class="fn">COUNT</span>(*), <span class="fn">AVG</span>(<span class="tbl">price</span>)
+<span class="kw">FROM</span> <span class="tbl">products</span>
+<span class="kw">WHERE</span> <span class="tbl">status</span> <span class="op">=</span> <span class="str">'active'</span>
+<span class="kw">GROUP BY</span> <span class="tbl">category</span>;</code></pre>
+
+<h3>带组过滤的分组统计</h3>
+<pre><code><span class="kw">SELECT</span> <span class="tbl">category</span>, <span class="fn">COUNT</span>(*), <span class="fn">AVG</span>(<span class="tbl">price</span>)
+<span class="kw">FROM</span> <span class="tbl">products</span>
+<span class="kw">GROUP BY</span> <span class="tbl">category</span>
+<span class="kw">HAVING</span> <span class="fn">COUNT</span>(*) <span class="op">></span> <span class="num">10</span>;</code></pre>
+
+<h3>多列分组</h3>
+<pre><code><span class="kw">SELECT</span> <span class="tbl">city</span>, <span class="tbl">level</span>, <span class="fn">COUNT</span>(*)
+<span class="kw">FROM</span> <span class="tbl">users</span>
+<span class="kw">GROUP BY</span> <span class="tbl">city</span>, <span class="tbl">level</span>;</code></pre>
+
+<h2>黄金法则</h2>
+
+<div class="callout callout-warn">
+  <p>使用 GROUP BY 后，SELECT 中只能出现：<br>
+  ① GROUP BY 里的列<br>
+  ② 聚合函数的结果<br>
+  违反此规则 → 查询报错</p>
+</div>
+
+<h2>执行顺序</h2>
+
+<pre><code><span class="num">1.</span> FROM       <span class="cmt">→ 找数据源</span>
+<span class="num">2.</span> WHERE      <span class="cmt">→ 行级过滤</span>
+<span class="num">3.</span> GROUP BY   <span class="cmt">→ 分组</span>
+<span class="num">4.</span> HAVING     <span class="cmt">→ 组级过滤</span>
+<span class="num">5.</span> SELECT     <span class="cmt">→ 选列</span>
+<span class="num">6.</span> ORDER BY   <span class="cmt">→ 排序</span>
+<span class="num">7.</span> LIMIT      <span class="cmt">→ 截取</span></code></pre>
+
+<h2>WHERE vs HAVING</h2>
+
+<table>
+  <thead>
+    <tr><th></th><th>WHERE</th><th>HAVING</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>时机</td><td>分组前</td><td>分组后</td></tr>
+    <tr><td>过滤对象</td><td>行</td><td>组</td></tr>
+    <tr><td>可用聚合函数</td><td>❌</td><td>✅</td></tr>
+    <tr><td>必须有 GROUP BY</td><td>❌ 不需要</td><td>✅ 通常需要</td></tr>
+  </tbody>
+</table>
+
+<div class="lesson-footer">
+  <p><a href="../lessons/0002-aggregate-functions-and-group-by.html">← 返回 Lesson 02</a> | <a href="../lessons/0001-sql-overview-and-select.html">Lesson 01</a> | <a href="glossary.html">术语表</a></p>
+</div>
+
+</body>
+</html>

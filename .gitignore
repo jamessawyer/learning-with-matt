@@ -1,0 +1,11 @@
+.DS_Store
+.idea
+.history
+.cursorrules
+.cursorrules.md
+.cursorrules.txt
+.cursorrules.yml
+.cursorrules.yaml
+.MacOS
+.node_modules
+

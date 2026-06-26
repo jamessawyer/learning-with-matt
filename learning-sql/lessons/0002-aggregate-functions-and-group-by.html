@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 02 — 聚合函数与 GROUP BY</title>
+  <link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+
+<h1>Lesson 02 — 聚合函数与 GROUP BY</h1>
+<div class="lesson-meta">
+  <span>📅 预计 25 分钟</span>
+  <span>🎯 核心概念 + 互动练习</span>
+  <span>前置：<a href="0001-sql-overview-and-select.html">Lesson 01</a></span>
+</div>
+
+<h2>一、为什么需要聚合</h2>
+
+<p>上一课我们学会了用 SELECT 取出数据、用 WHERE 过滤数据。但很多时候，我们不关心每一条具体的记录，而是关心<strong>整体情况</strong>：</p>
+
+<ul>
+  <li>「这个月一共卖了多少？」</li>
+  <li>「每个商品类别的平均价格是多少？」</li>
+  <li>「下单最多的前 5 个客户是谁？」</li>
+</ul>
+
+<p>这类问题不需要看每一条记录的细节，而是要把一堆数据「压缩」成一个或几个汇总数字。这就是<strong>聚合</strong>。</p>
+
+<div class="callout callout-analogy">
+  <p>聚合就是 JavaScript 里的 <code>Array.reduce()</code>——把一数组值「压缩」成一个结果。区别是 SQL 的聚合函数是内置的、经过数据库引擎高度优化的，比在 JS 里循环快几个数量级。</p>
+</div>
+
+<h2>二、五大聚合函数</h2>
+
+<p>SQL 有五个标准聚合函数。用电商的 <code>orders</code> 表来演示：</p>
+
+<table>
+  <thead>
+    <tr><th>函数</th><th>作用</th><th>示例</th><th>前端类比</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>COUNT()</code></td>
+      <td>计数</td>
+      <td>订单总数</td>
+      <td><code>arr.length</code></td>
+    </tr>
+    <tr>
+      <td><code>SUM()</code></td>
+      <td>求和</td>
+      <td>销售总额</td>
+      <td><code>arr.reduce((a,b) => a+b, 0)</code></td>
+    </tr>
+    <tr>
+      <td><code>AVG()</code></td>
+      <td>平均值</td>
+      <td>平均客单价</td>
+      <td><code>sum / length</code></td>
+    </tr>
+    <tr>
+      <td><code>MIN()</code></td>
+      <td>最小值</td>
+      <td>最低价格</td>
+      <td><code>Math.min(...arr)</code></td>
+    </tr>
+    <tr>
+      <td><code>MAX()</code></td>
+      <td>最大值</td>
+      <td>最高价格</td>
+      <td><code>Math.max(...arr)</code></td>
+    </tr>
+  </tbody>
+</table>
+
+<h3>基本用法</h3>
+
+<pre><code><span class="cmt">-- 整个表的全局统计</span>
+<span class="kw">SELECT</span>
+  <span class="fn">COUNT</span>(*)          <span class="kw">AS</span> <span class="tbl">total_orders</span>,     <span class="cmt">-- 总订单数</span>
+  <span class="fn">SUM</span>(<span class="tbl">amount</span>)       <span class="kw">AS</span> <span class="tbl">total_revenue</span>,   <span class="cmt">-- 总销售额</span>
+  <span class="fn">AVG</span>(<span class="tbl">amount</span>)       <span class="kw">AS</span> <span class="tbl">avg_order</span>,       <span class="cmt">-- 平均客单价</span>
+  <span class="fn">MIN</span>(<span class="tbl">amount</span>)       <span class="kw">AS</span> <span class="tbl">min_order</span>,       <span class="cmt">-- 最低订单</span>
+  <span class="fn">MAX</span>(<span class="tbl">amount</span>)       <span class="kw">AS</span> <span class="tbl">max_order</span>        <span class="cmt">-- 最高订单</span>
+<span class="kw">FROM</span> <span class="tbl">orders</span>;</code></pre>
+
+<p>这条查询返回<strong>一行</strong>——所有订单的全局汇总。</p>
+
+<h3>COUNT 的三种用法</h3>
+
+<p>COUNT 有一个容易混淆的细节：</p>
+
+<pre><code><span class="fn">COUNT</span>(*)          <span class="cmt">-- 统计所有行（包括 NULL）</span>
+<span class="fn">COUNT</span>(<span class="tbl">email</span>)      <span class="cmt">-- 只统计 email 不为 NULL 的行</span>
+<span class="fn">COUNT</span>(<span class="kw">DISTINCT</span> <span class="tbl">city</span>)  <span class="cmt">-- 统计不重复的城市数</span></code></pre>
+
+<div class="callout callout-warn">
+  <p><strong>易错点</strong>：<code>COUNT(*)</code> 和 <code>COUNT(列名)</code> 的结果可能不同！如果那一列有 NULL 值，<code>COUNT(列名)</code> 会跳过它们。而 <code>COUNT(*)</code> 永远统计所有行。</p>
+</div>
+
+<pre><code><span class="cmt">-- 实际例子：users 表有 1000 行，其中 150 行 email 为 NULL</span>
+
+<span class="kw">SELECT</span>
+  <span class="fn">COUNT</span>(*)       <span class="kw">AS</span> <span class="tbl">all_users</span>,     <span class="cmt">-- 结果：1000</span>
+  <span class="fn">COUNT</span>(<span class="tbl">email</span>)   <span class="kw">AS</span> <span class="tbl">with_email</span>     <span class="cmt">-- 结果：850</span>
+<span class="kw">FROM</span> <span class="tbl">users</span>;</code></pre>
+
+<h2>三、GROUP BY：分组聚合</h2>
+
+<p>全局统计很有用，但更常见的需求是<strong>按某个维度分组统计</strong>。</p>
+
+<div class="callout callout-analogy">
+  <p>GROUP BY 就像前端里的「先分组，再分别 reduce」：<br><br>
+  <code>lodash.groupBy(orders, 'category')</code><br>
+  <code>&nbsp;&nbsp;.mapValues(group => group.reduce(...))</code><br><br>
+  把数据按 category 分成几堆，每堆各自算统计值。</p>
+</div>
+
+<h3>基本语法</h3>
+
+<pre><code><span class="cmt">-- 每个类别的商品数量、均价、价格区间</span>
+<span class="kw">SELECT</span>
+  <span class="tbl">category</span>,
+  <span class="fn">COUNT</span>(*)          <span class="kw">AS</span> <span class="tbl">product_count</span>,
+  <span class="fn">ROUND</span>(<span class="fn">AVG</span>(<span class="tbl">price</span>), <span class="num">2</span>) <span class="kw">AS</span> <span class="tbl">avg_price</span>,
+  <span class="fn">MIN</span>(<span class="tbl">price</span>)        <span class="kw">AS</span> <span class="tbl">min_price</span>,
+  <span class="fn">MAX</span>(<span class="tbl">price</span>)        <span class="kw">AS</span> <span class="tbl">max_price</span>
+<span class="kw">FROM</span> <span class="tbl">products</span>
+<span class="kw">GROUP BY</span> <span class="tbl">category</span>;</code></pre>
+
+<p>结果可能长这样：</p>
+
+<table>
+  <thead>
+    <tr><th>category</th><th>product_count</th><th>avg_price</th><th>min_price</th><th>max_price</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>电子产品</td><td>128</td><td>2499.00</td><td>99.00</td><td>12999.00</td></tr>
+    <tr><td>图书</td><td>356</td><td>45.50</td><td>9.90</td><td>198.00</td></tr>
+    <tr><td>服装</td><td>210</td><td>189.00</td><td>29.00</td><td>899.00</td></tr>
+  </tbody>
+</table>
+
+<h3>多列分组</h3>
+
+<p>GROUP BY 可以按多个列分组——相当于先按第一列分大组，再在大组内按第二列分小组：</p>
+
+<pre><code><span class="cmt">-- 每个城市、每个等级的用户数</span>
+<span class="kw">SELECT</span>
+  <span class="tbl">city</span>,
+  <span class="tbl">member_level</span>,
+  <span class="fn">COUNT</span>(*) <span class="kw">AS</span> <span class="tbl">user_count</span>
+<span class="kw">FROM</span> <span class="tbl">users</span>
+<span class="kw">GROUP BY</span> <span class="tbl">city</span>, <span class="tbl">member_level</span>
+<span class="kw">ORDER BY</span> <span class="tbl">city</span>, <span class="tbl">user_count</span> <span class="kw">DESC</span>;</code></pre>
+
+<table>
+  <thead>
+    <tr><th>city</th><th>member_level</th><th>user_count</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>上海</td><td>金卡</td><td>320</td></tr>
+    <tr><td>上海</td><td>银卡</td><td>580</td></tr>
+    <tr><td>上海</td><td>普通</td><td>1200</td></tr>
+    <tr><td>北京</td><td>金卡</td><td>290</td></tr>
+    <tr><td>…</td><td>…</td><td>…</td></tr>
+  </tbody>
+</table>
+
+<div class="callout callout-analogy">
+  <p>多列 GROUP BY 就像在 Excel 里做数据透视表（Pivot Table）——先按行分组，再按列分组，交叉处显示统计值。</p>
+</div>
+
+<h2>四、SELECT 与 GROUP BY 的黄金法则</h2>
+
+<p>这是初学者最容易犯的错误，也是最重要的一条规则：</p>
+
+<div class="callout callout-warn">
+  <p><strong>黄金法则</strong>：使用 GROUP BY 后，SELECT 里只能出现两种东西：<br>
+  ① GROUP BY 里的列（分组列）<br>
+  ② 聚合函数的结果<br><br>
+  <strong>违反这条规则的查询会直接报错。</strong></p>
+</div>
+
+<pre><code><span class="cmt">-- ✅ 正确：category 在 GROUP BY 中，price 在聚合函数中</span>
+<span class="kw">SELECT</span> <span class="tbl">category</span>, <span class="fn">AVG</span>(<span class="tbl">price</span>)
+<span class="kw">FROM</span> <span class="tbl">products</span>
+<span class="kw">GROUP BY</span> <span class="tbl">category</span>;
+
+<span class="cmt">-- ❌ 错误：name 不在 GROUP BY 中，也不是聚合函数</span>
+<span class="kw">SELECT</span> <span class="tbl">category</span>, <span class="tbl">name</span>, <span class="fn">AVG</span>(<span class="tbl">price</span>)
+<span class="kw">FROM</span> <span class="tbl">products</span>
+<span class="kw">GROUP BY</span> <span class="tbl">category</span>;
+<span class="cmt">-- 为什么错？每个 category 有多个 name，数据库不知道该显示哪个</span></code></pre>
+
+<p>为什么有这条规则？想象一下：你按 <code>category</code> 分组，每个类别有多行数据。如果你在 SELECT 里写了 <code>name</code>，数据库不知道该取哪个商品的 name——是第一个？最后一个？随机的？为了避免歧义，SQL 直接禁止这种写法。</p>
+
+<div class="callout callout-tip">
+  <p><strong>修复方法</strong>：如果你确实需要在结果中显示非分组列，可以把它也加入 GROUP BY，或者用聚合函数包裹它（如 <code>MAX(name)</code>、<code>GROUP_CONCAT(name)</code>）。</p>
+</div>
+
+<h2>五、HAVING：分组后的过滤</h2>
+
+<p>WHERE 在分组<strong>之前</strong>过滤行，HAVING 在分组<strong>之后</strong>过滤组。</p>
+
+<pre><code><span class="cmt">-- 找出平均价格超过 200 元的商品类别</span>
+<span class="kw">SELECT</span>
+  <span class="tbl">category</span>,
+  <span class="fn">ROUND</span>(<span class="fn">AVG</span>(<span class="tbl">price</span>), <span class="num">2</span>) <span class="kw">AS</span> <span class="tbl">avg_price</span>,
+  <span class="fn">COUNT</span>(*) <span class="kw">AS</span> <span class="tbl">cnt</span>
+<span class="kw">FROM</span> <span class="tbl">products</span>
+<span class="kw">GROUP BY</span> <span class="tbl">category</span>
+<span class="kw">HAVING</span> <span class="fn">AVG</span>(<span class="tbl">price</span>) <span class="op">></span> <span class="num">200</span>;</code></pre>
+
+<h3>WHERE vs HAVING 对比</h3>
+
+<table>
+  <thead>
+    <tr><th></th><th>WHERE</th><th>HAVING</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><strong>时机</strong></td><td>GROUP BY 之前</td><td>GROUP BY 之后</td></tr>
+    <tr><td><strong>过滤对象</strong></td><td>行</td><td>组</td></tr>
+    <tr><td><strong>能否用聚合函数</strong></td><td>❌ 不能</td><td>✅ 可以</td></tr>
+    <tr><td><strong>前端类比</strong></td><td><code>.filter()</code> 原始数据</td><td><code>.filter()</code> 分组后的统计结果</td></tr>
+  </tbody>
+</table>
+
+<pre><code><span class="cmt">-- 完整流程：WHERE 先过滤行 → GROUP BY 分组 → HAVING 过滤组</span>
+
+<span class="cmt">-- 只看 2026 年的订单（WHERE），按客户分组（GROUP BY），</span>
+<span class="cmt">-- 只保留消费总额超过 1000 的客户（HAVING）</span>
+<span class="kw">SELECT</span>
+  <span class="tbl">customer_id</span>,
+  <span class="fn">SUM</span>(<span class="tbl">amount</span>) <span class="kw">AS</span> <span class="tbl">total_spent</span>,
+  <span class="fn">COUNT</span>(*) <span class="kw">AS</span> <span class="tbl">order_count</span>
+<span class="kw">FROM</span> <span class="tbl">orders</span>
+<span class="kw">WHERE</span> <span class="tbl">order_date</span> <span class="op">>=</span> <span class="str">'2026-01-01'</span>        <span class="cmt">-- ① 先过滤行</span>
+<span class="kw">GROUP BY</span> <span class="tbl">customer_id</span>                <span class="cmt">-- ② 再分组</span>
+<span class="kw">HAVING</span> <span class="fn">SUM</span>(<span class="tbl">amount</span>) <span class="op">></span> <span class="num">1000</span>;             <span class="cmt">-- ③ 最后过滤组</span></code></pre>
+
+<div class="callout callout-analogy">
+  <p>用链式调用来理解整个流程：<br>
+  <code>orders</code><br>
+  → <code>.filter(o => o.date >= '2026-01-01')</code>&nbsp;&nbsp;&nbsp;// WHERE<br>
+  → <code>groupBy('customer_id')</code>&nbsp;&nbsp;&nbsp;// GROUP BY<br>
+  → <code>.filter(g => g.totalSpent > 1000)</code>&nbsp;&nbsp;&nbsp;// HAVING<br>
+  → <code>.select('id', 'total', 'count')</code>&nbsp;&nbsp;&nbsp;// SELECT</p>
+</div>
+
+<h2>六、完整的 SELECT 执行顺序（升级版）</h2>
+
+<p>在第一课，我们学了 4 步执行顺序。现在加入了 GROUP BY 和 HAVING，完整的执行顺序是：</p>
+
+<pre><code><span class="num">1.</span> <span class="kw">FROM</span>      <span class="cmt">-- 从哪张表取数据</span>
+<span class="num">2.</span> <span class="kw">WHERE</span>     <span class="cmt">-- 行级过滤（不能用聚合函数）</span>
+<span class="num">3.</span> <span class="kw">GROUP BY</span>  <span class="cmt">-- 按列分组</span>
+<span class="num">4.</span> <span class="kw">HAVING</span>    <span class="cmt">-- 组级过滤（可以用聚合函数）</span>
+<span class="num">5.</span> <span class="kw">SELECT</span>    <span class="cmt">-- 选取列和表达式（此时别名才生效）</span>
+<span class="num">6.</span> <span class="kw">ORDER BY</span>  <span class="cmt">-- 排序（可以用 SELECT 中的别名）</span>
+<span class="num">7.</span> <span class="kw">LIMIT</span>     <span class="cmt">-- 截取结果行数</span></code></pre>
+
+<div class="callout callout-tip">
+  <p><strong>记忆技巧</strong>：先找数据（FROM）→ 粗筛行（WHERE）→ 分组（GROUP BY）→ 筛组（HAVING）→ 选列（SELECT）→ 排序（ORDER BY）→ 截取（LIMIT）。按这个顺序想，任何查询都能理清。</p>
+</div>
+
+<h2>七、实战：电商报表查询</h2>
+
+<p>让我们把学到的组合在一起，写几条真实场景的报表查询：</p>
+
+<pre><code><span class="cmt">-- 场景 1：月度销售报表</span>
+<span class="cmt">-- 每个月卖了多少、多少单、平均客单价</span>
+<span class="kw">SELECT</span>
+  <span class="fn">DATE_FORMAT</span>(<span class="tbl">order_date</span>, <span class="str">'%Y-%m'</span>) <span class="kw">AS</span> <span class="tbl">month</span>,
+  <span class="fn">COUNT</span>(*) <span class="kw">AS</span> <span class="tbl">orders</span>,
+  <span class="fn">SUM</span>(<span class="tbl">amount</span>) <span class="kw">AS</span> <span class="tbl">revenue</span>,
+  <span class="fn">ROUND</span>(<span class="fn">AVG</span>(<span class="tbl">amount</span>), <span class="num">2</span>) <span class="kw">AS</span> <span class="tbl">avg_price</span>
+<span class="kw">FROM</span> <span class="tbl">orders</span>
+<span class="kw">GROUP BY</span> <span class="fn">DATE_FORMAT</span>(<span class="tbl">order_date</span>, <span class="str">'%Y-%m'</span>)
+<span class="kw">ORDER BY</span> <span class="tbl">month</span> <span class="kw">DESC</span>;</code></pre>
+
+<pre><code><span class="cmt">-- 场景 2：找出「高价值低频次」客户</span>
+<span class="cmt">-- 下单少于 3 次，但平均单价超过 500 的客户</span>
+<span class="kw">SELECT</span>
+  <span class="tbl">customer_id</span>,
+  <span class="fn">COUNT</span>(*) <span class="kw">AS</span> <span class="tbl">order_count</span>,
+  <span class="fn">ROUND</span>(<span class="fn">AVG</span>(<span class="tbl">amount</span>), <span class="num">2</span>) <span class="kw">AS</span> <span class="tbl">avg_amount</span>,
+  <span class="fn">SUM</span>(<span class="tbl">amount</span>) <span class="kw">AS</span> <span class="tbl">total</span>
+<span class="kw">FROM</span> <span class="tbl">orders</span>
+<span class="kw">GROUP BY</span> <span class="tbl">customer_id</span>
+<span class="kw">HAVING</span> <span class="fn">COUNT</span>(*) <span class="op"><</span> <span class="num">3</span> <span class="kw">AND</span> <span class="fn">AVG</span>(<span class="tbl">amount</span>) <span class="op">></span> <span class="num">500</span>
+<span class="kw">ORDER BY</span> <span class="tbl">avg_amount</span> <span class="kw">DESC</span>;</code></pre>
+
+<pre><code><span class="cmt">-- 场景 3：每个类别最贵的 3 个商品</span>
+<span class="cmt">-- （预告：这个需要子查询或窗口函数，下几课会学到）</span>
+<span class="cmt">-- 现在先用 GROUP BY 看每个类别的最高价</span>
+<span class="kw">SELECT</span>
+  <span class="tbl">category</span>,
+  <span class="fn">MAX</span>(<span class="tbl">price</span>) <span class="kw">AS</span> <span class="tbl">top_price</span>,
+  <span class="fn">COUNT</span>(*) <span class="kw">AS</span> <span class="tbl">total_products</span>
+<span class="kw">FROM</span> <span class="tbl">products</span>
+<span class="kw">GROUP BY</span> <span class="tbl">category</span>
+<span class="kw">ORDER BY</span> <span class="tbl">top_price</span> <span class="kw">DESC</span>;</code></pre>
+
+<h2>八、聚合与 NULL</h2>
+
+<p>聚合函数对 NULL 的处理有一个统一规则：</p>
+
+<div class="callout callout-warn">
+  <p><strong>所有聚合函数都会自动跳过 NULL 值</strong>（除了 <code>COUNT(*)</code>）。</p>
+</div>
+
+<pre><code><span class="cmt">-- 假设 scores 列：[90, NULL, 80, NULL, 70]</span>
+
+<span class="fn">COUNT</span>(<span class="tbl">scores</span>)   <span class="cmt">-- 结果：3（跳过 NULL，只计算非空值）</span>
+<span class="fn">SUM</span>(<span class="tbl">scores</span>)     <span class="cmt">-- 结果：240（90+80+70，NULL 被忽略）</span>
+<span class="fn">AVG</span>(<span class="tbl">scores</span>)     <span class="cmt">-- 结果：80（240/3，不是 240/5！）</span>
+
+<span class="fn">COUNT</span>(*)        <span class="cmt">-- 结果：5（统计所有行，不管 NULL）</span></code></pre>
+
+<p>这意味着 <code>AVG()</code> 计算的分母是<strong>非 NULL 的行数</strong>，而不是总行数。这在某些场景下可能导致预期之外的结果。</p>
+
+<h2>🧪 知识检验（5 道题）</h2>
+
+<div class="quiz" id="quiz">
+  <div class="quiz-question" data-correct="2">
+    <p><strong>Q1.</strong> 以下查询会报错的是？</p>
+    <ul class="quiz-options">
+      <li data-idx="0"><code>SELECT category, COUNT(*) FROM products GROUP BY category</code></li>
+      <li data-idx="1"><code>SELECT category, MAX(price) FROM products GROUP BY category</code></li>
+      <li data-idx="2"><code>SELECT category, name, AVG(price) FROM products GROUP BY category</code></li>
+      <li data-idx="3"><code>SELECT category, SUM(price) FROM products GROUP BY category</code></li>
+    </ul>
+    <div class="quiz-feedback correct-fb">✅ 正确！<code>name</code> 不在 GROUP BY 中也不是聚合函数，违反了黄金法则。</div>
+    <div class="quiz-feedback wrong-fb">❌ 记住黄金法则：GROUP BY 后，SELECT 只能包含分组列和聚合函数。第三个选项的 <code>name</code> 违反了这条规则。</div>
+  </div>
+
+  <div class="quiz-question" data-correct="1">
+    <p><strong>Q2.</strong> <code>COUNT(*)</code> 和 <code>COUNT(column)</code> 的区别是？</p>
+    <ul class="quiz-options">
+      <li data-idx="0">没有区别，结果永远一样</li>
+      <li data-idx="1">COUNT(*) 统计所有行，COUNT(column) 跳过该列的 NULL 值</li>
+      <li data-idx="2">COUNT(*) 比 COUNT(column) 慢</li>
+      <li data-idx="3">COUNT(column) 统计所有行，COUNT(*) 跳过 NULL</li>
+    </ul>
+    <div class="quiz-feedback correct-fb">✅ 正确！COUNT(*) 统计行数，COUNT(column) 只统计该列非 NULL 的值。</div>
+    <div class="quiz-feedback wrong-fb">❌ 关键区别在于 NULL 的处理：COUNT(*) 统计所有行，COUNT(column) 只统计非 NULL 值。</div>
+  </div>
+
+  <div class="quiz-question" data-correct="3">
+    <p><strong>Q3.</strong> 如果 scores 列的值为 [100, NULL, 80, NULL, 60]，<code>AVG(scores)</code> 的结果是？</p>
+    <ul class="quiz-options">
+      <li data-idx="0">48（240 ÷ 5）</li>
+      <li data-idx="1">60（240 ÷ 4）</li>
+      <li data-idx="2">120（240 ÷ 2）</li>
+      <li data-idx="3">80（240 ÷ 3）</li>
+    </ul>
+    <div class="quiz-feedback correct-fb">✅ 正确！AVG 跳过 NULL，所以是 (100+80+60) ÷ 3 = 80。</div>
+    <div class="quiz-feedback wrong-fb">❌ 聚合函数会跳过 NULL。100+80+60=240，非 NULL 的行数是 3，所以 AVG = 80。</div>
+  </div>
+
+  <div class="quiz-question" data-correct="0">
+    <p><strong>Q4.</strong> 下面哪个说法是正确的？</p>
+    <ul class="quiz-options">
+      <li data-idx="0">WHERE 里不能用聚合函数，HAVING 里可以</li>
+      <li data-idx="1">HAVING 里不能用聚合函数，WHERE 里可以</li>
+      <li data-idx="2">WHERE 和 HAVING 都可以用聚合函数</li>
+      <li data-idx="3">WHERE 和 HAVING 都不能用聚合函数</li>
+    </ul>
+    <div class="quiz-feedback correct-fb">✅ 正确！WHERE 在 GROUP BY 之前执行，此时还没有分组，所以不能用聚合函数。HAVING 在分组之后，可以用聚合函数。</div>
+    <div class="quiz-feedback wrong-fb">❌ 关键在于执行顺序：WHERE 在分组前执行（不能用聚合函数），HAVING 在分组后执行（可以用聚合函数）。</div>
+  </div>
+
+  <div class="quiz-question" data-correct="2">
+    <p><strong>Q5.</strong> 下面查询的执行顺序正确的是？<br><code>SELECT category, SUM(price) FROM products WHERE price > 10 GROUP BY category HAVING SUM(price) > 1000 ORDER BY SUM(price) DESC LIMIT 5</code></p>
+    <ul class="quiz-options">
+      <li data-idx="0">SELECT → FROM → WHERE → GROUP BY → HAVING → ORDER BY → LIMIT</li>
+      <li data-idx="1">FROM → SELECT → WHERE → GROUP BY → HAVING → ORDER BY → LIMIT</li>
+      <li data-idx="2">FROM → WHERE → GROUP BY → HAVING → SELECT → ORDER BY → LIMIT</li>
+      <li data-idx="3">FROM → WHERE → SELECT → GROUP BY → HAVING → ORDER BY → LIMIT</li>
+    </ul>
+    <div class="quiz-feedback correct-fb">✅ 正确！完整执行顺序：FROM → WHERE → GROUP BY → HAVING → SELECT → ORDER BY → LIMIT。</div>
+    <div class="quiz-feedback wrong-fb">❌ 记住完整顺序：先找表（FROM）→ 筛行（WHERE）→ 分组（GROUP BY）→ 筛组（HAVING）→ 选列（SELECT）→ 排序（ORDER BY）→ 截取（LIMIT）。</div>
+  </div>
+</div>
+
+<h2>📖 推荐阅读</h2>
+
+<ul>
+  <li><strong>首选</strong>：<a href="https://sqlbolt.com/lesson/sql_aggregate_functions" target="_blank">SQLBolt — Aggregate Functions</a> — 在浏览器里练习 COUNT/SUM/AVG，即时反馈。</li>
+  <li><strong>深度</strong>：<a href="https://www.oreilly.com/library/view/learning-sql-3rd/9781492057604/" target="_blank">Learning SQL, 3rd Ed.</a> 第 9 章 — 系统讲解聚合与分组。</li>
+  <li><strong>练习</strong>：<a href="https://sqlzoo.net/wiki/SUM_and_COUNT" target="_blank">SQLZoo — SUM and COUNT</a> — 渐进式练习聚合查询。</li>
+</ul>
+
+<div class="callout callout-tip">
+  <p><strong>🤖 随时问我！</strong> 如果对 GROUP BY 的黄金法则有疑问、想让我出更多练习题、或者想看更多实战案例，直接向我提问。</p>
+</div>
+
+<div class="lesson-nav">
+  <a href="0001-sql-overview-and-select.html">← 上一课：SQL 全景图与 SELECT</a>
+  <a href="#">下一课：多表关联 JOIN →</a>
+</div>
+
+<div class="lesson-footer">
+  <p>Lesson 02 — SQL 学习系列 | 基于 MySQL 8.0 | <a href="../reference/glossary.html">术语表</a> | <a href="../reference/aggregate-functions.html">聚合函数速查</a></p>
+</div>
+
+<script>
+document.querySelectorAll('.quiz-question').forEach(question => {
+  const correct = parseInt(question.dataset.correct);
+  const options = question.querySelectorAll('.quiz-options li');
+  const feedbacks = question.querySelectorAll('.quiz-feedback');
+
+  options.forEach(option => {
+    option.addEventListener('click', () => {
+      if (question.classList.contains('answered')) return;
+      question.classList.add('answered');
+
+      const idx = parseInt(option.dataset.idx);
+      const isCorrect = idx === correct;
+
+      options.forEach(o => o.style.pointerEvents = 'none');
+      option.classList.add(isCorrect ? 'correct' : 'wrong');
+
+      if (!isCorrect) {
+        options[correct].classList.add('correct');
+      }
+
+      feedbacks.forEach(fb => fb.classList.remove('show'));
+      feedbacks[isCorrect ? 0 : 1].classList.add('show');
+    });
+  });
+});
+</script>
+
+</body>
+</html>

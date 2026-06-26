@@ -1,0 +1,603 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SQL 术语表 — 速查参考</title>
+  <link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+
+<h1>SQL 术语表</h1>
+<div class="lesson-meta">
+  <span>📖 快速查阅参考</span>
+  <span>持续更新中</span>
+</div>
+
+<h2>基础概念</h2>
+
+<table>
+  <thead>
+    <tr><th>术语</th><th>定义</th><th>前端类比</th><th>避免用法</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>表 (Table)</strong></td>
+      <td>数据库中存储结构化数据的集合，由行和列组成。</td>
+      <td>一个 TypeScript interface 的数组</td>
+      <td>Excel 表格（过于简化，缺少约束概念）</td>
+    </tr>
+    <tr>
+      <td><strong>行 (Row / Record)</strong></td>
+      <td>表中的一条数据记录。</td>
+      <td>数组中的一个对象元素</td>
+      <td>一行文字</td>
+    </tr>
+    <tr>
+      <td><strong>列 (Column / Field)</strong></td>
+      <td>表中定义的一个属性，有固定的数据类型。</td>
+      <td>对象的 key，带有 TypeScript 类型</td>
+      <td>一竖排</td>
+    </tr>
+    <tr>
+      <td><strong>主键 (Primary Key)</strong></td>
+      <td>唯一标识每一行的列，不允许重复和 NULL。</td>
+      <td>React 列表的 key 属性（但更强：强制唯一）</td>
+      <td>ID（太笼统）</td>
+    </tr>
+    <tr>
+      <td><strong>外键 (Foreign Key)</strong></td>
+      <td>指向另一张表主键的列，建立表间关系。</td>
+      <td>组件 props 中引用另一个组件的 ID</td>
+      <td>链接</td>
+    </tr>
+    <tr>
+      <td><strong>NULL</strong></td>
+      <td>表示「未知值」或「缺失值」，不等于任何值，包括 NULL 自身。</td>
+      <td>undefined（不是 null！）</td>
+      <td>空值、零、空字符串</td>
+    </tr>
+    <tr>
+      <td><strong>Schema</strong></td>
+      <td>数据库的结构定义——表名、列名、数据类型、约束的总和。</td>
+      <td>TypeScript 类型定义文件</td>
+      <td>数据库</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2>SQL 语句类型</h2>
+
+<table>
+  <thead>
+    <tr><th>术语</th><th>定义</th><th>包含命令</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>DDL</strong> (数据定义语言)</td>
+      <td>定义或修改表结构的语句。</td>
+      <td>CREATE TABLE / ALTER TABLE / DROP TABLE</td>
+    </tr>
+    <tr>
+      <td><strong>DML</strong> (数据操作语言)</td>
+      <td>增删改表中数据的语句。</td>
+      <td>INSERT / UPDATE / DELETE</td>
+    </tr>
+    <tr>
+      <td><strong>DQL</strong> (数据查询语言)</td>
+      <td>查询表中数据的语句。日常使用频率最高（~80%）。</td>
+      <td>SELECT</td>
+    </tr>
+    <tr>
+      <td><strong>DCL</strong> (数据控制语言)</td>
+      <td>管理数据库访问权限的语句。</td>
+      <td>GRANT / REVOKE</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2>SELECT 相关</h2>
+
+<table>
+  <thead>
+    <tr><th>术语</th><th>定义</th><th>前端类比</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>投影 (Projection)</strong></td>
+      <td>SELECT 中指定返回哪些列——从「所有列」中选取需要的子集。</td>
+      <td>对象解构 <code>const { name, price } = product</code></td>
+    </tr>
+    <tr>
+      <td><strong>过滤 (Selection / Filtering)</strong></td>
+      <td>WHERE 子句——按条件筛选行。</td>
+      <td><code>Array.filter()</code></td>
+    </tr>
+    <tr>
+      <td><strong>别名 (Alias)</strong></td>
+      <td>AS 关键字给列或表起的临时名称，仅在当前查询中有效。</td>
+      <td>变量重命名</td>
+    </tr>
+    <tr>
+      <td><strong>DISTINCT</strong></td>
+      <td>去重修饰符，使 SELECT 只返回不重复的值。</td>
+      <td><code>[...new Set(arr)]</code></td>
+    </tr>
+    <tr>
+      <td><strong>LIKE</strong></td>
+      <td>模糊匹配运算符。<code>%</code> 匹配任意多个字符，<code>_</code> 匹配一个字符。</td>
+      <td>正则表达式的简化版</td>
+    </tr>
+    <tr>
+      <td><strong>BETWEEN</strong></td>
+      <td>范围运算符，等价于 <code>&gt;= AND &lt;=</code>（包含边界值）。</td>
+      <td><code>x >= min && x <= max</code></td>
+    </tr>
+    <tr>
+      <td><strong>IN</strong></td>
+      <td>集合运算符，检查值是否在一组值中。</td>
+      <td><code>arr.includes(x)</code></td>
+    </tr>
+    <tr>
+      <td><strong>CASE WHEN</strong></td>
+      <td>SQL 中的条件表达式，类似 if-else 链。</td>
+      <td>三元表达式嵌套</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2>聚合与分组</h2>
+
+<table>
+  <thead>
+    <tr><th>术语</th><th>定义</th><th>前端类比</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>聚合函数</strong></td>
+      <td>对一组值执行计算并返回单个值的函数（COUNT / SUM / AVG / MIN / MAX）。</td>
+      <td><code>Array.reduce()</code></td>
+    </tr>
+    <tr>
+      <td><strong>GROUP BY</strong></td>
+      <td>将结果集按指定列的值分组，每组产生一行汇总结果。</td>
+      <td><code>lodash.groupBy()</code> + <code>.mapValues(reduce)</code></td>
+    </tr>
+    <tr>
+      <td><strong>HAVING</strong></td>
+      <td>对 GROUP BY 产生的分组结果进行过滤（WHERE 不能过滤分组）。</td>
+      <td>分组后再 <code>.filter()</code></td>
+    </tr>
+    <tr>
+      <td><strong>COUNT(*)</strong></td>
+      <td>统计结果集中的所有行数，包括含 NULL 的行。</td>
+      <td><code>arr.length</code></td>
+    </tr>
+    <tr>
+      <td><strong>COUNT(col)</strong></td>
+      <td>统计指定列中非 NULL 值的行数。</td>
+      <td><code>arr.filter(x => x != null).length</code></td>
+    </tr>
+    <tr>
+      <td><strong>黄金法则</strong></td>
+      <td>使用 GROUP BY 后，SELECT 中只能出现分组列或聚合函数结果。违反则报错。</td>
+      <td>TypeScript 类型约束——不满足条件就编译失败</td>
+    </tr>
+    <tr>
+      <td><strong>执行顺序</strong></td>
+      <td>SQL 的完整执行顺序：FROM → WHERE → GROUP BY → HAVING → SELECT → ORDER BY → LIMIT。</td>
+      <td>中间件管道——按固定顺序处理数据</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2>JOIN 相关</h2>
+
+<table>
+  <thead>
+    <tr><th>术语</th><th>定义</th><th>前端类比</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>主键 (Primary Key, PK)</strong></td>
+      <td>唯一标识表中每一行的列，不允许重复和 NULL。</td>
+      <td>React 列表的 key 属性（但更严格）</td>
+    </tr>
+    <tr>
+      <td><strong>外键 (Foreign Key, FK)</strong></td>
+      <td>指向另一张表主键的列，建立表间关系。</td>
+      <td>组件 props 中引用的另一个组件 ID</td>
+    </tr>
+    <tr>
+      <td><strong>INNER JOIN</strong></td>
+      <td>只返回两张表中都匹配的行（交集）。</td>
+      <td><code>arr1.filter(x => arr2.includes(x))</code></td>
+    </tr>
+    <tr>
+      <td><strong>LEFT JOIN</strong></td>
+      <td>返回左表全部行，右表无匹配时填 NULL。</td>
+      <td><code>arr1.map(x => ({...x, match: arr2.find(...)}))</code></td>
+    </tr>
+    <tr>
+      <td><strong>ON</strong></td>
+      <td>指定两张表的连接条件，决定哪些行应该匹配。</td>
+      <td>组件之间的 props 传递条件</td>
+    </tr>
+    <tr>
+      <td><strong>自关联 (Self JOIN)</strong></td>
+      <td>一张表与自身 JOIN，用于表示层级或递归关系。</td>
+      <td>树形组件中子节点引用父节点</td>
+    </tr>
+    <tr>
+      <td><strong>UNION</strong></td>
+      <td>纵向合并两个查询结果，自动去重。</td>
+      <td><code>[...new Set([...arr1, ...arr2])]</code></td>
+    </tr>
+    <tr>
+      <td><strong>UNION ALL</strong></td>
+      <td>纵向合并两个查询结果，保留所有行（包括重复）。</td>
+      <td><code>[...arr1, ...arr2]</code></td>
+    </tr>
+  </tbody>
+</table>
+
+<h2>子查询与 CTE</h2>
+
+<table>
+  <thead>
+    <tr><th>术语</th><th>定义</th><th>前端类比</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>子查询 (Subquery)</strong></td>
+      <td>嵌套在另一条 SQL 语句中的 SELECT 查询，作为中间结果供外层使用。</td>
+      <td>嵌套函数调用：<code>fn(getValue())</code></td>
+    </tr>
+    <tr>
+      <td><strong>标量子查询</strong></td>
+      <td>返回单个值（一行一列）的子查询，可用于任何需要表达式的位置。</td>
+      <td><code>const id = getId(); users.find(u => u.id === id)</code></td>
+    </tr>
+    <tr>
+      <td><strong>相关子查询</strong></td>
+      <td>引用外层查询列的子查询，对外层每一行执行一次（性能差）。</td>
+      <td><code>arr.map(x => lookup(x.field))</code> — 逐行调用</td>
+    </tr>
+    <tr>
+      <td><strong>CTE (WITH)</strong></td>
+      <td>公用表表达式，用 WITH 定义的命名临时结果集，提高可读性和复用性。</td>
+      <td>中间变量：<code>const intermediate = step1(); final = step2(intermediate)</code></td>
+    </tr>
+    <tr>
+      <td><strong>EXISTS</strong></td>
+      <td>检查子查询是否返回至少一行，返回布尔值（TRUE/FALSE）。</td>
+      <td><code>arr.some(item => condition)</code></td>
+    </tr>
+  </tbody>
+</table>
+
+<h2>窗口函数</h2>
+
+<table>
+  <thead>
+    <tr><th>术语</th><th>定义</th><th>前端类比</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>窗口函数 (Window Function)</strong></td>
+      <td>在保留所有行的同时，对每一行附加汇总信息的函数。语法：函数名() OVER (窗口定义)。</td>
+      <td><code>arr.map(x => ({...x, total: arr.reduce(...)}))</code></td>
+    </tr>
+    <tr>
+      <td><strong>OVER()</strong></td>
+      <td>窗口函数的核心子句，定义计算窗口的范围（PARTITION BY + ORDER BY + ROWS）。</td>
+      <td>函数的配置参数</td>
+    </tr>
+    <tr>
+      <td><strong>PARTITION BY</strong></td>
+      <td>在 OVER() 内将数据分成多个独立窗口，各自计算（不减少行数）。</td>
+      <td>分组但不 reduce：<code>groupBy().mapValues()</code></td>
+    </tr>
+    <tr>
+      <td><strong>ROW_NUMBER()</strong></td>
+      <td>为每行分配唯一序号，遇到相同值也分配不同编号。</td>
+      <td><code>arr.map((x, i) => ({...x, index: i}))</code></td>
+    </tr>
+    <tr>
+      <td><strong>RANK()</strong></td>
+      <td>排名函数，相同值相同排名，下一个排名跳号（1,1,3,4）。</td>
+      <td>运动会排名：并列第一，下一个是第三名</td>
+    </tr>
+    <tr>
+      <td><strong>DENSE_RANK()</strong></td>
+      <td>排名函数，相同值相同排名，下一个排名不跳号（1,1,2,3）。</td>
+      <td>密集排名：并列第一，下一个是第二名</td>
+    </tr>
+    <tr>
+      <td><strong>LAG(col, n)</strong></td>
+      <td>取前面第 n 行的值，用于环比分析。</td>
+      <td><code>arr[i - n]</code></td>
+    </tr>
+    <tr>
+      <td><strong>LEAD(col, n)</strong></td>
+      <td>取后面第 n 行的值，用于预测对比。</td>
+      <td><code>arr[i + n]</code></td>
+    </tr>
+    <tr>
+      <td><strong>NTILE(n)</strong></td>
+      <td>将分区内的行尽量均匀地分成 n 组，编号 1 到 n。</td>
+      <td>把数组等分成 n 个桶</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2>DML 与事务</h2>
+
+<table>
+  <thead>
+    <tr><th>术语</th><th>定义</th><th>前端类比</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>DML</strong></td>
+      <td>数据操作语言（INSERT / UPDATE / DELETE），用于增删改数据。</td>
+      <td><code>push / splice / reassign</code></td>
+    </tr>
+    <tr>
+      <td><strong>UPSERT</strong></td>
+      <td>存在则更新，不存在则插入。MySQL 用 ON DUPLICATE KEY UPDATE 实现。</td>
+      <td><code>map.has(key) ? map.set(key, update) : map.set(key, insert)</code></td>
+    </tr>
+    <tr>
+      <td><strong>软删除</strong></td>
+      <td>用标记列（如 deleted_at）表示删除，数据仍保留在表中。</td>
+      <td>CSS <code>display: none</code> 而非 DOM 移除</td>
+    </tr>
+    <tr>
+      <td><strong>硬删除</strong></td>
+      <td>真正的 DELETE，数据从表中永久移除。</td>
+      <td><code>arr.splice(i, 1)</code></td>
+    </tr>
+    <tr>
+      <td><strong>事务 (Transaction)</strong></td>
+      <td>一组 SQL 语句作为一个原子单元执行，要么全部成功，要么全部失败。</td>
+      <td>Git commit：所有文件一起提交或全部撤销</td>
+    </tr>
+    <tr>
+      <td><strong>ACID</strong></td>
+      <td>事务的四大特性：原子性、一致性、隔离性、持久性。</td>
+      <td>—</td>
+    </tr>
+    <tr>
+      <td><strong>COMMIT</strong></td>
+      <td>提交事务，使所有更改永久生效。</td>
+      <td><code>git commit</code></td>
+    </tr>
+    <tr>
+      <td><strong>ROLLBACK</strong></td>
+      <td>回滚事务，撤销所有未提交的更改。</td>
+      <td><code>git reset --hard HEAD~1</code></td>
+    </tr>
+    <tr>
+      <td><strong>FOR UPDATE</strong></td>
+      <td>在 SELECT 时锁定行，防止其他事务并发修改。</td>
+      <td>互斥锁（Mutex Lock）</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2>DDL 与表设计</h2>
+<table>
+  <thead>
+    <tr><th>术语</th><th>定义</th><th>前端类比</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>DDL</strong></td>
+      <td>数据定义语言（CREATE / ALTER / DROP / TRUNCATE），用于定义和修改表结构。</td>
+      <td>TypeScript 的 <code>interface</code> 定义</td>
+    </tr>
+    <tr>
+      <td><strong>CREATE TABLE</strong></td>
+      <td>创建新表，定义列名、数据类型和约束。</td>
+      <td>定义一个新的 TypeScript <code>interface</code></td>
+    </tr>
+    <tr>
+      <td><strong>ALTER TABLE</strong></td>
+      <td>修改已有表结构：添加列、修改列、删除列、添加约束。</td>
+      <td>给已有 interface 添加可选属性</td>
+    </tr>
+    <tr>
+      <td><strong>DROP TABLE</strong></td>
+      <td>删除整张表（结构 + 数据），不可恢复。</td>
+      <td>删除整个 .ts 文件</td>
+    </tr>
+    <tr>
+      <td><strong>TRUNCATE</strong></td>
+      <td>清空表数据但保留表结构，比 DELETE 快且不触发触发器。</td>
+      <td><code>arr.length = 0</code>（清空数组但保留变量）</td>
+    </tr>
+    <tr>
+      <td><strong>数据类型</strong></td>
+      <td>每列必须声明类型：INT、DECIMAL、VARCHAR、TEXT、DATETIME、BOOLEAN、JSON 等。</td>
+      <td>TypeScript 的类型注解 <code>: string | number | Date</code></td>
+    </tr>
+    <tr>
+      <td><strong>PRIMARY KEY</strong></td>
+      <td>主键约束，唯一标识每一行，不能为 NULL 且不能重复。</td>
+      <td>数组中每个对象的 <code>id</code> 字段</td>
+    </tr>
+    <tr>
+      <td><strong>FOREIGN KEY</strong></td>
+      <td>外键约束，引用另一张表的主键，维护引用完整性。</td>
+      <td>对象中嵌套的关联 ID：<code>userId: User['id']</code></td>
+    </tr>
+    <tr>
+      <td><strong>约束 (Constraint)</strong></td>
+      <td>对列值的规则限制：NOT NULL、UNIQUE、DEFAULT、CHECK、CASCADE 等。</td>
+      <td>PropTypes / Zod schema 校验</td>
+    </tr>
+    <tr>
+      <td><strong>AUTO_INCREMENT</strong></td>
+      <td>整数列自动生成递增值，通常用于主键。</td>
+      <td>自增 ID 生成器（<code>++counter</code>）</td>
+    </tr>
+    <tr>
+      <td><strong>CASCADE</strong></td>
+      <td>外键操作选项：父表删除/更新时自动级联到子表。</td>
+      <td>React 中删除父组件自动卸载子组件</td>
+    </tr>
+    <tr>
+      <td><strong>第一范式 (1NF)</strong></td>
+      <td>每列的值不可再分（原子性），不能有"列中列"。</td>
+      <td>对象属性值不能是逗号分隔的字符串</td>
+    </tr>
+    <tr>
+      <td><strong>第二范式 (2NF)</strong></td>
+      <td>满足 1NF 且每个非主键列完全依赖主键，不依赖主键的一部分。</td>
+      <td>组件 props 不能有部分未使用的 prop</td>
+    </tr>
+    <tr>
+      <td><strong>第三范式 (3NF)</strong></td>
+      <td>满足 2NF 且非主键列之间没有传递依赖（A→B→C 应拆表）。</td>
+      <td>避免在组件 state 中存派生数据（用 computed/computed 代替）</td>
+    </tr>
+    <tr>
+      <td><strong>反范式</strong></td>
+      <td>有意识地违反范式规则，用冗余换查询性能，常见于读多写少场景。</td>
+      <td>预计算缓存（Memoization）</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2>索引与性能优化</h2>
+<table>
+  <thead>
+    <tr><th>术语</th><th>定义</th><th>前端类比</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>索引 (Index)</strong></td>
+      <td>数据库中用于加速查询的数据结构，类似书的目录。</td>
+      <td>JavaScript 的 <code>Map</code> 或哈希表</td>
+    </tr>
+    <tr>
+      <td><strong>B-Tree</strong></td>
+      <td>平衡多叉树，MySQL 默认的索引结构，支持等值和范围查询。</td>
+      <td>排序后的数组 + 二分查找</td>
+    </tr>
+    <tr>
+      <td><strong>全表扫描</strong></td>
+      <td>没有索引时，数据库从第一行读到最后一行查找。</td>
+      <td><code>array.find()</code> 遍历整个数组</td>
+    </tr>
+    <tr>
+      <td><strong>复合索引</strong></td>
+      <td>包含多列的索引，遵循最左前缀原则。</td>
+      <td>多级排序：<code>arr.sort((a,b) => a.x - b.x || a.y - b.y)</code></td>
+    </tr>
+    <tr>
+      <td><strong>最左前缀原则</strong></td>
+      <td>复合索引 (A,B,C) 只能用于 A、A+B、A+B+C 的查询。</td>
+      <td>电话簿先按姓再按名，只知名无法快速查找</td>
+    </tr>
+    <tr>
+      <td><strong>覆盖索引</strong></td>
+      <td>查询的所有列都在索引中，无需回表查数据。</td>
+      <td>从缓存直接返回，无需请求源服务器</td>
+    </tr>
+    <tr>
+      <td><strong>回表</strong></td>
+      <td>通过索引找到行指针后，再回到主表读取完整数据。</td>
+      <td>从缓存 miss 后回源请求</td>
+    </tr>
+    <tr>
+      <td><strong>唯一索引</strong></td>
+      <td>保证索引列值不重复的索引，允许 NULL。</td>
+      <td><code>Set</code> 数据结构（值唯一）</td>
+    </tr>
+    <tr>
+      <td><strong>索引失效</strong></td>
+      <td>某些写法导致已创建的索引无法被使用，退化为全表扫描。</td>
+      <td>缓存穿透（绕过缓存直接查数据库）</td>
+    </tr>
+    <tr>
+      <td><strong>选择性</strong></td>
+      <td>索引列不同值的数量与总行数的比值，越高越好。</td>
+      <td>哈希表的负载因子</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2>EXPLAIN 与查询优化</h2>
+<table>
+  <thead>
+    <tr><th>术语</th><th>定义</th><th>前端类比</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>EXPLAIN</strong></td>
+      <td>查看 SQL 执行计划的命令，不实际执行查询。</td>
+      <td>Chrome DevTools Performance 面板</td>
+    </tr>
+    <tr>
+      <td><strong>执行计划</strong></td>
+      <td>MySQL 决定如何执行查询的详细方案（用什么索引、怎么 JOIN、怎么排序）。</td>
+      <td>Webpack 编译流程（先做什么后做什么）</td>
+    </tr>
+    <tr>
+      <td><strong>type (ALL)</strong></td>
+      <td>全表扫描，性能最差的访问类型。</td>
+      <td>每次父组件更新都完整重渲染</td>
+    </tr>
+    <tr>
+      <td><strong>type (ref)</strong></td>
+      <td>通过普通索引等值查询，性能好。</td>
+      <td>用了 memo，大部分情况跳过渲染</td>
+    </tr>
+    <tr>
+      <td><strong>type (range)</strong></td>
+      <td>索引范围扫描，性能较好。</td>
+      <td>条件渲染，只渲染一部分</td>
+    </tr>
+    <tr>
+      <td><strong>Using filesort</strong></td>
+      <td>需要额外排序，无法利用索引排序。</td>
+      <td>数据返回后再在 JS 中 Array.sort()</td>
+    </tr>
+    <tr>
+      <td><strong>Using temporary</strong></td>
+      <td>使用了临时表，常见于 GROUP BY。</td>
+      <td>创建临时 DOM 节点再移动</td>
+    </tr>
+    <tr>
+      <td><strong>Using index</strong></td>
+      <td>覆盖索引，无需回表，性能好。</td>
+      <td>从缓存直接返回</td>
+    </tr>
+    <tr>
+      <td><strong>慢查询日志</strong></td>
+      <td>自动记录执行时间超过阈值的 SQL。</td>
+      <td>性能监控上报（如 Sentry）</td>
+    </tr>
+    <tr>
+      <td><strong>延迟关联</strong></td>
+      <td>先用覆盖索引取 ID，再回表取数据，优化深分页。</td>
+      <td>虚拟列表（只渲染可见区域）</td>
+    </tr>
+    <tr>
+      <td><strong>游标分页</strong></td>
+      <td>用上一页最后一条的 ID 作为起点，避免大 offset。</td>
+      <td>无限滚动（记住 lastCursor）</td>
+    </tr>
+  </tbody>
+</table>
+
+<p><em>术语表会随课程推进持续更新。每个术语只有在课程中真正理解后才会被收录。</em></p>
+
+<div class="lesson-footer">
+  <p><a href="../lessons/0001-sql-overview-and-select.html">← Lesson 01</a> | <a href="../lessons/0002-aggregate-functions-and-group-by.html">← Lesson 02</a> | <a href="../lessons/0003-join-multi-table.html">← Lesson 03</a> | <a href="../lessons/0004-subqueries-and-cte.html">← Lesson 04</a> | <a href="../lessons/0005-window-functions.html">← Lesson 05</a> | <a href="../lessons/0006-dml-insert-update-delete.html">← Lesson 06</a> | <a href="../lessons/0007-ddl-and-normalization.html">← Lesson 07</a> | <a href="../lessons/0008-index-principles.html">← Lesson 08</a> | <a href="../lessons/0009-explain-and-optimization.html">← Lesson 09</a></p>
+</div>
+
+</body>
+</html>

@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 06 — 数据操作 INSERT/UPDATE/DELETE</title>
+  <link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+
+<h1>Lesson 06 — 数据操作 INSERT/UPDATE/DELETE</h1>
+<div class="lesson-meta">
+  <span>📅 预计 25 分钟</span>
+  <span>🎯 增删改 + 事务基础</span>
+  <span>前置：<a href="0005-window-functions.html">Lesson 05</a></span>
+</div>
+
+<h2>一、从查询到修改：DML 的三大命令</h2>
+
+<p>前五课我们一直在学「读」数据（SELECT）。但真实系统中，数据是动态变化的——用户注册、下单、修改资料、删除评论……这些都需要<strong>写</strong>数据。</p>
+
+<p>SQL 中负责「写」的命令统称为 <strong>DML（Data Manipulation Language，数据操作语言）</strong>，包含三个核心命令：</p>
+
+<table>
+  <thead>
+    <tr><th>命令</th><th>作用</th><th>前端类比</th><th>风险等级</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>INSERT</code></td><td>插入新行</td><td><code>arr.push(newItem)</code></td><td>🟢 低</td></tr>
+    <tr><td><code>UPDATE</code></td><td>修改现有行</td><td><code>arr[i] = newValue</code></td><td>🟡 中</td></tr>
+    <tr><td><code>DELETE</code></td><td>删除行</td><td><code>arr.splice(i, 1)</code></td><td>🔴 高</td></tr>
+  </tbody>
+</table>
+
+<div class="callout callout-warn">
+  <p><strong>⚠️ 重要提醒</strong>：在生产环境中执行 UPDATE 或 DELETE 之前，<strong>永远先用 SELECT 确认要影响的行</strong>。写错 WHERE 条件可能导致全表被更新或删除——这是最常见的数据库事故。</p>
+</div>
+
+<h2>二、INSERT：插入新数据</h2>
+
+<h3>基本语法</h3>
+
+<pre><code><span class="cmt">-- 插入一行，指定所有列的值</span>
+<span class="kw">INSERT INTO</span> <span class="tbl">users</span> (<span class="tbl">name</span>, <span class="tbl">email</span>, <span class="tbl">city</span>)
+<span class="kw">VALUES</span> (<span class="str">'赵六'</span>, <span class="str">'zhao@mail.com'</span>, <span class="str">'广州'</span>);
+
+<span class="cmt">-- 如果表有自增主键（AUTO_INCREMENT），可以省略 id</span>
+<span class="cmt">-- MySQL 会自动分配下一个 id</span></code></pre>
+
+<h3>批量插入</h3>
+
+<p>一次 INSERT 可以插入多行，比逐行插入快得多：</p>
+
+<pre><code><span class="kw">INSERT INTO</span> <span class="tbl">products</span> (<span class="tbl">name</span>, <span class="tbl">category</span>, <span class="tbl">price</span>)
+<span class="kw">VALUES</span>
+  (<span class="str">'蓝牙耳机'</span>, <span class="str">'电子产品'</span>, <span class="num">199</span>),
+  (<span class="str">'Python 入门'</span>, <span class="str">'图书'</span>, <span class="num">49</span>),
+  (<span class="str">'运动T恤'</span>, <span class="str">'服装'</span>, <span class="num">89</span>);</code></pre>
+
+<div class="callout callout-analogy">
+  <p>批量 INSERT 就像 JS 中的 <code>arr.push(...items)</code> 展开运算符——一次性添加多个元素，比循环 push 快。</p>
+</div>
+
+<h3>INSERT ... SELECT</h3>
+
+<p>从另一个查询的结果中插入数据，常用于数据迁移或备份：</p>
+
+<pre><code><span class="cmt">-- 把 2025 年的订单归档到历史表</span>
+<span class="kw">INSERT INTO</span> <span class="tbl">orders_archive</span> (<span class="tbl">id</span>, <span class="tbl">user_id</span>, <span class="tbl">amount</span>, <span class="tbl">order_date</span>)
+<span class="kw">SELECT</span> <span class="tbl">id</span>, <span class="tbl">user_id</span>, <span class="tbl">amount</span>, <span class="tbl">order_date</span>
+<span class="kw">FROM</span> <span class="tbl">orders</span>
+<span class="kw">WHERE</span> <span class="tbl">order_date</span> <span class="op">&lt;</span> <span class="str">'2026-01-01'</span>;</code></pre>
+
+<h3>UPSERT：存在则更新，不存在则插入</h3>
+
+<p>MySQL 用 <code>ON DUPLICATE KEY UPDATE</code> 实现 UPSERT（Update or Insert）：</p>
+
+<pre><code><span class="cmt">-- 如果 user_id 已存在（唯一键冲突），则更新 last_login；否则插入新行</span>
+<span class="kw">INSERT INTO</span> <span class="tbl">user_stats</span> (<span class="tbl">user_id</span>, <span class="tbl">login_count</span>, <span class="tbl">last_login</span>)
+<span class="kw">VALUES</span> (<span class="num">1</span>, <span class="num">1</span>, <span class="kw">NOW</span>())
+<span class="kw">ON DUPLICATE KEY UPDATE</span>
+  <span class="tbl">login_count</span> <span class="op">=</span> <span class="tbl">login_count</span> <span class="op">+</span> <span class="num">1</span>,
+  <span class="tbl">last_login</span> <span class="op">=</span> <span class="kw">VALUES</span>(<span class="tbl">last_login</span>);</code></pre>
+
+<div class="callout callout-tip">
+  <p><strong>使用场景</strong>：统计用户登录次数、记录最后访问时间、缓存更新等需要「有则累加，无则新建」的场景。</p>
+</div>
+
+<h2>三、UPDATE：修改现有数据</h2>
+
+<h3>基本语法</h3>
+
+<pre><code><span class="cmt">-- ⚠️ 第一步：先用 SELECT 确认要更新的行</span>
+<span class="kw">SELECT</span> * <span class="kw">FROM</span> <span class="tbl">users</span> <span class="kw">WHERE</span> <span class="tbl">id</span> <span class="op">=</span> <span class="num">1</span>;
+
+<span class="cmt">-- 第二步：确认无误后执行 UPDATE</span>
+<span class="kw">UPDATE</span> <span class="tbl">users</span>
+<span class="kw">SET</span> <span class="tbl">email</span> <span class="op">=</span> <span class="str">'new_zhang@mail.com'</span>,
+    <span class="tbl">city</span> <span class="op">=</span> <span class="str">'杭州'</span>
+<span class="kw">WHERE</span> <span class="tbl">id</span> <span class="op">=</span> <span class="num">1</span>;</code></pre>
+
+<div class="callout callout-warn">
+  <p><strong>⚠️ 永远不要忘记 WHERE！</strong>没有 WHERE 的 UPDATE 会更新<strong>整张表</strong>的所有行。这是新手最容易犯的致命错误。</p>
+</div>
+
+<h3>基于计算的更新</h3>
+
+<pre><code><span class="cmt">-- 所有电子产品涨价 10%</span>
+<span class="kw">UPDATE</span> <span class="tbl">products</span>
+<span class="kw">SET</span> <span class="tbl">price</span> <span class="op">=</span> <span class="tbl">price</span> <span class="op">*</span> <span class="num">1.1</span>
+<span class="kw">WHERE</span> <span class="tbl">category</span> <span class="op">=</span> <span class="str">'电子产品'</span>;
+
+<span class="cmt">-- 库存减 1（下单时扣减库存）</span>
+<span class="kw">UPDATE</span> <span class="tbl">products</span>
+<span class="kw">SET</span> <span class="tbl">stock</span> <span class="op">=</span> <span class="tbl">stock</span> <span class="op">-</span> <span class="num">1</span>
+<span class="kw">WHERE</span> <span class="tbl">id</span> <span class="op">=</span> <span class="num">201</span> <span class="kw">AND</span> <span class="tbl">stock</span> <span class="op">></span> <span class="num">0</span>;</code></pre>
+
+<h3>多表 UPDATE</h3>
+
+<p>MySQL 支持在 UPDATE 中 JOIN 其他表：</p>
+
+<pre><code><span class="cmt">-- 给每个用户的 stats 表填入订单总数</span>
+<span class="kw">UPDATE</span> <span class="tbl">user_stats</span> <span class="tbl">us</span>
+<span class="kw">INNER JOIN</span> (
+  <span class="kw">SELECT</span> <span class="tbl">user_id</span>, <span class="fn">COUNT</span>(*) <span class="kw">AS</span> <span class="tbl">cnt</span>
+  <span class="kw">FROM</span> <span class="tbl">orders</span>
+  <span class="kw">GROUP BY</span> <span class="tbl">user_id</span>
+) <span class="tbl">o</span> <span class="kw">ON</span> <span class="tbl">us</span>.<span class="tbl">user_id</span> <span class="op">=</span> <span class="tbl">o</span>.<span class="tbl">user_id</span>
+<span class="kw">SET</span> <span class="tbl">us</span>.<span class="tbl">order_count</span> <span class="op">=</span> <span class="tbl">o</span>.<span class="tbl">cnt</span>;</code></pre>
+
+<h2>四、DELETE：删除数据</h2>
+
+<h3>基本语法</h3>
+
+<pre><code><span class="cmt">-- ⚠️ 第一步：先用 SELECT 确认要删除的行</span>
+<span class="kw">SELECT</span> * <span class="kw">FROM</span> <span class="tbl">orders</span> <span class="kw">WHERE</span> <span class="tbl">id</span> <span class="op">=</span> <span class="num">101</span>;
+
+<span class="cmt">-- 第二步：确认无误后执行 DELETE</span>
+<span class="kw">DELETE FROM</span> <span class="tbl">orders</span>
+<span class="kw">WHERE</span> <span class="tbl">id</span> <span class="op">=</span> <span class="num">101</span>;</code></pre>
+
+<div class="callout callout-warn">
+  <p><strong>⚠️ 和 UPDATE 一样，DELETE 也必须有 WHERE！</strong>没有 WHERE 的 DELETE 会清空整张表。</p>
+</div>
+
+<h3>软删除 vs 硬删除</h3>
+
+<p>在实际项目中，直接物理删除数据（硬删除）很少见。更常见的做法是<strong>软删除</strong>——用一个标记列表示该行已「删除」，但不真正从表中移除：</p>
+
+<pre><code><span class="cmt">-- 表结构中添加 deleted_at 列</span>
+<span class="kw">ALTER TABLE</span> <span class="tbl">users</span> <span class="kw">ADD COLUMN</span> <span class="tbl">deleted_at</span> <span class="tbl">DATETIME</span> <span class="kw">DEFAULT NULL</span>;
+
+<span class="cmt">-- 软删除：设置删除时间</span>
+<span class="kw">UPDATE</span> <span class="tbl">users</span>
+<span class="kw">SET</span> <span class="tbl">deleted_at</span> <span class="op">=</span> <span class="kw">NOW</span>()
+<span class="kw">WHERE</span> <span class="tbl">id</span> <span class="op">=</span> <span class="num">1</span>;
+
+<span class="cmt">-- 查询时排除已软删除的行</span>
+<span class="kw">SELECT</span> * <span class="kw">FROM</span> <span class="tbl">users</span>
+<span class="kw">WHERE</span> <span class="tbl">deleted_at</span> <span class="kw">IS NULL</span>;</code></pre>
+
+<div class="callout callout-analogy">
+  <p>软删除就像前端中的「隐藏」而不是「销毁」——数据还在，只是不显示了。这样做的好处是可以恢复误删的数据，也方便审计追踪。</p>
+</div>
+
+<h3>级联删除</h3>
+
+<p>当删除父表中的一行时，子表中关联的行怎么办？有两种策略：</p>
+
+<ul>
+  <li><strong>CASCADE</strong>：自动删除子表中所有关联行</li>
+  <li><strong>RESTRICT / NO ACTION</strong>：如果子表有关联行，禁止删除父行</li>
+</ul>
+
+<pre><code><span class="cmt">-- 创建外键时指定级联删除</span>
+<span class="kw">ALTER TABLE</span> <span class="tbl">orders</span>
+<span class="kw">ADD CONSTRAINT</span> <span class="tbl">fk_orders_user</span>
+  <span class="kw">FOREIGN KEY</span> (<span class="tbl">user_id</span>) <span class="kw">REFERENCES</span> <span class="tbl">users</span>(<span class="tbl">id</span>)
+  <span class="kw">ON DELETE CASCADE</span>;  <span class="cmt">-- 删除用户时，自动删除其所有订单</span></code></pre>
+
+<h2>五、事务：保证数据一致性</h2>
+
+<p>前面的例子都是单条语句。但在真实业务中，一个操作往往涉及<strong>多条 SQL</strong>。比如转账：</p>
+
+<ol>
+  <li>从 A 账户扣款</li>
+  <li>向 B 账户加款</li>
+</ol>
+
+<p>如果第 1 步成功了，第 2 步失败了怎么办？A 的钱少了，B 的钱没多——数据不一致了。<strong>事务</strong>就是为了解决这个问题。</p>
+
+<h3>事务的 ACID 特性</h3>
+
+<table>
+  <thead>
+    <tr><th>特性</th><th>含义</th><th>说明</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><strong>A</strong>tomicity（原子性）</td><td>要么全部成功，要么全部失败</td><td>转账的两步操作不可分割</td></tr>
+    <tr><td><strong>C</strong>onsistency（一致性）</td><td>事务前后数据都符合约束</td><td>转账前后总金额不变</td></tr>
+    <tr><td><strong>I</strong>solation（隔离性）</td><td>并发事务互不干扰</td><td>两个转账同时进行不会出错</td></tr>
+    <tr><td><strong>D</strong>urability（持久性）</td><td>提交后永久保存</td><td>断电也不会丢失</td></tr>
+  </tbody>
+</table>
+
+<h3>事务的基本操作</h3>
+
+<pre><code><span class="cmt">-- 开始事务</span>
+<span class="kw">START TRANSACTION</span>;
+
+<span class="cmt">-- 步骤 1：从 A 扣款</span>
+<span class="kw">UPDATE</span> <span class="tbl">accounts</span> <span class="kw">SET</span> <span class="tbl">balance</span> <span class="op">=</span> <span class="tbl">balance</span> <span class="op">-</span> <span class="num">100</span> <span class="kw">WHERE</span> <span class="tbl">id</span> <span class="op">=</span> <span class="num">1</span>;
+
+<span class="cmt">-- 步骤 2：向 B 加款</span>
+<span class="kw">UPDATE</span> <span class="tbl">accounts</span> <span class="kw">SET</span> <span class="tbl">balance</span> <span class="op">=</span> <span class="tbl">balance</span> <span class="op">+</span> <span class="num">100</span> <span class="kw">WHERE</span> <span class="tbl">id</span> <span class="op">=</span> <span class="num">2</span>;
+
+<span class="cmt">-- 如果都成功了，提交事务（永久生效）</span>
+<span class="kw">COMMIT</span>;
+
+<span class="cmt">-- 如果出错了，回滚事务（撤销所有更改）</span>
+<span class="cmt">ROLLBACK</span>;</code></pre>
+
+<div class="callout callout-analogy">
+  <p>事务就像 Git 的一次 commit：<br><br>
+  <code>git add file1 file2</code>&nbsp;&nbsp;&nbsp;// START TRANSACTION<br>
+  <code>git commit -m "..."</code>&nbsp;&nbsp;&nbsp;// COMMIT<br>
+  <code>git reset --hard HEAD~1</code>&nbsp;&nbsp;&nbsp;// ROLLBACK<br><br>
+  要么所有文件一起提交，要么全部撤销。</p>
+</div>
+
+<h3>自动提交（Auto Commit）</h3>
+
+<p>默认情况下，MySQL 每条语句都是一个独立事务（自动提交）。如果需要显式控制事务，必须先关闭自动提交或用 <code>START TRANSACTION</code> 开启手动模式。</p>
+
+<pre><code><span class="cmt">-- 查看当前自动提交状态</span>
+<span class="kw">SELECT</span> @@<span class="tbl">autocommit</span>;  <span class="cmt">-- 1 = 开启，0 = 关闭</span>
+
+<span class="cmt">-- 临时关闭自动提交</span>
+<span class="kw">SET</span> @@<span class="tbl">autocommit</span> <span class="op">=</span> <span class="num">0</span>;
+
+<span class="cmt">-- 记得用完再打开</span>
+<span class="kw">SET</span> @@<span class="tbl">autocommit</span> <span class="op">=</span> <span class="num">1</span>;</code></pre>
+
+<h2>六、实战：完整的订单流程</h2>
+
+<p>让我们把 INSERT、UPDATE 和事务组合起来，模拟一个真实的下单流程：</p>
+
+<pre><code><span class="kw">START TRANSACTION</span>;
+
+<span class="cmt">-- 1. 检查库存是否充足</span>
+<span class="kw">SELECT</span> <span class="tbl">stock</span> <span class="kw">FROM</span> <span class="tbl">products</span> <span class="kw">WHERE</span> <span class="tbl">id</span> <span class="op">=</span> <span class="num">201</span> <span class="kw">FOR UPDATE</span>;
+<span class="cmt">-- FOR UPDATE 锁定该行，防止并发修改</span>
+
+<span class="cmt">-- 2. 扣减库存</span>
+<span class="kw">UPDATE</span> <span class="tbl">products</span>
+<span class="kw">SET</span> <span class="tbl">stock</span> <span class="op">=</span> <span class="tbl">stock</span> <span class="op">-</span> <span class="num">1</span>
+<span class="kw">WHERE</span> <span class="tbl">id</span> <span class="op">=</span> <span class="num">201</span> <span class="kw">AND</span> <span class="tbl">stock</span> <span class="op">></span> <span class="num">0</span>;
+
+<span class="cmt">-- 3. 创建订单</span>
+<span class="kw">INSERT INTO</span> <span class="tbl">orders</span> (<span class="tbl">user_id</span>, <span class="tbl">product_id</span>, <span class="tbl">amount</span>, <span class="tbl">order_date</span>)
+<span class="kw">VALUES</span> (<span class="num">1</span>, <span class="num">201</span>, <span class="num">299</span>, <span class="kw">NOW</span>());
+
+<span class="cmt">-- 4. 更新用户消费统计</span>
+<span class="kw">UPDATE</span> <span class="tbl">user_stats</span>
+<span class="kw">SET</span> <span class="tbl">total_spent</span> <span class="op">=</span> <span class="tbl">total_spent</span> <span class="op">+</span> <span class="num">299</span>,
+    <span class="tbl">order_count</span> <span class="op">=</span> <span class="tbl">order_count</span> <span class="op">+</span> <span class="num">1</span>
+<span class="kw">WHERE</span> <span class="tbl">user_id</span> <span class="op">=</span> <span class="num">1</span>;
+
+<span class="cmt">-- 5. 提交事务</span>
+<span class="kw">COMMIT</span>;
+
+<span class="cmt">-- 如果任何一步失败（如库存不足），执行：</span>
+<span class="cmt">ROLLBACK</span>;</code></pre>
+
+<div class="callout callout-tip">
+  <p><strong>关键点</strong>：<code>FOR UPDATE</code> 在 SELECT 时锁定行，防止其他事务同时修改同一行。这是处理并发的基本手段。</p>
+</div>
+
+<h2>七、DML 的安全实践</h2>
+
+<p>在生产环境执行 DML 时，遵循这些原则可以避免灾难：</p>
+
+<ol>
+  <li><strong>先 SELECT 再 UPDATE/DELETE</strong>：确认 WHERE 条件匹配的行数正确</li>
+  <li><strong>用小事务</strong>：不要在一个事务里做太多事，减少锁竞争</li>
+  <li><strong>避免全表操作</strong>：UPDATE/DELETE 不带 WHERE 是极其危险的</li>
+  <li><strong>备份后再操作</strong>：大批量修改前，先备份受影响的数据</li>
+  <li><strong>使用软删除</strong>：除非确定不需要恢复，否则优先用软删除</li>
+  <li><strong>测试环境先验证</strong>：先在测试库跑一遍，确认无误再到生产库</li>
+</ol>
+
+<h2>🧪 知识检验（5 道题）</h2>
+
+<div class="quiz" id="quiz">
+  <div class="quiz-question" data-correct="2">
+    <p><strong>Q1.</strong> 以下哪条语句会删除 users 表中的所有行？</p>
+    <ul class="quiz-options">
+      <li data-idx="0"><code>DELETE FROM users WHERE id > 0</code></li>
+      <li data-idx="1"><code>DELETE users</code></li>
+      <li data-idx="2"><code>DELETE FROM users</code></li>
+      <li data-idx="3"><code>REMOVE ALL FROM users</code></li>
+    </ul>
+    <div class="quiz-feedback correct-fb">✅ 正确！没有 WHERE 的 DELETE FROM users 会删除整张表的所有行。这是非常危险的操作。</div>
+    <div class="quiz-feedback wrong-fb">❌ DELETE FROM users（不带 WHERE）会删除所有行。第一个选项只删除 id > 0 的行（可能也是全部，取决于数据）。</div>
+  </div>
+
+  <div class="quiz-question" data-correct="1">
+    <p><strong>Q2.</strong> 事务的 ACID 中，A（Atomicity）指的是？</p>
+    <ul class="quiz-options">
+      <li data-idx="0">事务完成后数据永久保存</li>
+      <li data-idx="1">事务中的操作要么全部成功，要么全部失败</li>
+      <li data-idx="2">并发事务互不干扰</li>
+      <li data-idx="3">事务前后数据符合约束</li>
+    </ul>
+    <div class="quiz-feedback correct-fb">✅ 正确！原子性（Atomicity）意味着事务是不可分割的最小单元，要么全做，要么全不做。</div>
+    <div class="quiz-feedback wrong-fb">❌ A = Atomicity（原子性）= 全部成功或全部失败。C = Consistency（一致性），I = Isolation（隔离性），D = Durability（持久性）。</div>
+  </div>
+
+  <div class="quiz-question" data-correct="0">
+    <p><strong>Q3.</strong> 软删除和硬删除的区别是？</p>
+    <ul class="quiz-options">
+      <li data-idx="0">软删除用标记列表示删除，数据仍在表中；硬删除直接从表中移除</li>
+      <li data-idx="1">软删除更快，硬删除更慢</li>
+      <li data-idx="2">软删除只能用于用户表，硬删除用于订单表</li>
+      <li data-idx="3">没有区别，只是叫法不同</li>
+    </ul>
+    <div class="quiz-feedback correct-fb">✅ 正确！软删除是用 deleted_at 等标记列表示「已删除」，数据还在；硬删除是真正的 DELETE，数据永久消失。</div>
+    <div class="quiz-feedback wrong-fb">❌ 软删除 = 标记删除（数据保留，可恢复）；硬删除 = 物理删除（数据永久消失）。实际项目中软删除更常见。</div>
+  </div>
+
+  <div class="quiz-question" data-correct="3">
+    <p><strong>Q4.</strong> <code>INSERT INTO users (name, email) VALUES ('张三', 'zhang@mail.com') ON DUPLICATE KEY UPDATE email = VALUES(email)</code> 的作用是？</p>
+    <ul class="quiz-options">
+      <li data-idx="0">总是插入新行</li>
+      <li data-idx="1">总是更新已有行</li>
+      <li data-idx="2">如果 name 重复则更新，否则插入</li>
+      <li data-idx="3">如果唯一键冲突则更新，否则插入（UPSERT）</li>
+    </ul>
+    <div class="quiz-feedback correct-fb">✅ 正确！ON DUPLICATE KEY UPDATE 实现 UPSERT：唯一键（主键或 UNIQUE 索引）冲突时更新，否则插入新行。</div>
+    <div class="quiz-feedback wrong-fb">❌ 这是 UPSERT 模式：如果插入会导致唯一键冲突（主键或 UNIQUE 列重复），则执行 UPDATE；否则正常 INSERT。</div>
+  </div>
+
+  <div class="quiz-question" data-correct="1">
+    <p><strong>Q5.</strong> 在事务中，ROLLBACK 的作用是？</p>
+    <ul class="quiz-options">
+      <li data-idx="0">永久保存所有更改</li>
+      <li data-idx="1">撤销事务中的所有更改，回到事务开始前的状态</li>
+      <li data-idx="2">提交部分更改</li>
+      <li data-idx="3">开始一个新事务</li>
+    </ul>
+    <div class="quiz-feedback correct-fb">✅ 正确！ROLLBACK 回滚事务，撤销从 START TRANSACTION 以来的所有更改，就像什么都没发生过。</div>
+    <div class="quiz-feedback wrong-fb">❌ ROLLBACK = 回滚 = 撤销所有更改。COMMIT = 提交 = 永久保存。START TRANSACTION = 开始新事务。</div>
+  </div>
+</div>
+
+<h2>📖 推荐阅读</h2>
+
+<ul>
+  <li><strong>首选</strong>：<a href="https://dev.mysql.com/doc/refman/8.0/en/insert.html" target="_blank">MySQL INSERT 文档</a> — 最权威的语法参考。</li>
+  <li><strong>深度</strong>：<a href="https://www.oreilly.com/library/view/learning-sql-3rd/9781492057604/" target="_blank">Learning SQL, 3rd Ed.</a> 第 6-7 章 — 系统讲解 DML 和事务。</li>
+  <li><strong>事务详解</strong>：<a href="https://dev.mysql.com/doc/refman/8.0/en/innodb-transaction-model.html" target="_blank">MySQL InnoDB 事务模型</a> — 深入理解 ACID 和隔离级别。</li>
+  <li><strong>最佳实践</strong>：<a href="https://use-the-index-luke.com" target="_blank">Use The Index, Luke!</a> — 理解 DML 对索引和性能的影响。</li>
+</ul>
+
+<div class="callout callout-tip">
+  <p><strong>🤖 随时问我！</strong> 如果你对事务的隔离级别有疑问、想了解更多的并发控制技巧、或者想看更多 DML 实战案例，直接问我。</p>
+</div>
+
+<div class="lesson-nav">
+  <a href="0005-window-functions.html">← 上一课：窗口函数</a>
+  <a href="#">下一课：表设计与范式 →</a>
+</div>
+
+<div class="lesson-footer">
+  <p>Lesson 06 — SQL 学习系列 | 基于 MySQL 8.0 | <a href="../reference/glossary.html">术语表</a> | <a href="../reference/dml-cheatsheet.html">DML 速查</a></p>
+</div>
+
+<script>
+document.querySelectorAll('.quiz-question').forEach(question => {
+  const correct = parseInt(question.dataset.correct);
+  const options = question.querySelectorAll('.quiz-options li');
+  const feedbacks = question.querySelectorAll('.quiz-feedback');
+
+  options.forEach(option => {
+    option.addEventListener('click', () => {
+      if (question.classList.contains('answered')) return;
+      question.classList.add('answered');
+
+      const idx = parseInt(option.dataset.idx);
+      const isCorrect = idx === correct;
+
+      options.forEach(o => o.style.pointerEvents = 'none');
+      option.classList.add(isCorrect ? 'correct' : 'wrong');
+
+      if (!isCorrect) {
+        options[correct].classList.add('correct');
+      }
+
+      feedbacks.forEach(fb => fb.classList.remove('show'));
+      feedbacks[isCorrect ? 0 : 1].classList.add('show');
+    });
+  });
+});
+</script>
+
+</body>
+</html>

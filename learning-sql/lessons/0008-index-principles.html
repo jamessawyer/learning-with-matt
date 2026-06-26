@@ -1,0 +1,530 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 08: 索引原理与优化 — SQL 学习之路</title>
+  <link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+  <div class="lesson-header">
+    <h1>Lesson 08: 索引原理与优化</h1>
+    <p class="lesson-meta">第 8 课 · 预计阅读 15 分钟</p>
+  </div>
+
+  <div class="lesson-content">
+
+    <h2>为什么需要索引？</h2>
+
+    <p>想象你有一本 1000 页的书，想找"数据库索引"这个词。你会怎么做？</p>
+
+    <p>最直接的方式是从第 1 页翻到第 1000 页，逐页查找。这就是<strong>全表扫描</strong>（Full Table Scan）—— 数据库从第一行读到最后一行。</p>
+
+    <p>但大多数人会翻到书后的<strong>索引页</strong>，找到词条对应的页码，直接翻到那一页。这就是数据库索引的工作原理。</p>
+
+    <div class="analogy">
+      <h3>🔗 前端类比</h3>
+      <p>索引就像 JavaScript 中的 <code>Map</code> 或对象的哈希表：</p>
+      <ul>
+        <li>没有索引时：遍历数组找对象 <code>users.find(u => u.id === 100)</code> — O(n)</li>
+        <li>有索引时：直接通过哈希表查找 <code>map.get(100)</code> — O(1) 或 O(log n)</li>
+      </ul>
+      <p>索引的本质就是<strong>用空间换时间</strong>——额外存储一份"目录"数据，让查询更快。</p>
+    </div>
+
+    <h2>B-Tree 索引：数据库的默认选择</h2>
+
+    <p>MySQL 默认使用 <strong>B-Tree</strong>（平衡多叉树）作为索引结构。你不需要理解完整的 B-Tree 实现，但需要知道它的核心特性：</p>
+
+    <div class="code-block">
+      <pre><code>一个简单的 B-Tree 示意（3 层）：
+
+                    [10 | 20 | 30]           ← 根节点
+                   /      |      \
+            [5|7]      [15|18]     [25|28]    ← 中间节点
+            / | \      / | \      / | \
+          [1][3][5] [7][9][11] [13][15][17]  ← 叶子节点（存实际数据指针）</code></pre>
+    </div>
+
+    <p>B-Tree 的关键特性：</p>
+    <ul>
+      <li><strong>有序存储</strong>：左小右大，所以支持范围查询（<code>BETWEEN</code>、<code>&gt;</code>、<code>&lt;</code>）</li>
+      <li><strong>平衡结构</strong>：所有叶子节点在同一层，查询时间稳定 O(log n)</li>
+      <li><strong>叶子节点相连</strong>：形成双向链表，方便顺序遍历</li>
+    </ul>
+
+    <p>对于 100 万行数据，B-Tree 只需要 3-4 层就能定位到目标行。这意味着最多 3-4 次磁盘 I/O 就能找到数据。</p>
+
+    <h2>创建和管理索引</h2>
+
+    <h3>创建索引</h3>
+
+    <div class="code-block">
+      <pre><code class="lang-sql"><span class="cmt">-- 在创建表时定义索引</span>
+<span class="kw">CREATE TABLE</span> <span class="tbl">users</span> (
+  id <span class="kw">INT PRIMARY KEY</span>,          <span class="cmt">-- 主键自动创建索引</span>
+  username <span class="kw">VARCHAR</span>(50),
+  email <span class="kw">VARCHAR</span>(100),
+  created_at <span class="kw">DATETIME</span>,
+  <span class="kw">INDEX</span> idx_username (username),        <span class="cmt">-- 普通索引</span>
+  <span class="kw">UNIQUE INDEX</span> idx_email (email),       <span class="cmt">-- 唯一索引</span>
+  <span class="kw">INDEX</span> idx_created (created_at)        <span class="cmt">-- 普通索引</span>
+);
+
+<span class="cmt">-- 给已有表添加索引</span>
+<span class="kw">CREATE INDEX</span> idx_username <span class="kw">ON</span> <span class="tbl">users</span>(username);
+
+<span class="cmt">-- 创建复合索引（多列组合）</span>
+<span class="kw">CREATE INDEX</span> idx_status_date <span class="kw">ON</span> <span class="tbl">orders</span>(status, created_at);</code></pre>
+    </div>
+
+    <h3>删除索引</h3>
+
+    <div class="code-block">
+      <pre><code class="lang-sql"><span class="cmt">-- 删除索引</span>
+<span class="kw">DROP INDEX</span> idx_username <span class="kw">ON</span> <span class="tbl">users</span>;
+
+<span class="cmt">-- 或者用 ALTER TABLE</span>
+<span class="kw">ALTER TABLE</span> <span class="tbl">users</span> <span class="kw">DROP INDEX</span> idx_username;</code></pre>
+    </div>
+
+    <h3>查看索引</h3>
+
+    <div class="code-block">
+      <pre><code class="lang-sql"><span class="cmt">-- 查看表的所有索引</span>
+<span class="kw">SHOW INDEX FROM</span> <span class="tbl">users</span>;</code></pre>
+    </div>
+
+    <h2>索引类型详解</h2>
+
+    <h3>1. 单列索引</h3>
+
+    <p>最基础的索引，只包含一列。</p>
+
+    <div class="code-block">
+      <pre><code class="lang-sql"><span class="kw">CREATE INDEX</span> idx_email <span class="kw">ON</span> <span class="tbl">users</span>(email);
+
+<span class="cmt">-- 以下查询会使用索引</span>
+<span class="kw">SELECT</span> * <span class="kw">FROM</span> <span class="tbl">users</span> <span class="kw">WHERE</span> email = <span class="str">'alice@example.com'</span>;
+<span class="kw">SELECT</span> * <span class="kw">FROM</span> <span class="tbl">users</span> <span class="kw">WHERE</span> email <span class="kw">LIKE</span> <span class="str">'alice%'</span>;    <span class="cmt">-- 前缀匹配</span></code></pre>
+    </div>
+
+    <h3>2. 复合索引（多列索引）</h3>
+
+    <p>复合索引包含多列，是实际开发中最常用的索引类型。它遵循<strong>最左前缀原则</strong>。</p>
+
+    <div class="analogy">
+      <h3>🔗 前端类比</h3>
+      <p>复合索引就像多级排序的数组：</p>
+      <pre><code class="lang-js">// 复合索引 (status, created_at) 相当于：
+users.sort((a, b) => {
+  if (a.status !== b.status) return a.status - b.status;  // 第一级排序
+  return a.created_at - b.created_at;                      // 第二级排序
+});</code></pre>
+      <p>查找时先按 status 定位，再在相同 status 内按 created_at 排序。如果只查 created_at 而不指定 status，就无法利用索引的排序优势。</p>
+    </div>
+
+    <div class="code-block">
+      <pre><code class="lang-sql"><span class="cmt">-- 创建复合索引</span>
+<span class="kw">CREATE INDEX</span> idx_status_date <span class="kw">ON</span> <span class="tbl">orders</span>(status, created_at);
+
+<span class="cmt">-- ✅ 使用索引（用到 status）</span>
+<span class="kw">SELECT</span> * <span class="kw">FROM</span> <span class="tbl">orders</span> <span class="kw">WHERE</span> status = <span class="str">'pending'</span>;
+
+<span class="cmt">-- ✅ 使用索引（用到 status + created_at）</span>
+<span class="kw">SELECT</span> * <span class="kw">FROM</span> <span class="tbl">orders</span> 
+<span class="kw">WHERE</span> status = <span class="str">'pending'</span> 
+  <span class="kw">AND</span> created_at >= <span class="str">'2024-01-01'</span>;
+
+<span class="cmt">-- ❌ 不使用索引（跳过了 status，直接用 created_at）</span>
+<span class="kw">SELECT</span> * <span class="kw">FROM</span> <span class="tbl">orders</span> 
+<span class="kw">WHERE</span> created_at >= <span class="str">'2024-01-01'</span>;</code></pre>
+    </div>
+
+    <div class="tip">
+      <h3>💡 最左前缀原则</h3>
+      <p>复合索引 (A, B, C) 可以被用于以下查询：</p>
+      <ul>
+        <li>WHERE A = ?</li>
+        <li>WHERE A = ? AND B = ?</li>
+        <li>WHERE A = ? AND B = ? AND C = ?</li>
+        <li>WHERE A = ? AND B > ?（B 之后失效）</li>
+      </ul>
+      <p>但不能用于：WHERE B = ?、WHERE C = ?、WHERE B = ? AND C = ?</p>
+      <p><strong>记忆方法</strong>：就像电话簿，先按姓排序，再按名排序。只知名不知姓，就没法快速查找。</p>
+    </div>
+
+    <h3>3. 覆盖索引</h3>
+
+    <p>当查询的所有列都在索引中时，数据库不需要回表查原始数据，直接从索引返回结果。</p>
+
+    <div class="analogy">
+      <h3>🔗 前端类比</h3>
+      <p>覆盖索引就像从缓存中直接返回数据，不需要再去源服务器请求：</p>
+      <pre><code class="lang-js">// 普通查询：先查索引，再根据索引指针回表查数据
+const user = index.get(id);        // 索引查找
+const fullUser = await db.get(user.pointer);  // 回表
+
+// 覆盖索引：索引里就有所有需要的数据
+const result = index.get(id);  // 直接返回，无需回表</code></pre>
+    </div>
+
+    <div class="code-block">
+      <pre><code class="lang-sql"><span class="cmt">-- 假设有索引 idx_status_date (status, created_at)</span>
+
+<span class="cmt">-- ✅ 覆盖索引：查询的列都在索引中</span>
+<span class="kw">SELECT</span> status, created_at <span class="kw">FROM</span> <span class="tbl">orders</span> 
+<span class="kw">WHERE</span> status = <span class="str">'pending'</span>;
+
+<span class="cmt">-- ❌ 非覆盖索引：需要回表查 user_id</span>
+<span class="kw">SELECT</span> status, created_at, user_id <span class="kw">FROM</span> <span class="tbl">orders</span> 
+<span class="kw">WHERE</span> status = <span class="str">'pending'</span>;</code></pre>
+    </div>
+
+    <h3>4. 唯一索引</h3>
+
+    <p>唯一索引保证索引列的值不重复，同时允许 NULL（但只能有一个）。</p>
+
+    <div class="code-block">
+      <pre><code class="lang-sql"><span class="kw">CREATE UNIQUE INDEX</span> idx_email <span class="kw">ON</span> <span class="tbl">users</span>(email);
+
+<span class="cmt">-- 以下会报错：Duplicate entry</span>
+<span class="kw">INSERT INTO</span> <span class="tbl">users</span> (email) <span class="kw">VALUES</span> (<span class="str">'alice@example.com'</span>);
+<span class="kw">INSERT INTO</span> <span class="tbl">users</span> (email) <span class="kw">VALUES</span> (<span class="str">'alice@example.com'</span>);  <span class="cmt">-- 错误！</span></code></pre>
+    </div>
+
+    <div class="tip">
+      <h3>💡 主键 vs 唯一索引</h3>
+      <p>主键也是唯一索引，但区别在于：</p>
+      <ul>
+        <li>主键不能为 NULL，唯一索引允许一个 NULL</li>
+        <li>一张表只能有一个主键，但可以有多个唯一索引</li>
+        <li>主键自动创建聚簇索引（数据按主键顺序存储）</li>
+      </ul>
+    </div>
+
+    <h2>索引失效的常见场景</h2>
+
+    <p>这是面试和实战中最常考的内容。即使你创建了索引，以下情况会导致索引失效：</p>
+
+    <h3>1. 对索引列使用函数或运算</h3>
+
+    <div class="code-block">
+      <pre><code class="lang-sql"><span class="cmt">-- 假设有索引 idx_created (created_at)</span>
+
+<span class="cmt">-- ❌ 索引失效：对列使用了 YEAR() 函数</span>
+<span class="kw">SELECT</span> * <span class="kw">FROM</span> <span class="tbl">orders</span> 
+<span class="kw">WHERE</span> <span class="fn">YEAR</span>(created_at) = 2024;
+
+<span class="cmt">-- ✅ 改写为范围查询，索引生效</span>
+<span class="kw">SELECT</span> * <span class="kw">FROM</span> <span class="tbl">orders</span> 
+<span class="kw">WHERE</span> created_at >= <span class="str">'2024-01-01'</span> 
+  <span class="kw">AND</span> created_at < <span class="str">'2025-01-01'</span>;</code></pre>
+    </div>
+
+    <div class="analogy">
+      <h3>🔗 前端类比</h3>
+      <p>对索引列用函数，就像在已排序的数组上先 map 再查找：</p>
+      <pre><code class="lang-js">// 索引相当于排好序的数组
+const sorted = [1, 2, 3, 4, 5];
+
+// ❌ 先 map 再 find —— 破坏了排序，只能遍历
+sorted.map(x => x * 2).find(x => x === 8);
+
+// ✅ 直接在原数组上查找
+sorted.find(x => x === 4);</code></pre>
+    </div>
+
+    <h3>2. 隐式类型转换</h3>
+
+    <div class="code-block">
+      <pre><code class="lang-sql"><span class="cmt">-- 假设 phone 列是 VARCHAR 类型，有索引 idx_phone</span>
+
+<span class="cmt">-- ❌ 索引失效：传入数字，MySQL 隐式转换 VARCHAR → 数字</span>
+<span class="kw">SELECT</span> * <span class="kw">FROM</span> <span class="tbl">users</span> <span class="kw">WHERE</span> phone = 13800138000;
+
+<span class="cmt">-- ✅ 索引生效：传入字符串</span>
+<span class="kw">SELECT</span> * <span class="kw">FROM</span> <span class="tbl">users</span> <span class="kw">WHERE</span> phone = <span class="str">'13800138000'</span>;</code></pre>
+    </div>
+
+    <div class="warn">
+      <h3>⚠️ 隐式转换的坑</h3>
+      <p>这是最容易被忽视的索引失效场景。当列类型和查询值类型不一致时，MySQL 会隐式转换，导致索引失效。解决方法：确保 WHERE 条件中的类型与列定义完全一致。</p>
+    </div>
+
+    <h3>3. 前导模糊查询（LIKE '%xxx'）</h3>
+
+    <div class="code-block">
+      <pre><code class="lang-sql"><span class="cmt">-- 假设有索引 idx_name (name)</span>
+
+<span class="cmt">-- ✅ 索引生效：前缀匹配</span>
+<span class="kw">SELECT</span> * <span class="kw">FROM</span> <span class="tbl">users</span> <span class="kw">WHERE</span> name <span class="kw">LIKE</span> <span class="str">'Alice%'</span>;
+
+<span class="cmt">-- ❌ 索引失效：前导通配符</span>
+<span class="kw">SELECT</span> * <span class="kw">FROM</span> <span class="tbl">users</span> <span class="kw">WHERE</span> name <span class="kw">LIKE</span> <span class="str">'%Alice'</span>;
+
+<span class="cmt">-- ❌ 索引失效：前后都有通配符</span>
+<span class="kw">SELECT</span> * <span class="kw">FROM</span> <span class="tbl">users</span> <span class="kw">WHERE</span> name <span class="kw">LIKE</span> <span class="str">'%Alice%'</span>;</code></pre>
+    </div>
+
+    <h3>4. OR 条件中有一列没有索引</h3>
+
+    <div class="code-block">
+      <pre><code class="lang-sql"><span class="cmt">-- 假设 status 有索引，但 note 没有索引</span>
+
+<span class="cmt">-- ❌ 整个条件索引失效（因为 OR 中 note 没索引）</span>
+<span class="kw">SELECT</span> * <span class="kw">FROM</span> <span class="tbl">orders</span> 
+<span class="kw">WHERE</span> status = <span class="str">'pending'</span> <span class="kw">OR</span> note = <span class="str">'urgent'</span>;
+
+<span class="cmt">-- ✅ 改写为 UNION，各自可以使用索引</span>
+<span class="kw">SELECT</span> * <span class="kw">FROM</span> <span class="tbl">orders</span> <span class="kw">WHERE</span> status = <span class="str">'pending'</span>
+<span class="kw">UNION</span>
+<span class="kw">SELECT</span> * <span class="kw">FROM</span> <span class="tbl">orders</span> <span class="kw">WHERE</span> note = <span class="str">'urgent'</span>;</code></pre>
+    </div>
+
+    <h3>5. NOT IN / NOT EXISTS（部分情况）</h3>
+
+    <div class="code-block">
+      <pre><code class="lang-sql"><span class="cmt">-- 某些情况下 NOT IN 会导致全表扫描</span>
+<span class="cmt">-- 建议改用 LEFT JOIN ... WHERE ... IS NULL</span>
+
+<span class="cmt">-- ❌ 可能低效</span>
+<span class="kw">SELECT</span> * <span class="kw">FROM</span> <span class="tbl">users</span> 
+<span class="kw">WHERE</span> id <span class="kw">NOT IN</span> (<span class="kw">SELECT</span> user_id <span class="kw">FROM</span> <span class="tbl">orders</span>);
+
+<span class="cmt">-- ✅ 通常更高效</span>
+<span class="kw">SELECT</span> u.* <span class="kw">FROM</span> <span class="tbl">users</span> u
+<span class="kw">LEFT JOIN</span> <span class="tbl">orders</span> o <span class="kw">ON</span> u.id = o.user_id
+<span class="kw">WHERE</span> o.user_id <span class="kw">IS NULL</span>;</code></pre>
+    </div>
+
+    <h2>索引设计的实战原则</h2>
+
+    <h3>原则 1：选择性高的列优先</h3>
+
+    <p>选择性 = 不同值的数量 / 总行数。选择性越高，索引效果越好。</p>
+
+    <div class="code-block">
+      <pre><code class="lang-sql"><span class="cmt">-- 性别列：只有男/女两个值，选择性极低</span>
+<span class="cmt">-- SELECT * FROM users WHERE gender = 'male'  -- 可能返回 50% 的行</span>
+<span class="cmt">-- 索引效果差，不如全表扫描</span>
+
+<span class="cmt">-- 邮箱列：每人都不同，选择性极高</span>
+<span class="cmt">-- SELECT * FROM users WHERE email = 'xxx'  -- 最多返回 1 行</span>
+<span class="cmt">-- 索引效果极好</span></code></pre>
+    </div>
+
+    <h3>原则 2：复合索引的列顺序很重要</h3>
+
+    <p>把选择性高的列放在前面，等值查询列放在范围查询列前面。</p>
+
+    <div class="code-block">
+      <pre><code class="lang-sql"><span class="cmt">-- 常见查询模式</span>
+<span class="kw">SELECT</span> * <span class="kw">FROM</span> <span class="tbl">orders</span> 
+<span class="kw">WHERE</span> status = <span class="str">'pending'</span> 
+  <span class="kw">AND</span> user_id = 100 
+  <span class="kw">AND</span> created_at >= <span class="str">'2024-01-01'</span>;
+
+<span class="cmt">-- 推荐索引：(user_id, status, created_at)</span>
+<span class="cmt">-- user_id 选择性最高放前面</span>
+<span class="cmt">-- status 等值查询放中间</span>
+<span class="cmt">-- created_at 范围查询放最后（范围后的列无法使用索引）</span>
+<span class="kw">CREATE INDEX</span> idx_opt <span class="kw">ON</span> <span class="tbl">orders</span>(user_id, status, created_at);</code></pre>
+    </div>
+
+    <h3>原则 3：避免过多索引</h3>
+
+    <p>每个索引都会：</p>
+    <ul>
+      <li>占用磁盘空间</li>
+      <li>减慢 INSERT/UPDATE/DELETE 速度（每次修改都要更新索引）</li>
+      <li>增加维护成本</li>
+    </ul>
+
+    <div class="tip">
+      <h3>💡 经验法则</h3>
+      <p>单表索引数量一般不超过 5-6 个。如果超过，考虑：</p>
+      <ul>
+        <li>是否有冗余索引（复合索引已覆盖单列索引）</li>
+        <li>是否有很少使用的索引可以删除</li>
+        <li>是否可以合并多个单列索引为一个复合索引</li>
+      </ul>
+    </div>
+
+    <h3>原则 4：利用覆盖索引减少回表</h3>
+
+    <p>如果查询只需要少数几列，可以把这些列都包含在索引中。</p>
+
+    <div class="code-block">
+      <pre><code class="lang-sql"><span class="cmt">-- 常见查询：获取用户的状态和创建时间</span>
+<span class="kw">SELECT</span> status, created_at <span class="kw">FROM</span> <span class="tbl">orders</span> 
+<span class="kw">WHERE</span> user_id = 100;
+
+<span class="cmt">-- 创建覆盖索引</span>
+<span class="kw">CREATE INDEX</span> idx_cover <span class="kw">ON</span> <span class="tbl">orders</span>(user_id, status, created_at);
+
+<span class="cmt">-- 这个查询只需要查索引，不需要回表</span></code></pre>
+    </div>
+
+    <h2>索引与查询性能的权衡</h2>
+
+    <div class="analogy">
+      <h3>🔗 前端类比</h3>
+      <p>索引的权衡就像前端的数据缓存策略：</p>
+      <ul>
+        <li><strong>读多写少</strong>（如配置数据）：多建索引，像强缓存（Cache-Control: max-age=31536000）</li>
+        <li><strong>写多读少</strong>（如日志数据）：少建索引，像不缓存（Cache-Control: no-cache）</li>
+        <li><strong>读写均衡</strong>：建必要的索引，像协商缓存（ETag/Last-Modified）</li>
+      </ul>
+    </div>
+
+    <p>索引不是越多越好，需要根据实际的查询模式和写入频率来权衡：</p>
+
+    <table>
+      <thead>
+        <tr><th>场景</th><th>索引策略</th><th>原因</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>频繁查询的列</td><td>必须建索引</td><td>查询性能提升明显</td></tr>
+        <tr><td>很少查询的列</td><td>不建索引</td><td>浪费空间和写入性能</td></tr>
+        <tr><td>频繁更新的列</td><td>谨慎建索引</td><td>每次更新都要维护索引</td></tr>
+        <tr><td>区分度低的列（如性别）</td><td>不建索引</td><td>索引效果差</td></tr>
+        <tr><td>经常组合查询的列</td><td>建复合索引</td><td>一个索引覆盖多个查询</td></tr>
+      </tbody>
+    </table>
+
+    <h2>实战案例：电商订单系统索引设计</h2>
+
+    <div class="code-block">
+      <pre><code class="lang-sql"><span class="cmt">-- 订单表</span>
+<span class="kw">CREATE TABLE</span> <span class="tbl">orders</span> (
+  id <span class="kw">INT PRIMARY KEY AUTO_INCREMENT</span>,
+  user_id <span class="kw">INT NOT NULL</span>,
+  order_no <span class="kw">VARCHAR</span>(32) <span class="kw">NOT NULL</span>,
+  status <span class="kw">TINYINT NOT NULL DEFAULT</span> 0,
+  amount <span class="kw">DECIMAL</span>(10,2) <span class="kw">NOT NULL</span>,
+  created_at <span class="kw">DATETIME NOT NULL</span>,
+  updated_at <span class="kw">DATETIME NOT NULL</span>
+);
+
+<span class="cmt">-- 根据常见查询模式设计索引</span>
+
+<span class="cmt">-- 1. 用户查自己的订单（最常见）</span>
+<span class="kw">CREATE INDEX</span> idx_user_date <span class="kw">ON</span> <span class="tbl">orders</span>(user_id, created_at);
+
+<span class="cmt">-- 2. 订单号查询（唯一，用于详情）</span>
+<span class="kw">CREATE UNIQUE INDEX</span> idx_order_no <span class="kw">ON</span> <span class="tbl">orders</span>(order_no);
+
+<span class="cmt">-- 3. 后台按状态筛选</span>
+<span class="kw">CREATE INDEX</span> idx_status_date <span class="kw">ON</span> <span class="tbl">orders</span>(status, created_at);
+
+<span class="cmt">-- 常见查询示例</span>
+
+<span class="cmt">-- ✅ 用户查最近订单（覆盖索引 idx_user_date）</span>
+<span class="kw">SELECT</span> id, order_no, amount, created_at 
+<span class="kw">FROM</span> <span class="tbl">orders</span> 
+<span class="kw">WHERE</span> user_id = 100 
+<span class="kw">ORDER BY</span> created_at <span class="kw">DESC</span> 
+<span class="kw">LIMIT</span> 20;
+
+<span class="cmt">-- ✅ 按订单号查询（唯一索引）</span>
+<span class="kw">SELECT</span> * <span class="kw">FROM</span> <span class="tbl">orders</span> <span class="kw">WHERE</span> order_no = <span class="str">'ORD20240101001'</span>;
+
+<span class="cmt">-- ✅ 后台查待处理订单</span>
+<span class="kw">SELECT</span> * <span class="kw">FROM</span> <span class="tbl">orders</span> 
+<span class="kw">WHERE</span> status = 0 
+  <span class="kw">AND</span> created_at >= <span class="str">'2024-01-01'</span>
+<span class="kw">ORDER BY</span> created_at <span class="kw">DESC</span>;</code></pre>
+    </div>
+
+    <h2>本课小结</h2>
+
+    <p>索引是数据库性能优化的核心手段。理解索引原理，知道什么时候该建索引、什么时候不该建，是写出高性能 SQL 的关键。</p>
+
+    <p>核心要点：</p>
+    <ul>
+      <li><strong>B-Tree 索引</strong>是 MySQL 的默认索引结构，支持等值和范围查询</li>
+      <li><strong>复合索引</strong>遵循最左前缀原则，列顺序很重要</li>
+      <li><strong>覆盖索引</strong>可以避免回表，提升查询性能</li>
+      <li><strong>索引失效</strong>的常见场景：函数运算、隐式转换、前导模糊、OR 条件</li>
+      <li><strong>索引权衡</strong>：读多写少多建索引，写多读少少建索引</li>
+    </ul>
+
+    <h2>随堂测验</h2>
+
+    <div class="quiz-widget" data-quiz="lesson08">
+      <div class="quiz-question" data-qid="q1">
+        <p><strong>问题 1：</strong>以下哪个查询会导致索引失效？</p>
+        <div class="quiz-options">
+          <label><input type="radio" name="q1" value="a"> A. <code>WHERE created_at >= '2024-01-01'</code></label>
+          <label><input type="radio" name="q1" value="b"> B. <code>WHERE YEAR(created_at) = 2024</code></label>
+          <label><input type="radio" name="q1" value="c"> C. <code>WHERE created_at BETWEEN '2024-01-01' AND '2024-12-31'</code></label>
+          <label><input type="radio" name="q1" value="d"> D. <code>WHERE created_at LIKE '2024-01%'</code></label>
+        </div>
+        <div class="quiz-feedback" data-correct="b">
+          <p>B 会导致索引失效，因为对索引列使用了函数。A、C、D 都可以使用索引。</p>
+        </div>
+      </div>
+
+      <div class="quiz-question" data-qid="q2">
+        <p><strong>问题 2：</strong>复合索引 (user_id, status, created_at) 可以用于以下哪个查询？</p>
+        <div class="quiz-options">
+          <label><input type="radio" name="q2" value="a"> A. <code>WHERE status = 'pending' AND created_at > '2024-01-01'</code></label>
+          <label><input type="radio" name="q2" value="b"> B. <code>WHERE user_id = 100 AND created_at > '2024-01-01'</code></label>
+          <label><input type="radio" name="q2" value="c"> C. <code>WHERE created_at > '2024-01-01'</code></label>
+          <label><input type="radio" name="q2" value="d"> D. <code>WHERE user_id = 100 AND status = 'pending'</code></label>
+        </div>
+        <div class="quiz-feedback" data-correct="d">
+          <p>D 完全遵循最左前缀原则。A 跳过了 user_id，B 跳过了 status，C 完全没用前缀。</p>
+        </div>
+      </div>
+
+      <div class="quiz-question" data-qid="q3">
+        <p><strong>问题 3：</strong>什么是覆盖索引？</p>
+        <div class="quiz-options">
+          <label><input type="radio" name="q3" value="a"> A. 索引包含了表中所有列</label>
+          <label><input type="radio" name="q3" value="b"> B. 查询的所有列都在索引中，不需要回表</label>
+          <label><input type="radio" name="q3" value="c"> C. 索引覆盖了所有查询条件</label>
+          <label><input type="radio" name="q3" value="d"> D. 一个索引覆盖了另一个索引</label>
+        </div>
+        <div class="quiz-feedback" data-correct="b">
+          <p>覆盖索引是指查询所需的所有列都包含在索引中，数据库可以直接从索引返回结果，不需要再回表查原始数据。</p>
+        </div>
+      </div>
+
+      <div class="quiz-question" data-qid="q4">
+        <p><strong>问题 4：</strong>关于索引的说法，以下哪个是正确的？</p>
+        <div class="quiz-options">
+          <label><input type="radio" name="q4" value="a"> A. 索引越多越好，可以加速所有查询</label>
+          <label><input type="radio" name="q4" value="b"> B. 索引只影响查询，不影响插入和更新</label>
+          <label><input type="radio" name="q4" value="c"> C. 索引会占用磁盘空间，并减慢写入操作</label>
+          <label><input type="radio" name="q4" value="d"> D. 主键不会自动创建索引</label>
+        </div>
+        <div class="quiz-feedback" data-correct="c">
+          <p>索引会占用磁盘空间，并且每次 INSERT/UPDATE/DELETE 都要更新索引，所以会减慢写入操作。A 错误因为索引不是越多越好；B 错误因为索引影响写入；D 错误因为主键自动创建索引。</p>
+        </div>
+      </div>
+
+      <div class="quiz-question" data-qid="q5">
+        <p><strong>问题 5：</strong>以下哪个场景最适合建索引？</p>
+        <div class="quiz-options">
+          <label><input type="radio" name="q5" value="a"> A. 性别列（只有男/女两个值）</label>
+          <label><input type="radio" name="q5" value="b"> B. 经常用于 WHERE 条件且区分度高的邮箱列</label>
+          <label><input type="radio" name="q5" value="c"> C. 很少查询的备注列</label>
+          <label><input type="radio" name="q5" value="d"> D. 频繁更新的最后登录时间列</label>
+        </div>
+        <div class="quiz-feedback" data-correct="b">
+          <p>经常用于 WHERE 条件且区分度高的列最适合建索引。A 区分度太低；C 很少查询；D 频繁更新会导致索引维护成本高。</p>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <div class="lesson-footer">
+    <p><a href="0007-ddl-and-normalization.html">← Lesson 07: DDL 与范式设计</a> | <a href="0009-explain-and-optimization.html">Lesson 09: EXPLAIN 与慢查询优化 →</a></p>
+  </div>
+
+  <script src="../assets/quiz-widget.js"></script>
+</body>
+</html>

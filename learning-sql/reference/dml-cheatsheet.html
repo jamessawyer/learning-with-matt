@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>DML 语句速查 — SQL 学习系列</title>
+  <link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+
+<h1>DML 语句速查表</h1>
+<div class="lesson-meta">
+  <span>📋 快速查阅参考</span>
+  <span>打印友好</span>
+</div>
+
+<h2>INSERT</h2>
+
+<h3>单行插入</h3>
+<pre><code><span class="kw">INSERT INTO</span> <span class="tbl">users</span> (<span class="tbl">name</span>, <span class="tbl">email</span>)
+<span class="kw">VALUES</span> (<span class="str">'张三'</span>, <span class="str">'zhang@mail.com'</span>);</code></pre>
+
+<h3>批量插入</h3>
+<pre><code><span class="kw">INSERT INTO</span> <span class="tbl">products</span> (<span class="tbl">name</span>, <span class="tbl">price</span>)
+<span class="kw">VALUES</span>
+  (<span class="str">'商品A'</span>, <span class="num">99</span>),
+  (<span class="str">'商品B'</span>, <span class="num">199</span>),
+  (<span class="str">'商品C'</span>, <span class="num">299</span>);</code></pre>
+
+<h3>从查询插入</h3>
+<pre><code><span class="kw">INSERT INTO</span> <span class="tbl">archive</span>
+<span class="kw">SELECT</span> * <span class="kw">FROM</span> <span class="tbl">orders</span>
+<span class="kw">WHERE</span> <span class="tbl">order_date</span> <span class="op">&lt;</span> <span class="str">'2026-01-01'</span>;</code></pre>
+
+<h3>UPSERT（存在则更新）</h3>
+<pre><code><span class="kw">INSERT INTO</span> <span class="tbl">stats</span> (<span class="tbl">user_id</span>, <span class="tbl">count</span>)
+<span class="kw">VALUES</span> (<span class="num">1</span>, <span class="num">1</span>)
+<span class="kw">ON DUPLICATE KEY UPDATE</span>
+  <span class="tbl">count</span> <span class="op">=</span> <span class="tbl">count</span> <span class="op">+</span> <span class="num">1</span>;</code></pre>
+
+<h2>UPDATE</h2>
+
+<h3>基本更新</h3>
+<pre><code><span class="kw">UPDATE</span> <span class="tbl">users</span>
+<span class="kw">SET</span> <span class="tbl">email</span> <span class="op">=</span> <span class="str">'new@mail.com'</span>,
+    <span class="tbl">city</span> <span class="op">=</span> <span class="str">'杭州'</span>
+<span class="kw">WHERE</span> <span class="tbl">id</span> <span class="op">=</span> <span class="num">1</span>;  <span class="cmt">-- ⚠️ 永远不要省略 WHERE</span></code></pre>
+
+<h3>基于计算的更新</h3>
+<pre><code><span class="kw">UPDATE</span> <span class="tbl">products</span>
+<span class="kw">SET</span> <span class="tbl">price</span> <span class="op">=</span> <span class="tbl">price</span> <span class="op">*</span> <span class="num">1.1</span>
+<span class="kw">WHERE</span> <span class="tbl">category</span> <span class="op">=</span> <span class="str">'电子产品'</span>;</code></pre>
+
+<h3>多表更新</h3>
+<pre><code><span class="kw">UPDATE</span> <span class="tbl">user_stats</span> <span class="tbl">us</span>
+<span class="kw">INNER JOIN</span> (
+  <span class="kw">SELECT</span> <span class="tbl">user_id</span>, <span class="fn">COUNT</span>(*) <span class="kw">AS</span> <span class="tbl">cnt</span>
+  <span class="kw">FROM</span> <span class="tbl">orders</span> <span class="kw">GROUP BY</span> <span class="tbl">user_id</span>
+) <span class="tbl">o</span> <span class="kw">ON</span> <span class="tbl">us</span>.<span class="tbl">user_id</span> <span class="op">=</span> <span class="tbl">o</span>.<span class="tbl">user_id</span>
+<span class="kw">SET</span> <span class="tbl">us</span>.<span class="tbl">order_count</span> <span class="op">=</span> <span class="tbl">o</span>.<span class="tbl">cnt</span>;</code></pre>
+
+<h2>DELETE</h2>
+
+<h3>删除指定行</h3>
+<pre><code><span class="kw">DELETE FROM</span> <span class="tbl">orders</span>
+<span class="kw">WHERE</span> <span class="tbl">id</span> <span class="op">=</span> <span class="num">101</span>;  <span class="cmt">-- ⚠️ 永远不要省略 WHERE</span></code></pre>
+
+<h3>软删除</h3>
+<pre><code><span class="kw">UPDATE</span> <span class="tbl">users</span>
+<span class="kw">SET</span> <span class="tbl">deleted_at</span> <span class="op">=</span> <span class="kw">NOW</span>()
+<span class="kw">WHERE</span> <span class="tbl">id</span> <span class="op">=</span> <span class="num">1</span>;
+
+<span class="cmt">-- 查询时排除软删除</span>
+<span class="kw">SELECT</span> * <span class="kw">FROM</span> <span class="tbl">users</span>
+<span class="kw">WHERE</span> <span class="tbl">deleted_at</span> <span class="kw">IS NULL</span>;</code></pre>
+
+<h3>级联删除</h3>
+<pre><code><span class="kw">ALTER TABLE</span> <span class="tbl">orders</span>
+<span class="kw">ADD CONSTRAINT</span> <span class="tbl">fk_user</span>
+  <span class="kw">FOREIGN KEY</span> (<span class="tbl">user_id</span>) <span class="kw">REFERENCES</span> <span class="tbl">users</span>(<span class="tbl">id</span>)
+  <span class="kw">ON DELETE CASCADE</span>;</code></pre>
+
+<h2>事务控制</h2>
+
+<h3>基本事务</h3>
+<pre><code><span class="kw">START TRANSACTION</span>;
+
+<span class="kw">UPDATE</span> <span class="tbl">accounts</span> <span class="kw">SET</span> <span class="tbl">balance</span> <span class="op">=</span> <span class="tbl">balance</span> <span class="op">-</span> <span class="num">100</span> <span class="kw">WHERE</span> <span class="tbl">id</span> <span class="op">=</span> <span class="num">1</span>;
+<span class="kw">UPDATE</span> <span class="tbl">accounts</span> <span class="kw">SET</span> <span class="tbl">balance</span> <span class="op">=</span> <span class="tbl">balance</span> <span class="op">+</span> <span class="num">100</span> <span class="kw">WHERE</span> <span class="tbl">id</span> <span class="op">=</span> <span class="num">2</span>;
+
+<span class="kw">COMMIT</span>;   <span class="cmt">-- 提交（永久生效）</span>
+<span class="cmt">ROLLBACK</span>; <span class="cmt">-- 回滚（撤销所有更改）</span></code></pre>
+
+<h3>锁定读取</h3>
+<pre><code><span class="kw">SELECT</span> * <span class="kw">FROM</span> <span class="tbl">products</span>
+<span class="kw">WHERE</span> <span class="tbl">id</span> <span class="op">=</span> <span class="num">201</span>
+<span class="kw">FOR UPDATE</span>;  <span class="cmt">-- 锁定该行，防止并发修改</span></code></pre>
+
+<h2>ACID 特性</h2>
+
+<table>
+  <thead>
+    <tr><th>特性</th><th>含义</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><strong>A</strong>tomicity</td><td>原子性：全部成功或全部失败</td></tr>
+    <tr><td><strong>C</strong>onsistency</td><td>一致性：事务前后数据符合约束</td></tr>
+    <tr><td><strong>I</strong>solation</td><td>隔离性：并发事务互不干扰</td></tr>
+    <tr><td><strong>D</strong>urability</td><td>持久性：提交后永久保存</td></tr>
+  </tbody>
+</table>
+
+<h2>安全实践</h2>
+
+<div class="callout callout-warn">
+  <p>① 先 SELECT 再 UPDATE/DELETE<br>
+  ② 永远写 WHERE 子句<br>
+  ③ 用小事务，减少锁竞争<br>
+  ④ 大批量操作前备份数据<br>
+  ⑤ 优先使用软删除<br>
+  ⑥ 测试环境先验证</p>
+</div>
+
+<div class="lesson-footer">
+  <p><a href="../lessons/0006-dml-insert-update-delete.html">← 返回 Lesson 06</a> | <a href="../reference/glossary.html">术语表</a> | <a href="window-functions.html">窗口函数速查</a></p>
+</div>
+
+</body>
+</html>

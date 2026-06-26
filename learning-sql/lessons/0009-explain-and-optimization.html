@@ -1,0 +1,595 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 09: EXPLAIN 与慢查询优化 — SQL 学习之路</title>
+  <link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+  <div class="lesson-header">
+    <h1>Lesson 09: EXPLAIN 与慢查询优化</h1>
+    <p class="lesson-meta">第 9 课（最终课） · 预计阅读 18 分钟</p>
+  </div>
+
+  <div class="lesson-content">
+
+    <h2>从"写得出"到"写得好"</h2>
+
+    <p>前 8 课我们学会了如何写 SQL——查询、聚合、JOIN、子查询、窗口函数、DML、DDL、索引。但写出能跑的 SQL 和写出高性能的 SQL 之间，还差一个关键技能：<strong>看懂数据库在执行什么</strong>。</p>
+
+    <p>这就好比前端开发：你能写出一个 React 组件，但要判断它会不会导致不必要的重渲染，你需要 Chrome DevTools 的 Performance 面板。在 SQL 世界里，这个"DevTools"就是 <code>EXPLAIN</code>。</p>
+
+    <div class="analogy">
+      <h3>🔗 前端类比</h3>
+      <p>EXPLAIN 就像浏览器的 Performance 面板 + Lighthouse 审计：</p>
+      <ul>
+        <li>你写了代码 → 运行 Performance 录制 → 看火焰图 → 找到瓶颈 → 优化</li>
+        <li>你写了 SQL → 加 EXPLAIN → 看执行计划 → 找到全表扫描 → 加索引</li>
+      </ul>
+      <p>没有 EXPLAIN，写 SQL 就是"盲写"——你不知道数据库到底是怎么执行你的查询的。</p>
+    </div>
+
+    <h2>EXPLAIN 基础用法</h2>
+
+    <p>在任何 SELECT 语句前面加上 <code>EXPLAIN</code>，MySQL 就会返回它的执行计划，而不会真正执行查询。</p>
+
+    <div class="code-block">
+      <pre><code class="lang-sql"><span class="cmt">-- 在 SELECT 前加 EXPLAIN</span>
+<span class="kw">EXPLAIN SELECT</span> * <span class="kw">FROM</span> <span class="tbl">users</span> <span class="kw">WHERE</span> email = <span class="str">'alice@example.com'</span>;</code></pre>
+    </div>
+
+    <p>MySQL 会返回一张表格，每一列都有含义。我们先看一个完整示例，再逐个解读。</p>
+
+    <div class="code-block">
+      <pre><code class="lang-sql"><span class="cmt">-- 假设有这样的表和索引</span>
+<span class="kw">CREATE TABLE</span> <span class="tbl">orders</span> (
+  id <span class="kw">INT PRIMARY KEY AUTO_INCREMENT</span>,
+  user_id <span class="kw">INT NOT NULL</span>,
+  status <span class="kw">VARCHAR</span>(20) <span class="kw">NOT NULL</span>,
+  amount <span class="kw">DECIMAL</span>(10,2),
+  created_at <span class="kw">DATETIME</span>,
+  <span class="kw">INDEX</span> idx_user_id (user_id),
+  <span class="kw">INDEX</span> idx_status (status)
+);
+
+<span class="cmt">-- 查询 1：按 user_id 查</span>
+<span class="kw">EXPLAIN SELECT</span> * <span class="kw">FROM</span> <span class="tbl">orders</span> <span class="kw">WHERE</span> user_id = 100;
+
+<span class="cmt">-- 查询 2：按 amount 范围查（无索引）</span>
+<span class="kw">EXPLAIN SELECT</span> * <span class="kw">FROM</span> <span class="tbl">orders</span> <span class="kw">WHERE</span> amount &gt; 1000;</code></pre>
+    </div>
+
+    <h2>EXPLAIN 输出列详解</h2>
+
+    <p>EXPLAIN 返回的表格有很多列，但不需要全部记住。按重要性排序：</p>
+
+    <h3>最重要的三列</h3>
+
+    <table>
+      <thead>
+        <tr><th>列名</th><th>含义</th><th>关注什么</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>type</strong></td>
+          <td>访问类型（最关键的指标）</td>
+          <td>是否出现了 ALL（全表扫描）</td>
+        </tr>
+        <tr>
+          <td><strong>key</strong></td>
+          <td>实际使用的索引</td>
+          <td>是 NULL 说明没用到索引</td>
+        </tr>
+        <tr>
+          <td><strong>rows</strong></td>
+          <td>预估需要扫描的行数</td>
+          <td>数字越大越慢</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h3>type 列：性能的风向标</h3>
+
+    <p><code>type</code> 是 EXPLAIN 中最重要的列，表示 MySQL 如何访问表数据。从好到差排列：</p>
+
+    <table>
+      <thead>
+        <tr><th>type 值</th><th>含义</th><th>性能</th><th>出现场景</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>system</code></td>
+          <td>表只有一行</td>
+          <td>极快</td>
+          <td>系统表</td>
+        </tr>
+        <tr>
+          <td><code>const</code></td>
+          <td>通过主键/唯一索引查到一行</td>
+          <td>极快</td>
+          <td><code>WHERE id = 1</code></td>
+        </tr>
+        <tr>
+          <td><code>eq_ref</code></td>
+          <td>JOIN 时通过主键/唯一索引匹配</td>
+          <td>很快</td>
+          <td>JOIN 主键列</td>
+        </tr>
+        <tr>
+          <td><code>ref</code></td>
+          <td>通过普通索引等值查询</td>
+          <td>快</td>
+          <td><code>WHERE user_id = 100</code></td>
+        </tr>
+        <tr>
+          <td><code>range</code></td>
+          <td>索引范围扫描</td>
+          <td>较快</td>
+          <td><code>WHERE id > 100</code>、<code>BETWEEN</code>、<code>IN</code></td>
+        </tr>
+        <tr>
+          <td><code>index</code></td>
+          <td>全索引扫描（遍历整棵索引树）</td>
+          <td>较慢</td>
+          <td>覆盖索引但无法精确定位</td>
+        </tr>
+        <tr>
+          <td><code>ALL</code></td>
+          <td>全表扫描</td>
+          <td>很慢</td>
+          <td>没有可用索引</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="tip">
+      <h3>💡 优化目标</h3>
+      <p>日常查询至少达到 <code>range</code> 级别，最好能做到 <code>ref</code>。看到 <code>ALL</code> 就要考虑加索引或改写 SQL。</p>
+    </div>
+
+    <div class="analogy">
+      <h3>🔗 前端类比</h3>
+      <p>type 就像 React 组件的渲染性能评级：</p>
+      <ul>
+        <li><code>const</code> = 纯组件（PureComponent），props 不变就不渲染</li>
+        <li><code>ref</code> = 用了 memo，大部分情况跳过</li>
+        <li><code>range</code> = 有条件渲染，只渲染一部分</li>
+        <li><code>ALL</code> = 每次父组件更新都完整重渲染</li>
+      </ul>
+    </div>
+
+    <h3>key 列：实际使用的索引</h3>
+
+    <div class="code-block">
+      <pre><code class="lang-sql"><span class="cmt">-- key = idx_user_id → 使用了 user_id 索引</span>
+<span class="cmt">-- key = NULL → 没有使用任何索引（需要优化）</span></code></pre>
+    </div>
+
+    <p>注意 <code>key</code> 和 <code>possible_keys</code> 的区别：</p>
+    <ul>
+      <li><code>possible_keys</code>：MySQL 认为<strong>可能</strong>用到的索引</li>
+      <li><code>key</code>：MySQL <strong>实际</strong>选择的索引</li>
+    </ul>
+    <p>有时候 possible_keys 列出了索引，但 key 是 NULL——说明 MySQL 判断走索引反而更慢（比如需要扫描大部分数据时）。</p>
+
+    <h3>Extra 列：补充信息</h3>
+
+    <p>Extra 列包含很多可能的值，以下是需要重点关注的：</p>
+
+    <table>
+      <thead>
+        <tr><th>Extra 值</th><th>含义</th><th>是否需要优化</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>Using index</code></td>
+          <td>覆盖索引，无需回表</td>
+          <td>✅ 很好，无需优化</td>
+        </tr>
+        <tr>
+          <td><code>Using where</code></td>
+          <td>在存储引擎返回后，Server 层再过滤</td>
+          <td>⚠️ 正常，但配合 ALL 时需优化</td>
+        </tr>
+        <tr>
+          <td><code>Using filesort</code></td>
+          <td>需要额外排序（无法利用索引排序）</td>
+          <td>⚠️ 需要优化</td>
+        </tr>
+        <tr>
+          <td><code>Using temporary</code></td>
+          <td>使用了临时表（常见于 GROUP BY）</td>
+          <td>❌ 需要优化</td>
+        </tr>
+        <tr>
+          <td><code>Using index condition</code></td>
+          <td>索引下推（ICP），在索引层过滤</td>
+          <td>✅ 不错</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2>实战：用 EXPLAIN 诊断慢查询</h2>
+
+    <p>让我们通过一个完整的案例来学习如何用 EXPLAIN 定位和优化慢查询。</p>
+
+    <h3>场景：电商后台"待发货订单列表"</h3>
+
+    <div class="code-block">
+      <pre><code class="lang-sql"><span class="cmt">-- 初始查询：查看待发货订单，按时间倒序</span>
+<span class="kw">SELECT</span> o.id, o.order_no, o.amount, o.created_at, u.username
+<span class="kw">FROM</span> <span class="tbl">orders</span> o
+<span class="kw">JOIN</span> <span class="tbl">users</span> u <span class="kw">ON</span> o.user_id = u.id
+<span class="kw">WHERE</span> o.status = <span class="str">'pending'</span>
+<span class="kw">ORDER BY</span> o.created_at <span class="kw">DESC</span>
+<span class="kw">LIMIT</span> 20;</code></pre>
+    </div>
+
+    <h3>第一步：看 EXPLAIN 结果</h3>
+
+    <div class="code-block">
+      <pre><code class="lang-sql"><span class="kw">EXPLAIN SELECT</span> o.id, o.order_no, o.amount, o.created_at, u.username
+<span class="kw">FROM</span> <span class="tbl">orders</span> o
+<span class="kw">JOIN</span> <span class="tbl">users</span> u <span class="kw">ON</span> o.user_id = u.id
+<span class="kw">WHERE</span> o.status = <span class="str">'pending'</span>
+<span class="kw">ORDER BY</span> o.created_at <span class="kw">DESC</span>
+<span class="kw">LIMIT</span> 20;
+
+<span class="cmt">-- 假设结果：</span>
+<span class="cmt">-- | table | type | key     | rows | Extra                          |</span>
+<span class="cmt">-- |-------|------|---------|------|--------------------------------|</span>
+<span class="cmt">-- | o     | ref  | idx_status | 5000 | Using index condition; Using filesort |</span>
+<span class="cmt">-- | u     | eq_ref | PRIMARY  | 1    | NULL                           |</span></code></pre>
+    </div>
+
+    <p>分析：</p>
+    <ul>
+      <li>orders 表：type = ref，用了 idx_status 索引，但预估扫描 5000 行，且有 <code>Using filesort</code></li>
+      <li>users 表：type = eq_ref，通过主键匹配，非常好</li>
+    </ul>
+
+    <h3>第二步：发现问题</h3>
+
+    <p>问题出在 <code>Using filesort</code>。虽然 <code>status</code> 有索引，但 <code>ORDER BY created_at</code> 无法利用索引排序，MySQL 需要把所有 pending 订单取出来后再排序。</p>
+
+    <h3>第三步：优化索引</h3>
+
+    <div class="code-block">
+      <pre><code class="lang-sql"><span class="cmt">-- 创建复合索引：(status, created_at)</span>
+<span class="cmt">-- 这样 status 等值 + created_at 排序可以一步完成</span>
+<span class="kw">CREATE INDEX</span> idx_status_date <span class="kw">ON</span> <span class="tbl">orders</span>(status, created_at);
+
+<span class="cmt">-- 再次 EXPLAIN</span>
+<span class="cmt">-- | table | type | key             | rows | Extra                  |</span>
+<span class="cmt">-- |-------|------|-----------------|------|------------------------|</span>
+<span class="cmt">-- | o     | ref  | idx_status_date | 5000 | Using index condition  |</span>
+<span class="cmt">-- | u     | eq_ref | PRIMARY       | 1    | NULL                   |</span>
+
+<span class="cmt">-- filesort 消失了！</span></code></pre>
+    </div>
+
+    <h2>常见优化模式</h2>
+
+    <h3>模式 1：消除 filesort</h3>
+
+    <p>当 ORDER BY 的列和 WHERE 的列不一致时，容易出现 filesort。</p>
+
+    <div class="code-block">
+      <pre><code class="lang-sql"><span class="cmt">-- ❌ 有 filesort</span>
+<span class="kw">SELECT</span> * <span class="kw">FROM</span> <span class="tbl">orders</span>
+<span class="kw">WHERE</span> status = <span class="str">'pending'</span>
+<span class="kw">ORDER BY</span> created_at <span class="kw">DESC</span>;
+
+<span class="cmt">-- ✅ 创建复合索引 (status, created_at) 消除 filesort</span>
+<span class="kw">CREATE INDEX</span> idx_status_date <span class="kw">ON</span> <span class="tbl">orders</span>(status, created_at);</code></pre>
+    </div>
+
+    <h3>模式 2：避免 SELECT *</h3>
+
+    <p><code>SELECT *</code> 会导致无法使用覆盖索引，而且会传输不需要的数据。</p>
+
+    <div class="code-block">
+      <pre><code class="lang-sql"><span class="cmt">-- ❌ 无法覆盖索引，需要回表</span>
+<span class="kw">SELECT</span> * <span class="kw">FROM</span> <span class="tbl">orders</span> <span class="kw">WHERE</span> user_id = 100;
+
+<span class="cmt">-- ✅ 只查需要的列，可能命中覆盖索引</span>
+<span class="kw">SELECT</span> id, order_no, amount <span class="kw">FROM</span> <span class="tbl">orders</span> <span class="kw">WHERE</span> user_id = 100;</code></pre>
+    </div>
+
+    <h3>模式 3：延迟关联（Deferred Join）</h3>
+
+    <p>当分页到很后面时（如 LIMIT 100000, 20），性能会急剧下降。因为 MySQL 需要先扫描 100020 行，再丢弃前 100000 行。</p>
+
+    <div class="code-block">
+      <pre><code class="lang-sql"><span class="cmt">-- ❌ 深分页，很慢</span>
+<span class="kw">SELECT</span> * <span class="kw">FROM</span> <span class="tbl">orders</span>
+<span class="kw">ORDER BY</span> created_at <span class="kw">DESC</span>
+<span class="kw">LIMIT</span> 100000, 20;
+
+<span class="cmt">-- ✅ 延迟关联：先用覆盖索引拿到 ID，再回表取数据</span>
+<span class="kw">SELECT</span> o.* <span class="kw">FROM</span> <span class="tbl">orders</span> o
+<span class="kw">INNER JOIN</span> (
+  <span class="kw">SELECT</span> id <span class="kw">FROM</span> <span class="tbl">orders</span>
+  <span class="kw">ORDER BY</span> created_at <span class="kw">DESC</span>
+  <span class="kw">LIMIT</span> 100000, 20
+) t <span class="kw">ON</span> o.id = t.id;</code></pre>
+    </div>
+
+    <div class="analogy">
+      <h3>🔗 前端类比</h3>
+      <p>延迟关联就像前端的"虚拟列表"（Virtual Scroll）：</p>
+      <ul>
+        <li>深分页 = 渲染 10 万个 DOM 节点再隐藏前面的</li>
+        <li>延迟关联 = 只计算可见区域的 20 个节点，直接渲染</li>
+      </ul>
+    </div>
+
+    <h3>模式 4：用 EXISTS 替代子查询</h3>
+
+    <p>在某些场景下，相关子查询比 IN 子查询更高效。</p>
+
+    <div class="code-block">
+      <pre><code class="lang-sql"><span class="cmt">-- ❌ 子查询可能生成大临时表</span>
+<span class="kw">SELECT</span> * <span class="kw">FROM</span> <span class="tbl">users</span>
+<span class="kw">WHERE</span> id <span class="kw">IN</span> (<span class="kw">SELECT</span> user_id <span class="kw">FROM</span> <span class="tbl">orders</span> <span class="kw">WHERE</span> amount &gt; 1000);
+
+<span class="cmt">-- ✅ EXISTS 找到第一条就停止扫描</span>
+<span class="kw">SELECT</span> * <span class="kw">FROM</span> <span class="tbl">users</span> u
+<span class="kw">WHERE</span> <span class="kw">EXISTS</span> (
+  <span class="kw">SELECT</span> 1 <span class="kw">FROM</span> <span class="tbl">orders</span> o
+  <span class="kw">WHERE</span> o.user_id = u.id <span class="kw">AND</span> o.amount &gt; 1000
+);</code></pre>
+    </div>
+
+    <h3>模式 5：避免在 WHERE 中对列做运算</h3>
+
+    <div class="code-block">
+      <pre><code class="lang-sql"><span class="cmt">-- ❌ 索引失效</span>
+<span class="kw">SELECT</span> * <span class="kw">FROM</span> <span class="tbl">orders</span>
+<span class="kw">WHERE</span> <span class="fn">DATE</span>(created_at) = <span class="str">'2024-06-01'</span>;
+
+<span class="cmt">-- ✅ 索引生效</span>
+<span class="kw">SELECT</span> * <span class="kw">FROM</span> <span class="tbl">orders</span>
+<span class="kw">WHERE</span> created_at >= <span class="str">'2024-06-01'</span>
+  <span class="kw">AND</span> created_at < <span class="str">'2024-06-02'</span>;</code></pre>
+    </div>
+
+    <h2>慢查询日志</h2>
+
+    <p>在生产环境中，你不可能对每条 SQL 手动加 EXPLAIN。MySQL 提供了<strong>慢查询日志</strong>，自动记录执行时间超过阈值的查询。</p>
+
+    <div class="code-block">
+      <pre><code class="lang-sql"><span class="cmt">-- 查看慢查询日志是否开启</span>
+<span class="kw">SHOW VARIABLES LIKE</span> <span class="str">'slow_query_log'</span>;
+
+<span class="cmt">-- 查看阈值（秒）</span>
+<span class="kw">SHOW VARIABLES LIKE</span> <span class="str">'long_query_time'</span>;
+
+<span class="cmt">-- 开启慢查询日志（在 my.cnf 中配置）</span>
+<span class="cmt">-- [mysqld]</span>
+<span class="cmt">-- slow_query_log = ON</span>
+<span class="cmt">-- long_query_time = 1        -- 超过 1 秒就记录</span>
+<span class="cmt">-- slow_query_log_file = /var/log/mysql/slow.log</span></code></pre>
+    </div>
+
+    <div class="tip">
+      <h3>💡 实际工作中的流程</h3>
+      <p>1. 慢查询日志自动记录慢 SQL</p>
+      <p>2. 定期分析慢查询日志（工具：mysqldumpslow、pt-query-digest）</p>
+      <p>3. 对慢 SQL 加 EXPLAIN 分析执行计划</p>
+      <p>4. 根据 type、key、rows、Extra 定位问题</p>
+      <p>5. 添加索引或改写 SQL</p>
+      <p>6. 再次 EXPLAIN 验证优化效果</p>
+    </div>
+
+    <h2>优化检查清单</h2>
+
+    <p>当你拿到一条慢 SQL 时，按以下顺序检查：</p>
+
+    <table>
+      <thead>
+        <tr><th>检查项</th><th>怎么看</th><th>怎么改</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>有没有全表扫描？</td>
+          <td>type = ALL</td>
+          <td>给 WHERE 列加索引</td>
+        </tr>
+        <tr>
+          <td>索引有没有生效？</td>
+          <td>key = NULL</td>
+          <td>检查索引失效场景（函数、类型转换等）</td>
+        </tr>
+        <tr>
+          <td>扫描行数多不多？</td>
+          <td>rows 很大</td>
+          <td>优化索引选择性，或缩小查询范围</td>
+        </tr>
+        <tr>
+          <td>有没有 filesort？</td>
+          <td>Extra 含 Using filesort</td>
+          <td>创建包含 ORDER BY 列的复合索引</td>
+        </tr>
+        <tr>
+          <td>有没有临时表？</td>
+          <td>Extra 含 Using temporary</td>
+          <td>优化 GROUP BY 或 DISTINCT</td>
+        </tr>
+        <tr>
+          <td>能不能用覆盖索引？</td>
+          <td>Extra 没有 Using index</td>
+          <td>只 SELECT 需要的列，把它们加入索引</td>
+        </tr>
+        <tr>
+          <td>SELECT * 是否必要？</td>
+          <td>查了不需要的列</td>
+          <td>只查需要的列</td>
+        </tr>
+        <tr>
+          <td>深分页问题？</td>
+          <td>LIMIT offset 很大</td>
+          <td>延迟关联或游标分页</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2>综合实战：优化一个复杂查询</h2>
+
+    <div class="code-block">
+      <pre><code class="lang-sql"><span class="cmt">-- 需求：统计每个用户的订单总金额，筛选总额超过 5000 的用户</span>
+<span class="cmt">-- 显示用户名、订单数、总金额，按总金额降序，取前 10</span>
+
+<span class="cmt">-- 初始版本（可能很慢）</span>
+<span class="kw">SELECT</span> u.username,
+       <span class="fn">COUNT</span>(o.id) <span class="kw">AS</span> order_count,
+       <span class="fn">SUM</span>(o.amount) <span class="kw">AS</span> total_amount
+<span class="kw">FROM</span> <span class="tbl">users</span> u
+<span class="kw">JOIN</span> <span class="tbl">orders</span> o <span class="kw">ON</span> u.id = o.user_id
+<span class="kw">GROUP BY</span> u.id, u.username
+<span class="kw">HAVING</span> total_amount &gt; 5000
+<span class="kw">ORDER BY</span> total_amount <span class="kw">DESC</span>
+<span class="kw">LIMIT</span> 10;
+
+<span class="cmt">-- EXPLAIN 分析：</span>
+<span class="cmt">-- 1. users 表：ALL（全表扫描）—— 需要给 users.id 建索引（通常主键已有）</span>
+<span class="cmt">-- 2. orders 表：ref（用 user_id 索引）—— OK</span>
+<span class="cmt">-- 3. Extra：Using temporary; Using filesort —— GROUP BY 和 ORDER BY 导致临时表和排序</span>
+
+<span class="cmt">-- 优化方案：</span>
+
+<span class="cmt">-- 1. 创建覆盖索引，避免回表</span>
+<span class="kw">CREATE INDEX</span> idx_user_amount <span class="kw">ON</span> <span class="tbl">orders</span>(user_id, amount);
+
+<span class="cmt">-- 2. 先用子查询减少 JOIN 数据量</span>
+<span class="kw">SELECT</span> u.username, t.order_count, t.total_amount
+<span class="kw">FROM</span> (
+  <span class="kw">SELECT</span> user_id,
+         <span class="fn">COUNT</span>(*) <span class="kw">AS</span> order_count,
+         <span class="fn">SUM</span>(amount) <span class="kw">AS</span> total_amount
+  <span class="kw">FROM</span> <span class="tbl">orders</span>
+  <span class="kw">GROUP BY</span> user_id
+  <span class="kw">HAVING</span> total_amount &gt; 5000
+  <span class="kw">ORDER BY</span> total_amount <span class="kw">DESC</span>
+  <span class="kw">LIMIT</span> 10
+) t
+<span class="kw">JOIN</span> <span class="tbl">users</span> u <span class="kw">ON</span> u.id = t.user_id;
+
+<span class="cmt">-- 优化思路：</span>
+<span class="cmt">-- 1. 先在 orders 表内完成聚合和排序（利用覆盖索引）</span>
+<span class="cmt">-- 2. 得到 top 10 的 user_id 后，再 JOIN users 取用户名</span>
+<span class="cmt">-- 3. 大幅减少 JOIN 的数据量</span></code></pre>
+    </div>
+
+    <h2>课程总结：SQL 学习路线图</h2>
+
+    <p>恭喜你完成了全部 9 课的学习！让我们回顾一下整个学习路线：</p>
+
+    <table>
+      <thead>
+        <tr><th>课程</th><th>主题</th><th>核心能力</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Lesson 01</td><td>SQL 概览与 SELECT</td><td>理解 SQL 全貌，掌握查询基础</td></tr>
+        <tr><td>Lesson 02</td><td>聚合函数与 GROUP BY</td><td>数据统计与分组</td></tr>
+        <tr><td>Lesson 03</td><td>JOIN 多表查询</td><td>关联查询，理解表关系</td></tr>
+        <tr><td>Lesson 04</td><td>子查询与 CTE</td><td>复杂查询的组织方式</td></tr>
+        <tr><td>Lesson 05</td><td>窗口函数</td><td>高级分析能力（排名、累计、同比）</td></tr>
+        <tr><td>Lesson 06</td><td>DML 与事务</td><td>数据操作与一致性保证</td></tr>
+        <tr><td>Lesson 07</td><td>DDL 与范式设计</td><td>表结构设计与规范化</td></tr>
+        <tr><td>Lesson 08</td><td>索引原理与优化</td><td>性能优化的核心手段</td></tr>
+        <tr><td>Lesson 09</td><td>EXPLAIN 与慢查询优化</td><td>诊断与调优的实战能力</td></tr>
+      </tbody>
+    </table>
+
+    <div class="tip">
+      <h3>💡 下一步建议</h3>
+      <p>基础已经打牢了，接下来可以通过以下方式继续精进：</p>
+      <ul>
+        <li><strong>刷题</strong>：LeetCode 数据库专题、HackerRank SQL 挑战</li>
+        <li><strong>实战</strong>：给自己做一个小项目（博客、电商、TODO），完整设计表结构 + 写查询</li>
+        <li><strong>深入</strong>：阅读《SQL 性能调优》（SQL Performance Explained）、《高性能 MySQL》</li>
+        <li><strong>工具</strong>：学会用 pt-query-digest 分析慢查询日志</li>
+        <li><strong>扩展</strong>：了解 Redis 缓存、读写分离、分库分表等进阶话题</li>
+      </ul>
+    </div>
+
+    <h2>随堂测验</h2>
+
+    <div class="quiz-widget" data-quiz="lesson09">
+      <div class="quiz-question" data-qid="q1">
+        <p><strong>问题 1：</strong>EXPLAIN 结果中，哪个 type 值表示性能最差？</p>
+        <div class="quiz-options">
+          <label><input type="radio" name="q1" value="a"> A. ref</label>
+          <label><input type="radio" name="q1" value="b"> B. range</label>
+          <label><input type="radio" name="q1" value="c"> C. ALL</label>
+          <label><input type="radio" name="q1" value="d"> D. index</label>
+        </div>
+        <div class="quiz-feedback" data-correct="c">
+          <p>ALL 表示全表扫描，是性能最差的访问类型。优化目标至少达到 range，最好到 ref。</p>
+        </div>
+      </div>
+
+      <div class="quiz-question" data-qid="q2">
+        <p><strong>问题 2：</strong>EXPLAIN 的 Extra 列中出现 "Using filesort" 意味着什么？</p>
+        <div class="quiz-options">
+          <label><input type="radio" name="q2" value="a"> A. 查询结果被保存到文件</label>
+          <label><input type="radio" name="q2" value="b"> B. 需要额外的排序操作，无法利用索引排序</label>
+          <label><input type="radio" name="q2" value="c"> C. 使用了文件存储引擎</label>
+          <label><input type="radio" name="q2" value="d"> D. 查询结果通过文件传输</label>
+        </div>
+        <div class="quiz-feedback" data-correct="b">
+          <p>Using filesort 表示 MySQL 无法利用索引完成排序，需要在内存或磁盘中额外排序。通常可以通过创建包含 ORDER BY 列的复合索引来消除。</p>
+        </div>
+      </div>
+
+      <div class="quiz-question" data-qid="q3">
+        <p><strong>问题 3：</strong>以下哪种做法不能优化深分页（LIMIT 100000, 20）？</p>
+        <div class="quiz-options">
+          <label><input type="radio" name="q3" value="a"> A. 延迟关联（先用覆盖索引取 ID，再回表）</label>
+          <label><input type="radio" name="q3" value="b"> B. 游标分页（WHERE id < last_id ORDER BY id DESC LIMIT 20）</label>
+          <label><input type="radio" name="q3" value="c"> C. 增大 LIMIT 的 offset 值</label>
+          <label><input type="radio" name="q3" value="d"> D. 使用覆盖索引减少扫描量</label>
+        </div>
+        <div class="quiz-feedback" data-correct="c">
+          <p>增大 offset 值只会让问题更严重。深分页的正确方案包括延迟关联、游标分页、以及利用覆盖索引减少扫描量。</p>
+        </div>
+      </div>
+
+      <div class="quiz-question" data-qid="q4">
+        <p><strong>问题 4：</strong>EXPLAIN 的 key 列显示 NULL 表示什么？</p>
+        <div class="quiz-options">
+          <label><input type="radio" name="q4" value="a"> A. 查询结果为空</label>
+          <label><input type="radio" name="q4" value="b"> B. 没有使用任何索引（全表扫描）</label>
+          <label><input type="radio" name="q4" value="c"> C. 表的主键为 NULL</label>
+          <label><input type="radio" name="q4" value="d"> D. 查询使用了 NULL 值</label>
+        </div>
+        <div class="quiz-feedback" data-correct="b">
+          <p>key = NULL 表示 MySQL 没有使用任何索引，正在做全表扫描。这通常意味着需要添加索引或改写 SQL。</p>
+        </div>
+      </div>
+
+      <div class="quiz-question" data-qid="q5">
+        <p><strong>问题 5：</strong>以下哪个 EXPLAIN 的 Extra 值表示"覆盖索引"？</p>
+        <div class="quiz-options">
+          <label><input type="radio" name="q5" value="a"> A. Using where</label>
+          <label><input type="radio" name="q5" value="b"> B. Using temporary</label>
+          <label><input type="radio" name="q5" value="c"> C. Using index</label>
+          <label><input type="radio" name="q5" value="d"> D. Using filesort</label>
+        </div>
+        <div class="quiz-feedback" data-correct="c">
+          <p>Using index 表示覆盖索引——查询所需的所有列都在索引中，无需回表。这是非常好的状态。</p>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <div class="lesson-footer">
+    <p><a href="0007-ddl-and-normalization.html">← Lesson 07: DDL 与范式设计</a> | <a href="../reference/glossary.html">术语表</a> | <a href="../reference/index-cheatsheet.html">索引速查表</a></p>
+  </div>
+
+  <script src="../assets/quiz-widget.js"></script>
+</body>
+</html>

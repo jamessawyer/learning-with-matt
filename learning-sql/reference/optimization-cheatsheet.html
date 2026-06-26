@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>查询优化速查表 — SQL 学习之路</title>
+  <link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+  <div class="reference-header">
+    <h1>查询优化速查表</h1>
+    <p>Lesson 09 配套参考文档</p>
+  </div>
+
+  <div class="reference-content">
+
+    <h2>EXPLAIN 输出速查</h2>
+
+    <h3>type 列（性能从好到差）</h3>
+    <table>
+      <thead>
+        <tr><th>type</th><th>含义</th><th>评价</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>system</code></td><td>表只有一行</td><td>极快</td></tr>
+        <tr><td><code>const</code></td><td>主键/唯一索引等值查询</td><td>极快</td></tr>
+        <tr><td><code>eq_ref</code></td><td>JOIN 时主键/唯一索引匹配</td><td>很快</td></tr>
+        <tr><td><code>ref</code></td><td>普通索引等值查询</td><td>快</td></tr>
+        <tr><td><code>range</code></td><td>索引范围扫描</td><td>较快</td></tr>
+        <tr><td><code>index</code></td><td>全索引树扫描</td><td>较慢</td></tr>
+        <tr><td><code>ALL</code></td><td>全表扫描</td><td>很慢，需优化</td></tr>
+      </tbody>
+    </table>
+
+    <h3>Extra 列（关键值）</h3>
+    <table>
+      <thead>
+        <tr><th>Extra</th><th>含义</th><th>评价</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>Using index</code></td><td>覆盖索引</td><td>✅ 很好</td></tr>
+        <tr><td><code>Using index condition</code></td><td>索引下推</td><td>✅ 不错</td></tr>
+        <tr><td><code>Using where</code></td><td>Server 层过滤</td><td>⚠️ 配合 ALL 时需优化</td></tr>
+        <tr><td><code>Using filesort</code></td><td>额外排序</td><td>⚠️ 需要优化</td></tr>
+        <tr><td><code>Using temporary</code></td><td>临时表</td><td>❌ 需要优化</td></tr>
+      </tbody>
+    </table>
+
+    <h2>优化检查清单</h2>
+    <table>
+      <thead>
+        <tr><th>检查项</th><th>诊断</th><th>解决方案</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>全表扫描</td><td>type = ALL</td><td>给 WHERE 列加索引</td></tr>
+        <tr><td>索引未生效</td><td>key = NULL</td><td>检查索引失效场景</td></tr>
+        <tr><td>扫描行数多</td><td>rows 很大</td><td>提高索引选择性</td></tr>
+        <tr><td>额外排序</td><td>Using filesort</td><td>创建包含 ORDER BY 的复合索引</td></tr>
+        <tr><td>临时表</td><td>Using temporary</td><td>优化 GROUP BY</td></tr>
+        <tr><td>无法覆盖</td><td>无 Using index</td><td>只 SELECT 需要的列</td></tr>
+        <tr><td>SELECT *</td><td>传输多余数据</td><td>只查需要的列</td></tr>
+        <tr><td>深分页</td><td>LIMIT offset 很大</td><td>延迟关联或游标分页</td></tr>
+      </tbody>
+    </table>
+
+    <h2>常见优化模式</h2>
+
+    <h3>1. 消除 filesort</h3>
+    <div class="code-block">
+      <pre><code class="lang-sql"><span class="cmt">-- 问题：WHERE 和 ORDER BY 列不一致</span>
+<span class="kw">SELECT</span> * <span class="kw">FROM</span> t <span class="kw">WHERE</span> a = 1 <span class="kw">ORDER BY</span> b;
+
+<span class="cmt">-- 解决：创建复合索引 (a, b)</span>
+<span class="kw">CREATE INDEX</span> idx_a_b <span class="kw">ON</span> t(a, b);</code></pre>
+    </div>
+
+    <h3>2. 覆盖索引</h3>
+    <div class="code-block">
+      <pre><code class="lang-sql"><span class="cmt">-- 问题：SELECT * 导致回表</span>
+<span class="kw">SELECT</span> * <span class="kw">FROM</span> t <span class="kw">WHERE</span> a = 1;
+
+<span class="cmt">-- 解决：只查需要的列 + 索引包含这些列</span>
+<span class="kw">SELECT</span> a, b <span class="kw">FROM</span> t <span class="kw">WHERE</span> a = 1;
+<span class="kw">CREATE INDEX</span> idx_a_b <span class="kw">ON</span> t(a, b);</code></pre>
+    </div>
+
+    <h3>3. 延迟关联（深分页）</h3>
+    <div class="code-block">
+      <pre><code class="lang-sql"><span class="cmt">-- 问题：深分页很慢</span>
+<span class="kw">SELECT</span> * <span class="kw">FROM</span> t <span class="kw">ORDER BY</span> id <span class="kw">DESC LIMIT</span> 100000, 20;
+
+<span class="cmt">-- 解决：先用覆盖索引取 ID</span>
+<span class="kw">SELECT</span> t.* <span class="kw">FROM</span> t
+<span class="kw">JOIN</span> (<span class="kw">SELECT</span> id <span class="kw">FROM</span> t <span class="kw">ORDER BY</span> id <span class="kw">DESC LIMIT</span> 100000, 20) tmp
+<span class="kw">ON</span> t.id = tmp.id;</code></pre>
+    </div>
+
+    <h3>4. 游标分页</h3>
+    <div class="code-block">
+      <pre><code class="lang-sql"><span class="cmt">-- 问题：深分页</span>
+<span class="kw">SELECT</span> * <span class="kw">FROM</span> t <span class="kw">ORDER BY</span> id <span class="kw">DESC LIMIT</span> 100000, 20;
+
+<span class="cmt">-- 解决：记住上一页最后一条的 ID</span>
+<span class="kw">SELECT</span> * <span class="kw">FROM</span> t
+<span class="kw">WHERE</span> id &lt; <span class="num">last_seen_id</span>
+<span class="kw">ORDER BY</span> id <span class="kw">DESC</span>
+<span class="kw">LIMIT</span> 20;</code></pre>
+    </div>
+
+    <h3>5. EXISTS 替代 IN 子查询</h3>
+    <div class="code-block">
+      <pre><code class="lang-sql"><span class="cmt">-- 问题：IN 子查询可能生成大临时表</span>
+<span class="kw">SELECT</span> * <span class="kw">FROM</span> a <span class="kw">WHERE</span> id <span class="kw">IN</span> (<span class="kw">SELECT</span> a_id <span class="kw">FROM</span> b);
+
+<span class="cmt">-- 解决：EXISTS 找到第一条就停止</span>
+<span class="kw">SELECT</span> * <span class="kw">FROM</span> a
+<span class="kw">WHERE</span> <span class="kw">EXISTS</span> (<span class="kw">SELECT</span> 1 <span class="kw">FROM</span> b <span class="kw">WHERE</span> b.a_id = a.id);</code></pre>
+    </div>
+
+    <h3>6. 避免列上运算</h3>
+    <div class="code-block">
+      <pre><code class="lang-sql"><span class="cmt">-- 问题：对列使用函数导致索引失效</span>
+<span class="kw">SELECT</span> * <span class="kw">FROM</span> t <span class="kw">WHERE</span> <span class="fn">YEAR</span>(date_col) = 2024;
+
+<span class="cmt">-- 解决：改为范围查询</span>
+<span class="kw">SELECT</span> * <span class="kw">FROM</span> t
+<span class="kw">WHERE</span> date_col >= <span class="str">'2024-01-01'</span> <span class="kw">AND</span> date_col &lt; <span class="str">'2025-01-01'</span>;</code></pre>
+    </div>
+
+    <h2>慢查询日志配置</h2>
+    <div class="code-block">
+      <pre><code class="lang-sql"><span class="cmt">-- 查看状态</span>
+<span class="kw">SHOW VARIABLES LIKE</span> <span class="str">'slow_query_log'</span>;
+<span class="kw">SHOW VARIABLES LIKE</span> <span class="str">'long_query_time'</span>;
+
+<span class="cmt">-- my.cnf 配置</span>
+<span class="cmt">-- [mysqld]</span>
+<span class="cmt">-- slow_query_log = ON</span>
+<span class="cmt">-- long_query_time = 1</span>
+<span class="cmt">-- slow_query_log_file = /var/log/mysql/slow.log</span>
+
+<span class="cmt">-- 分析工具</span>
+<span class="cmt">-- mysqldumpslow -s t /var/log/mysql/slow.log</span>
+<span class="cmt">-- pt-query-digest /var/log/mysql/slow.log</span></code></pre>
+    </div>
+
+  </div>
+
+  <div class="lesson-footer">
+    <p><a href="../lessons/0001-sql-overview-and-select.html">← Lesson 01</a> | <a href="../lessons/0002-aggregate-functions-and-group-by.html">← Lesson 02</a> | <a href="../lessons/0003-join-multi-table.html">← Lesson 03</a> | <a href="../lessons/0004-subqueries-and-cte.html">← Lesson 04</a> | <a href="../lessons/0005-window-functions.html">← Lesson 05</a> | <a href="../lessons/0006-dml-insert-update-delete.html">← Lesson 06</a> | <a href="../lessons/0007-ddl-and-normalization.html">← Lesson 07</a> | <a href="../lessons/0008-index-principles.html">← Lesson 08</a> | <a href="../lessons/0009-explain-and-optimization.html">← Lesson 09</a></p>
+  </div>
+
+</body>
+</html>

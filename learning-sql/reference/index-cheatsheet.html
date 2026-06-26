@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>索引速查表 — SQL 学习之路</title>
+  <link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+  <div class="reference-header">
+    <h1>索引速查表</h1>
+    <p>Lesson 08 配套参考文档</p>
+  </div>
+
+  <div class="reference-content">
+
+    <h2>索引操作语法</h2>
+
+    <div class="code-block">
+      <pre><code class="lang-sql"><span class="cmt">-- 创建表时定义索引</span>
+<span class="kw">CREATE TABLE</span> <span class="tbl">table_name</span> (
+  col1 <span class="kw">INT PRIMARY KEY</span>,
+  col2 <span class="kw">VARCHAR</span>(50),
+  <span class="kw">INDEX</span> idx_name (col2),
+  <span class="kw">UNIQUE INDEX</span> idx_unique (col2)
+);
+
+<span class="cmt">-- 给已有表添加索引</span>
+<span class="kw">CREATE INDEX</span> idx_name <span class="kw">ON</span> <span class="tbl">table_name</span>(column);
+<span class="kw">CREATE UNIQUE INDEX</span> idx_name <span class="kw">ON</span> <span class="tbl">table_name</span>(column);
+<span class="kw">CREATE INDEX</span> idx_name <span class="kw">ON</span> <span class="tbl">table_name</span>(col1, col2, col3);  <span class="cmt">-- 复合索引</span>
+
+<span class="cmt">-- 删除索引</span>
+<span class="kw">DROP INDEX</span> idx_name <span class="kw">ON</span> <span class="tbl">table_name</span>;
+<span class="kw">ALTER TABLE</span> <span class="tbl">table_name</span> <span class="kw">DROP INDEX</span> idx_name;
+
+<span class="cmt">-- 查看索引</span>
+<span class="kw">SHOW INDEX FROM</span> <span class="tbl">table_name</span>;</code></pre>
+    </div>
+
+    <h2>索引类型对比</h2>
+
+    <table>
+      <thead>
+        <tr><th>类型</th><th>语法</th><th>特点</th><th>使用场景</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>单列索引</strong></td>
+          <td><code>INDEX idx(col)</code></td>
+          <td>只包含一列</td>
+          <td>单列查询</td>
+        </tr>
+        <tr>
+          <td><strong>复合索引</strong></td>
+          <td><code>INDEX idx(c1,c2,c3)</code></td>
+          <td>多列组合，遵循最左前缀</td>
+          <td>多列组合查询</td>
+        </tr>
+        <tr>
+          <td><strong>唯一索引</strong></td>
+          <td><code>UNIQUE INDEX idx(col)</code></td>
+          <td>值不重复，允许 NULL</td>
+          <td>业务唯一约束（邮箱、手机号）</td>
+        </tr>
+        <tr>
+          <td><strong>主键索引</strong></td>
+          <td><code>PRIMARY KEY</code></td>
+          <td>唯一 + 非空，聚簇索引</td>
+          <td>每行唯一标识</td>
+        </tr>
+        <tr>
+          <td><strong>覆盖索引</strong></td>
+          <td>查询列都在索引中</td>
+          <td>无需回表，性能最优</td>
+          <td>只需少数几列的查询</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2>最左前缀原则</h2>
+
+    <div class="code-block">
+      <pre><code class="lang-sql"><span class="cmt">-- 复合索引 (A, B, C)</span>
+
+<span class="cmt">-- ✅ 可以使用索引</span>
+<span class="kw">WHERE</span> A = ?
+<span class="kw">WHERE</span> A = ? <span class="kw">AND</span> B = ?
+<span class="kw">WHERE</span> A = ? <span class="kw">AND</span> B = ? <span class="kw">AND</span> C = ?
+<span class="kw">WHERE</span> A = ? <span class="kw">AND</span> B &gt; ?          <span class="cmt">-- C 无法使用索引</span>
+<span class="kw">WHERE</span> A = ? <span class="kw">AND</span> B <span class="kw">IN</span> (...) <span class="kw">AND</span> C = ?  <span class="cmt">-- IN 后 C 可用</span>
+
+<span class="cmt">-- ❌ 无法使用索引</span>
+<span class="kw">WHERE</span> B = ?
+<span class="kw">WHERE</span> C = ?
+<span class="kw">WHERE</span> B = ? <span class="kw">AND</span> C = ?</code></pre>
+    </div>
+
+    <h2>索引失效场景速查</h2>
+
+    <table>
+      <thead>
+        <tr><th>场景</th><th>示例</th><th>解决方案</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>对列使用函数</strong></td>
+          <td><code>WHERE YEAR(date) = 2024</code></td>
+          <td>改为范围查询 <code>WHERE date >= '2024-01-01'</code></td>
+        </tr>
+        <tr>
+          <td><strong>隐式类型转换</strong></td>
+          <td><code>WHERE varchar_col = 123</code></td>
+          <td>使用正确类型 <code>WHERE varchar_col = '123'</code></td>
+        </tr>
+        <tr>
+          <td><strong>前导模糊查询</strong></td>
+          <td><code>WHERE col LIKE '%abc'</code></td>
+          <td>避免前导通配符，或用全文索引</td>
+        </tr>
+        <tr>
+          <td><strong>OR 条件部分无索引</strong></td>
+          <td><code>WHERE indexed OR not_indexed</code></td>
+          <td>改为 UNION 或给所有列建索引</td>
+        </tr>
+        <tr>
+          <td><strong>NOT IN / NOT EXISTS</strong></td>
+          <td><code>WHERE id NOT IN (SELECT ...)</code></td>
+          <td>改为 LEFT JOIN ... IS NULL</td>
+        </tr>
+        <tr>
+          <td><strong>复合索引跳过前缀</strong></td>
+          <td>索引 (A,B,C)，查询只用 B,C</td>
+          <td>调整查询条件或重建索引顺序</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2>索引设计原则</h2>
+
+    <div class="tip">
+      <h3>💡 何时建索引</h3>
+      <ul>
+        <li>WHERE 条件中频繁使用的列</li>
+        <li>JOIN 连接条件中的列</li>
+        <li>ORDER BY 排序的列</li>
+        <li>区分度高的列（如邮箱、手机号）</li>
+      </ul>
+    </div>
+
+    <div class="warn">
+      <h3>⚠️ 何时不建索引</h3>
+      <ul>
+        <li>区分度很低的列（如性别、状态）</li>
+        <li>很少查询的列</li>
+        <li>频繁更新的列</li>
+        <li>表数据量很小（几百行）</li>
+        <li>需要返回大部分数据的查询</li>
+      </ul>
+    </div>
+
+    <h2>复合索引列顺序决策树</h2>
+
+    <div class="code-block">
+      <pre><code class="lang-sql"><span class="cmt">-- 决策步骤：</span>
+
+<span class="cmt">-- 1. 等值查询列放前面</span>
+<span class="cmt">-- 2. 区分度高的列放前面</span>
+<span class="cmt">-- 3. 范围查询列放最后（范围后的列无法使用索引）</span>
+<span class="cmt">-- 4. 考虑覆盖索引（把 SELECT 的列也加进去）</span>
+
+<span class="cmt">-- 示例：常见查询</span>
+<span class="kw">SELECT</span> id, name, email <span class="kw">FROM</span> <span class="tbl">users</span>
+<span class="kw">WHERE</span> status = <span class="str">'active'</span>
+  <span class="kw">AND</span> department_id = 5
+  <span class="kw">AND</span> created_at >= <span class="str">'2024-01-01'</span>
+<span class="kw">ORDER BY</span> created_at <span class="kw">DESC</span>;
+
+<span class="cmt">-- 推荐索引：(department_id, status, created_at)</span>
+<span class="cmt">-- department_id: 区分度高 + 等值查询</span>
+<span class="cmt">-- status: 等值查询</span>
+<span class="cmt">-- created_at: 范围查询 + 排序</span></code></pre>
+    </div>
+
+  </div>
+
+  <div class="lesson-footer">
+    <p><a href="../lessons/0001-sql-overview-and-select.html">← Lesson 01</a> | <a href="../lessons/0002-aggregate-functions-and-group-by.html">← Lesson 02</a> | <a href="../lessons/0003-join-multi-table.html">← Lesson 03</a> | <a href="../lessons/0004-subqueries-and-cte.html">← Lesson 04</a> | <a href="../lessons/0005-window-functions.html">← Lesson 05</a> | <a href="../lessons/0006-dml-insert-update-delete.html">← Lesson 06</a> | <a href="../lessons/0007-ddl-and-normalization.html">← Lesson 07</a> | <a href="../lessons/0008-index-principles.html">← Lesson 08</a></p>
+  </div>
+
+</body>
+</html>

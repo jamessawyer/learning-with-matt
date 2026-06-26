@@ -1,0 +1,419 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 04 — 子查询与 CTE</title>
+  <link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+
+<h1>Lesson 04 — 子查询与 CTE</h1>
+<div class="lesson-meta">
+  <span>📅 预计 25 分钟</span>
+  <span>🎯 嵌套查询 + 可读性优化</span>
+  <span>前置：<a href="0003-join-multi-table.html">Lesson 03</a></span>
+</div>
+
+<h2>一、什么是子查询</h2>
+
+<p>子查询（Subquery）就是是一条 SELECT 语句嵌套在另一条 SQL 语句中。就像 JavaScript 中的函数可以返回另一个函数的调用结果一样，SQL 的查询也可以「返回」另一个查询的结果。</p>
+
+<pre><code><span class="cmt">-- 找出消费总额最高的用户</span>
+<span class="kw">SELECT</span> <span class="tbl">name</span>
+<span class="kw">FROM</span> <span class="tbl">users</span>
+<span class="kw">WHERE</span> <span class="tbl">id</span> <span class="op">=</span> (
+  <span class="kw">SELECT</span> <span class="tbl">user_id</span>
+  <span class="kw">FROM</span> <span class="tbl">orders</span>
+  <span class="kw">GROUP BY</span> <span class="tbl">user_id</span>
+  <span class="kw">ORDER BY</span> <span class="fn">SUM</span>(<span class="tbl">amount</span>) <span class="kw">DESC</span>
+  <span class="kw">LIMIT</span> <span class="num">1</span>
+);</code></pre>
+
+<p>这里括号里的 SELECT 就是一个<strong>标量子查询</strong>——它只返回一个值（单个行单列），被外层查询当作条件使用。</p>
+
+<div class="callout callout-analogy">
+  <p>子查询就像 JS 中的嵌套函数调用：<br><br>
+  <code>getUserById(</code><br>
+  <code>&nbsp;&nbsp;getTopSpenderId(orders)</code><br>
+  <code>)</code><br><br>
+  内层函数先执行，返回结果给外层函数用。</p>
+</div>
+
+<h2>二、子查询的三种类型</h2>
+
+<h3>1. 标量子查询（Scalar Subquery）</h3>
+
+<p>返回<strong>单个值</strong>（一行一列），可以用在 SELECT、WHERE、HAVING 等任何需要表达式的地方。</p>
+
+<pre><code><span class="cmt">-- 查询每个商品及其所属类别的平均价格</span>
+<span class="kw">SELECT</span>
+  <span class="tbl">name</span>,
+  <span class="tbl">price</span>,
+  (<span class="kw">SELECT</span> <span class="fn">AVG</span>(<span class="tbl">price</span>) <span class="kw">FROM</span> <span class="tbl">products</span> <span class="kw">WHERE</span> <span class="tbl">category</span> <span class="op">=</span> <span class="tbl">p</span>.<span class="tbl">category</span>) <span class="kw">AS</span> <span class="tbl">avg_in_category</span>
+<span class="kw">FROM</span> <span class="tbl">products</span> <span class="tbl">p</span>;</code></pre>
+
+<p>这个子查询对每一行都执行一次，计算该商品所在类别的平均价格。这叫<strong>相关子查询</strong>（Correlated Subquery），后面会详细讲。</p>
+
+<h3>2. 列子查询（Column Subquery）</h3>
+
+<p>返回<strong>一列多行</strong>，通常用在 IN / NOT IN / ANY / ALL 等操作符中。</p>
+
+<pre><code><span class="cmt">-- 找出下过单的用户</span>
+<span class="kw">SELECT</span> <span class="tbl">name</span>
+<span class="kw">FROM</span> <span class="tbl">users</span>
+<span class="kw">WHERE</span> <span class="tbl">id</span> <span class="kw">IN</span> (
+  <span class="kw">SELECT</span> <span class="tbl">user_id</span>
+  <span class="kw">FROM</span> <span class="tbl">orders</span>
+);</code></pre>
+
+<pre><code><span class="cmt">-- 找出从未被购买过的商品</span>
+<span class="kw">SELECT</span> <span class="tbl">name</span>
+<span class="kw">FROM</span> <span class="tbl">products</span>
+<span class="kw">WHERE</span> <span class="tbl">id</span> <span class="kw">NOT IN</span> (
+  <span class="kw">SELECT</span> <span class="tbl">product_id</span>
+  <span class="kw">FROM</span> <span class="tbl">orders</span>
+);</code></pre>
+
+<div class="callout callout-warn">
+  <p><strong>注意 NULL 陷阱</strong>：如果子查询结果中有 NULL，<code>NOT IN</code> 会返回空结果！因为 <code>x NOT IN (1, 2, NULL)</code> 等价于 <code>x != 1 AND x != 2 AND x != NULL</code>，而 <code>x != NULL</code> 永远是 UNKNOWN。这种情况下应该用 <code>NOT EXISTS</code> 或 <code>LEFT JOIN ... IS NULL</code>。</p>
+</div>
+
+<h3>3. 表子查询（Table Subquery）</h3>
+
+<p>返回<strong>多行多列</strong>，可以当作一张临时表用在 FROM 子句中。</p>
+
+<pre><code><span class="cmt">-- 查询每个用户的订单数，再筛选出订单数大于 2 的用户</span>
+<span class="kw">SELECT</span> <span class="tbl">u</span>.<span class="tbl">name</span>, <span class="tbl">stats</span>.<span class="tbl">order_count</span>
+<span class="kw">FROM</span> <span class="tbl">users</span> <span class="tbl">u</span>
+<span class="kw">INNER JOIN</span> (
+  <span class="kw">SELECT</span> <span class="tbl">user_id</span>, <span class="fn">COUNT</span>(*) <span class="kw">AS</span> <span class="tbl">order_count</span>
+  <span class="kw">FROM</span> <span class="tbl">orders</span>
+  <span class="kw">GROUP BY</span> <span class="tbl">user_id</span>
+  <span class="kw">HAVING</span> <span class="fn">COUNT</span>(*) <span class="op">></span> <span class="num">2</span>
+) <span class="tbl">stats</span> <span class="kw">ON</span> <span class="tbl">u</span>.<span class="tbl">id</span> <span class="op">=</span> <span class="tbl">stats</span>.<span class="tbl">user_id</span>;</code></pre>
+
+<p>这里的子查询生成了一张「虚拟表」stats，包含 user_id 和 order_count 两列，然后和外层的 users 表做 JOIN。</p>
+
+<div class="callout callout-analogy">
+  <p>表子查询就像 JS 中先 map/reduce 出一个中间数组，再对这个数组做进一步处理：<br><br>
+  <code>const stats = orders.reduce(...);  // 子查询</code><br>
+  <code>const result = users.filter(u => stats.has(u.id));  // 外层查询</code></p>
+</div>
+
+<h2>三、相关子查询 vs 非相关子查询</h2>
+
+<h3>非相关子查询（Non-Correlated）</h3>
+
+<p>子查询<strong>不依赖</strong>外层查询，可以独立执行。数据库通常会先执行子查询，把结果缓存起来，再执行外层查询。</p>
+
+<pre><code><span class="cmt">-- 非相关：子查询可以独立运行</span>
+<span class="kw">SELECT</span> <span class="tbl">name</span>
+<span class="kw">FROM</span> <span class="tbl">users</span>
+<span class="kw">WHERE</span> <span class="tbl">id</span> <span class="kw">IN</span> (
+  <span class="kw">SELECT</span> <span class="tbl">user_id</span> <span class="kw">FROM</span> <span class="tbl">orders</span>  <span class="cmt">-- 这个查询可以单独运行</span>
+);</code></pre>
+
+<h3>相关子查询（Correlated）</h3>
+
+<p>子查询<strong>引用了</strong>外层查询的列，不能独立执行。数据库会对每一行外层数据执行一次子查询。</p>
+
+<pre><code><span class="cmt">-- 相关：子查询引用了外层表的 p.category</span>
+<span class="kw">SELECT</span> <span class="tbl">name</span>, <span class="tbl">price</span>,
+  (<span class="kw">SELECT</span> <span class="fn">AVG</span>(<span class="tbl">price</span>) <span class="kw">FROM</span> <span class="tbl">products</span> <span class="kw">WHERE</span> <span class="tbl">category</span> <span class="op">=</span> <span class="tbl">p</span>.<span class="tbl">category</span>) <span class="kw">AS</span> <span class="tbl">avg_price</span>
+<span class="kw">FROM</span> <span class="tbl">products</span> <span class="tbl">p</span>;  <span class="cmt">-- p 是外层表的别名</span></code></pre>
+
+<div class="callout callout-warn">
+  <p><strong>性能警告</strong>：相关子查询可能对每一行都执行一次，如果外层有 10000 行，子查询就执行 10000 次！这种情况下通常可以用 JOIN 改写来提升性能。</p>
+</div>
+
+<h3>用 JOIN 改写相关子查询</h3>
+
+<pre><code><span class="cmt">-- 相关子查询版本（慢）</span>
+<span class="kw">SELECT</span> <span class="tbl">name</span>, <span class="tbl">price</span>,
+  (<span class="kw">SELECT</span> <span class="fn">AVG</span>(<span class="tbl">price</span>) <span class="kw">FROM</span> <span class="tbl">products</span> <span class="kw">WHERE</span> <span class="tbl">category</span> <span class="op">=</span> <span class="tbl">p</span>.<span class="tbl">category</span>) <span class="kw">AS</span> <span class="tbl">avg_price</span>
+<span class="kw">FROM</span> <span class="tbl">products</span> <span class="tbl">p</span>;
+
+<span class="cmt">-- JOIN 版本（快）</span>
+<span class="kw">SELECT</span> <span class="tbl">p</span>.<span class="tbl">name</span>, <span class="tbl">p</span>.<span class="tbl">price</span>, <span class="tbl">cat_avg</span>.<span class="tbl">avg_price</span>
+<span class="kw">FROM</span> <span class="tbl">products</span> <span class="tbl">p</span>
+<span class="kw">LEFT JOIN</span> (
+  <span class="kw">SELECT</span> <span class="tbl">category</span>, <span class="fn">AVG</span>(<span class="tbl">price</span>) <span class="kw">AS</span> <span class="tbl">avg_price</span>
+  <span class="kw">FROM</span> <span class="tbl">products</span>
+  <span class="kw">GROUP BY</span> <span class="tbl">category</span>
+) <span class="tbl">cat_avg</span> <span class="kw">ON</span> <span class="tbl">p</span>.<span class="tbl">category</span> <span class="op">=</span> <span class="tbl">cat_avg</span>.<span class="tbl">category</span>;</code></pre>
+
+<p>JOIN 版本只执行一次子查询（生成每个类别的平均价格），然后做一次关联，比逐行执行快得多。</p>
+
+<h2>四、EXISTS 与 NOT EXISTS</h2>
+
+<p>EXISTS 检查子查询是否返回<strong>至少一行</strong>，返回布尔值（TRUE/FALSE）。它不在乎子查询返回什么列，只在乎有没有行。</p>
+
+<pre><code><span class="cmt">-- 找出下过单的用户</span>
+<span class="kw">SELECT</span> <span class="tbl">name</span>
+<span class="kw">FROM</span> <span class="tbl">users</span> <span class="tbl">u</span>
+<span class="kw">WHERE</span> <span class="kw">EXISTS</span> (
+  <span class="kw">SELECT</span> <span class="num">1</span> <span class="kw">FROM</span> <span class="tbl">orders</span> <span class="kw">WHERE</span> <span class="tbl">user_id</span> <span class="op">=</span> <span class="tbl">u</span>.<span class="tbl">id</span>
+);</code></pre>
+
+<pre><code><span class="cmt">-- 找出从未被购买过的商品</span>
+<span class="kw">SELECT</span> <span class="tbl">name</span>
+<span class="kw">FROM</span> <span class="tbl">products</span> <span class="tbl">p</span>
+<span class="kw">WHERE</span> <span class="kw">NOT EXISTS</span> (
+  <span class="kw">SELECT</span> <span class="num">1</span> <span class="kw">FROM</span> <span class="tbl">orders</span> <span class="kw">WHERE</span> <span class="tbl">product_id</span> <span class="op">=</span> <span class="tbl">p</span>.<span class="tbl">id</span>
+);</code></pre>
+
+<h3>EXISTS vs IN 对比</h3>
+
+<table>
+  <thead>
+    <tr><th></th><th>EXISTS</th><th>IN</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><strong>返回值</strong></td><td>布尔值（有无行）</td><td>值的集合</td></tr>
+    <tr><td><strong>NULL 安全</strong></td><td>✅ 不受 NULL 影响</td><td>❌ NOT IN 遇到 NULL 会出问题</td></tr>
+    <tr><td><strong>性能</strong></td><td>找到第一行就停止</td><td>通常需要扫描全部</td></tr>
+    <tr><td><strong>适用场景</strong></td><td>相关子查询、大数据集</td><td>小数据集、非相关子查询</td></tr>
+  </tbody>
+</table>
+
+<div class="callout callout-tip">
+  <p><strong>经验法则</strong>：当子查询可能返回大量数据，或者涉及相关子查询时，优先用 EXISTS。当子查询返回少量确定值时，用 IN 更直观。</p>
+</div>
+
+<h2>五、CTE（公用表表达式）</h2>
+
+<p>CTE（Common Table Expression）是用 <code>WITH</code> 关键字定义的<strong>命名临时结果集</strong>。它让复杂的嵌套查询变得可读，就像给代码中的中间变量起名一样。</p>
+
+<pre><code><span class="cmt">-- 不用 CTE：嵌套很深，难以阅读</span>
+<span class="kw">SELECT</span> <span class="tbl">name</span>, <span class="tbl">total</span>
+<span class="kw">FROM</span> (
+  <span class="kw">SELECT</span> <span class="tbl">u</span>.<span class="tbl">name</span>, <span class="fn">SUM</span>(<span class="tbl">o</span>.<span class="tbl">amount</span>) <span class="kw">AS</span> <span class="tbl">total</span>
+  <span class="kw">FROM</span> <span class="tbl">users</span> <span class="tbl">u</span>
+  <span class="kw">INNER JOIN</span> <span class="tbl">orders</span> <span class="tbl">o</span> <span class="kw">ON</span> <span class="tbl">u</span>.<span class="tbl">id</span> <span class="op">=</span> <span class="tbl">o</span>.<span class="tbl">user_id</span>
+  <span class="kw">GROUP BY</span> <span class="tbl">u</span>.<span class="tbl">id</span>, <span class="tbl">u</span>.<span class="tbl">name</span>
+) <span class="tbl">stats</span>
+<span class="kw">WHERE</span> <span class="tbl">total</span> <span class="op">></span> <span class="num">1000</span>
+<span class="kw">ORDER BY</span> <span class="tbl">total</span> <span class="kw">DESC</span>;
+
+<span class="cmt">-- 用 CTE：清晰易读</span>
+<span class="kw">WITH</span> <span class="tbl">user_spending</span> <span class="kw">AS</span> (
+  <span class="kw">SELECT</span> <span class="tbl">u</span>.<span class="tbl">id</span>, <span class="tbl">u</span>.<span class="tbl">name</span>, <span class="fn">SUM</span>(<span class="tbl">o</span>.<span class="tbl">amount</span>) <span class="kw">AS</span> <span class="tbl">total</span>
+  <span class="kw">FROM</span> <span class="tbl">users</span> <span class="tbl">u</span>
+  <span class="kw">INNER JOIN</span> <span class="tbl">orders</span> <span class="tbl">o</span> <span class="kw">ON</span> <span class="tbl">u</span>.<span class="tbl">id</span> <span class="op">=</span> <span class="tbl">o</span>.<span class="tbl">user_id</span>
+  <span class="kw">GROUP BY</span> <span class="tbl">u</span>.<span class="tbl">id</span>, <span class="tbl">u</span>.<span class="tbl">name</span>
+)
+<span class="kw">SELECT</span> <span class="tbl">name</span>, <span class="tbl">total</span>
+<span class="kw">FROM</span> <span class="tbl">user_spending</span>
+<span class="kw">WHERE</span> <span class="tbl">total</span> <span class="op">></span> <span class="num">1000</span>
+<span class="kw">ORDER BY</span> <span class="tbl">total</span> <span class="kw">DESC</span>;</code></pre>
+
+<div class="callout callout-analogy">
+  <p>CTE 就像 JS 中的中间变量：<br><br>
+  <code>const userSpending = users.map(...).reduce(...);  // WITH 定义</code><br>
+  <code>const result = userSpending.filter(...).sort(...);   // 主查询</code><br><br>
+  把复杂的链式调用拆成有意义的步骤，每一步都有名字。</p>
+</div>
+
+<h3>多个 CTE</h3>
+
+<p>可以用逗号分隔定义多个 CTE，后面的 CTE 可以引用前面的：</p>
+
+<pre><code><span class="kw">WITH</span>
+<span class="tbl">user_orders</span> <span class="kw">AS</span> (
+  <span class="kw">SELECT</span> <span class="tbl">user_id</span>, <span class="fn">COUNT</span>(*) <span class="kw">AS</span> <span class="tbl">order_count</span>, <span class="fn">SUM</span>(<span class="tbl">amount</span>) <span class="kw">AS</span> <span class="tbl">total</span>
+  <span class="kw">FROM</span> <span class="tbl">orders</span>
+  <span class="kw">GROUP BY</span> <span class="tbl">user_id</span>
+),
+<span class="tbl">high_value_users</span> <span class="kw">AS</span> (
+  <span class="kw">SELECT</span> <span class="tbl">user_id</span>
+  <span class="kw">FROM</span> <span class="tbl">user_orders</span>
+  <span class="kw">WHERE</span> <span class="tbl">total</span> <span class="op">></span> <span class="num">1000</span>
+)
+<span class="kw">SELECT</span> <span class="tbl">u</span>.<span class="tbl">name</span>, <span class="tbl">uo</span>.<span class="tbl">order_count</span>, <span class="tbl">uo</span>.<span class="tbl">total</span>
+<span class="kw">FROM</span> <span class="tbl">users</span> <span class="tbl">u</span>
+<span class="kw">INNER JOIN</span> <span class="tbl">user_orders</span> <span class="tbl">uo</span> <span class="kw">ON</span> <span class="tbl">u</span>.<span class="tbl">id</span> <span class="op">=</span> <span class="tbl">uo</span>.<span class="tbl">user_id</span>
+<span class="kw">INNER JOIN</span> <span class="tbl">high_value_users</span> <span class="tbl">hv</span> <span class="kw">ON</span> <span class="tbl">u</span>.<span class="tbl">id</span> <span class="op">=</span> <span class="tbl">hv</span>.<span class="tbl">user_id</span>;</code></pre>
+
+<h3>CTE vs 子查询：什么时候用哪个</h3>
+
+<table>
+  <thead>
+    <tr><th></th><th>CTE (WITH)</th><th>子查询</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><strong>可读性</strong></td><td>✅ 好，有名字</td><td>❌ 嵌套深时难读</td></tr>
+    <tr><td><strong>复用</strong></td><td>✅ 可以多次引用</td><td>❌ 每次都要重写</td></tr>
+    <tr><td><strong>递归</strong></td><td>✅ 支持递归 CTE</td><td>❌ 不支持</td></tr>
+    <tr><td><strong>性能</strong></td><td>MySQL 8.0+ 通常相同</td><td>MySQL 8.0+ 通常相同</td></tr>
+    <tr><td><strong>适用场景</strong></td><td>复杂查询、多步骤逻辑</td><td>简单嵌套、一次性使用</td></tr>
+  </tbody>
+</table>
+
+<div class="callout callout-tip">
+  <p><strong>现代 SQL 的最佳实践</strong>：能用 CTE 就用 CTE。它让查询像代码一样有结构、有名字、可维护。子查询只在非常简单、不需要复用的场景下使用。</p>
+</div>
+
+<h2>六、实战：用 CTE 重构复杂查询</h2>
+
+<p>让我们看一个真实的业务场景，用 CTE 一步步拆解：</p>
+
+<pre><code><span class="cmt">-- 需求：找出每个类别中消费最多的前 3 个用户</span>
+
+<span class="kw">WITH</span>
+<span class="cmt">-- 第一步：计算每个用户在每个类别的消费总额</span>
+<span class="tbl">category_spending</span> <span class="kw">AS</span> (
+  <span class="kw">SELECT</span>
+    <span class="tbl">u</span>.<span class="tbl">id</span> <span class="kw">AS</span> <span class="tbl">user_id</span>,
+    <span class="tbl">u</span>.<span class="tbl">name</span>,
+    <span class="tbl">p</span>.<span class="tbl">category</span>,
+    <span class="fn">SUM</span>(<span class="tbl">o</span>.<span class="tbl">amount</span>) <span class="kw">AS</span> <span class="tbl">total_spent</span>
+  <span class="kw">FROM</span> <span class="tbl">users</span> <span class="tbl">u</span>
+  <span class="kw">INNER JOIN</span> <span class="tbl">orders</span> <span class="tbl">o</span> <span class="kw">ON</span> <span class="tbl">u</span>.<span class="tbl">id</span> <span class="op">=</span> <span class="tbl">o</span>.<span class="tbl">user_id</span>
+  <span class="kw">INNER JOIN</span> <span class="tbl">products</span> <span class="tbl">p</span> <span class="kw">ON</span> <span class="tbl">o</span>.<span class="tbl">product_id</span> <span class="op">=</span> <span class="tbl">p</span>.<span class="tbl">id</span>
+  <span class="kw">GROUP BY</span> <span class="tbl">u</span>.<span class="tbl">id</span>, <span class="tbl">u</span>.<span class="tbl">name</span>, <span class="tbl">p</span>.<span class="tbl">category</span>
+),
+<span class="cmt">-- 第二步：在每个类别内排名</span>
+<span class="tbl">ranked</span> <span class="kw">AS</span> (
+  <span class="kw">SELECT</span> *,
+    <span class="fn">ROW_NUMBER</span>() <span class="kw">OVER</span> (
+      <span class="kw">PARTITION BY</span> <span class="tbl">category</span>
+      <span class="kw">ORDER BY</span> <span class="tbl">total_spent</span> <span class="kw">DESC</span>
+    ) <span class="kw">AS</span> <span class="tbl">rank_in_category</span>
+  <span class="kw">FROM</span> <span class="tbl">category_spending</span>
+)
+<span class="cmt">-- 第三步：取每个类别的前 3 名</span>
+<span class="kw">SELECT</span> <span class="tbl">category</span>, <span class="tbl">name</span>, <span class="tbl">total_spent</span>, <span class="tbl">rank_in_category</span>
+<span class="kw">FROM</span> <span class="tbl">ranked</span>
+<span class="kw">WHERE</span> <span class="tbl">rank_in_category</span> <span class="op"><=</span> <span class="num">3</span>
+<span class="kw">ORDER BY</span> <span class="tbl">category</span>, <span class="tbl">rank_in_category</span>;</code></pre>
+
+<p>这个查询用了窗口函数 <code>ROW_NUMBER()</code>，这是下一课的内容。但你可以看到 CTE 如何让复杂逻辑变得清晰：每一步做什么、输入输出是什么，一目了然。</p>
+
+<h2>七、子查询的思考框架</h2>
+
+<p>写子查询时，按照这个流程来：</p>
+
+<pre><code><span class="num">1.</span> 我要查什么？              <span class="cmt">→ 确定最终 SELECT</span>
+<span class="num">2.</span> 需要中间结果吗？           <span class="cmt">→ 考虑 CTE 还是子查询</span>
+<span class="num">3.</span> 中间结果依赖外层数据吗？    <span class="cmt">→ 相关 vs 非相关</span>
+<span class="num">4.</span> 子查询返回什么？            <span class="cmt">→ 标量 / 列 / 表</span>
+<span class="num">5.</span> 能改写成 JOIN 吗？         <span class="cmt">→ 如果可以，通常更快</span>
+<span class="num">6.</span> 需要用 EXISTS 吗？         <span class="cmt">→ 检查存在性时用</span></code></pre>
+
+<h2>🧪 知识检验（5 道题）</h2>
+
+<div class="quiz" id="quiz">
+  <div class="quiz-question" data-correct="2">
+    <p><strong>Q1.</strong> 以下哪种子查询返回的是「单个值」？</p>
+    <ul class="quiz-options">
+      <li data-idx="0">列子查询</li>
+      <li data-idx="1">表子查询</li>
+      <li data-idx="2">标量子查询</li>
+      <li data-idx="3">相关子查询</li>
+    </ul>
+    <div class="quiz-feedback correct-fb">✅ 正确！标量子查询返回一行一列，可以当作一个值用在 SELECT、WHERE 等地方。</div>
+    <div class="quiz-feedback wrong-fb">❌ 标量子查询返回单个值（一行一列）。列子查询返回一列多行，表子查询返回多行多列。</div>
+  </div>
+
+  <div class="quiz-question" data-correct="1">
+    <p><strong>Q2.</strong> <code>WHERE id NOT IN (SELECT user_id FROM orders)</code> 的问题是什么？</p>
+    <ul class="quiz-options">
+      <li data-idx="0">语法错误</li>
+      <li data-idx="1">如果子查询结果中有 NULL，整个条件可能返回空结果</li>
+      <li data-idx="2">NOT IN 不能用于子查询</li>
+      <li data-idx="3">应该用 != 而不是 NOT IN</li>
+    </ul>
+    <div class="quiz-feedback correct-fb">✅ 正确！如果 orders.user_id 有 NULL，x NOT IN (1, 2, NULL) 会变成 x!=1 AND x!=2 AND x!=NULL，而 x!=NULL 永远是 UNKNOWN，导致没有行匹配。</div>
+    <div class="quiz-feedback wrong-fb">❌ NOT IN 遇到 NULL 会出问题：x NOT IN (1, NULL) 等价于 x!=1 AND x!=NULL，后者永远为 UNKNOWN。应该用 NOT EXISTS 或 LEFT JOIN ... IS NULL。</div>
+  </div>
+
+  <div class="quiz-question" data-correct="0">
+    <p><strong>Q3.</strong> EXISTS 和 IN 的主要区别是？</p>
+    <ul class="quiz-options">
+      <li data-idx="0">EXISTS 检查有无行，IN 检查值是否在集合中</li>
+      <li data-idx="1">EXISTS 返回具体值，IN 返回布尔值</li>
+      <li data-idx="2">EXISTS 只能用于相关子查询，IN 只能用于非相关</li>
+      <li data-idx="3">没有区别，只是写法不同</li>
+    </ul>
+    <div class="quiz-feedback correct-fb">✅ 正确！EXISTS 只关心子查询是否有行（返回 TRUE/FALSE），IN 关心值是否在返回的集合中。</div>
+    <div class="quiz-feedback wrong-fb">❌ EXISTS 检查「有没有行」（布尔值），IN 检查「值是否在集合中」。EXISTS 找到第一行就停止，通常更快且不受 NULL 影响。</div>
+  </div>
+
+  <div class="quiz-question" data-correct="3">
+    <p><strong>Q4.</strong> CTE 的主要优势是？</p>
+    <ul class="quiz-options">
+      <li data-idx="0">一定比子查询快</li>
+      <li data-idx="1">只能在 MySQL 中使用</li>
+      <li data-idx="2">不能复用</li>
+      <li data-idx="3">提高可读性，可以多次引用，支持递归</li>
+    </ul>
+    <div class="quiz-feedback correct-fb">✅ 正确！CTE 让复杂查询有名字、有结构，可以多次引用同一个 CTE，还支持递归查询（树形结构遍历）。</div>
+    <div class="quiz-feedback wrong-fb">❌ CTE 的核心优势是可读性（有名字）、可复用（多次引用）、支持递归。性能上 MySQL 8.0+ 通常和子查询相当。</div>
+  </div>
+
+  <div class="quiz-question" data-correct="1">
+    <p><strong>Q5.</strong> 相关子查询的特点是？</p>
+    <ul class="quiz-options">
+      <li data-idx="0">可以独立执行</li>
+      <li data-idx="1">引用了外层查询的列，对每行执行一次</li>
+      <li data-idx="2">一定比非相关子查询快</li>
+      <li data-idx="3">不能用 WHERE 子句</li>
+    </ul>
+    <div class="quiz-feedback correct-fb">✅ 正确！相关子查询引用外层表的列，不能独立执行，数据库通常对外层每一行都执行一次子查询，可能很慢。</div>
+    <div class="quiz-feedback wrong-fb">❌ 相关子查询的特点：引用外层列、不能独立执行、对每行执行一次（可能很慢）。通常可以改写成 JOIN 来提升性能。</div>
+  </div>
+</div>
+
+<h2>📖 推荐阅读</h2>
+
+<ul>
+  <li><strong>首选</strong>：<a href="https://sqlbolt.com/lesson/subqueries" target="_blank">SQLBolt — Subqueries</a> — 浏览器内交互式学习子查询基础。</li>
+  <li><strong>深度</strong>：<a href="https://www.oreilly.com/library/view/learning-sql-3rd/9781492057604/" target="_blank">Learning SQL, 3rd Ed.</a> 第 10-11 章 — 系统讲解子查询和 CTE。</li>
+  <li><strong>CTE 详解</strong>：<a href="https://modern-sql.com/with-recursive" target="_blank">Modern SQL — WITH RECURSIVE</a> — 递归 CTE 的深度讲解。</li>
+  <li><strong>练习</strong>：<a href="https://leetcode.com/problemset/database/" target="_blank">LeetCode SQL</a> — 很多题目需要子查询或 CTE 才能优雅解决。</li>
+</ul>
+
+<div class="callout callout-tip">
+  <p><strong>🤖 随时问我！</strong> 如果对相关子查询的性能性能有疑问、想看更多 CTE 重构案例、或者想练习 EXISTS vs IN 的选择，直接问我。</p>
+</div>
+
+<div class="lesson-nav">
+  <a href="0003-join-multi-table.html">← 上一课：多表关联 JOIN</a>
+  <a href="#">下一课：窗口函数 →</a>
+</div>
+
+<div class="lesson-footer">
+  <p>Lesson 04 — SQL 学习系列 | 基于 MySQL 8.0 | <a href="../reference/glossary.html">术语表</a> | <a href="../reference/subquery-patterns.html">子查询模式速查</a></p>
+</div>
+
+<script>
+document.querySelectorAll('.quiz-question').forEach(question => {
+  const correct = parseInt(question.dataset.correct);
+  const options = question.querySelectorAll('.quiz-options li');
+  const feedbacks = question.querySelectorAll('.quiz-feedback');
+
+  options.forEach(option => {
+    option.addEventListener('click', () => {
+      if (question.classList.contains('answered')) return;
+      question.classList.add('answered');
+
+      const idx = parseInt(option.dataset.idx);
+      const isCorrect = idx === correct;
+
+      options.forEach(o => o.style.pointerEvents = 'none');
+      option.classList.add(isCorrect ? 'correct' : 'wrong');
+
+      if (!isCorrect) {
+        options[correct].classList.add('correct');
+      }
+
+      feedbacks.forEach(fb => fb.classList.remove('show'));
+      feedbacks[isCorrect ? 0 : 1].classList.add('show');
+    });
+  });
+});
+</script>
+
+</body>
+</html>

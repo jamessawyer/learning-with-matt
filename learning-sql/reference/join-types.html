@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>JOIN 类型速查 — SQL 学习系列</title>
+  <link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+
+<h1>JOIN 类型速查表</h1>
+<div class="lesson-meta">
+  <span>📋 快速查阅参考</span>
+  <span>打印友好</span>
+</div>
+
+<h2>四种 JOIN 类型对比</h2>
+
+<table>
+  <thead>
+    <tr><th>类型</th><th>返回什么</th><th>不匹配时</th><th>前端类比</th><th>使用频率</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>INNER JOIN</strong></td>
+      <td>只返回两边都匹配的行（交集）</td>
+      <td>丢弃</td>
+      <td><code>arr1.filter(x => arr2.includes(x))</code></td>
+      <td>⭐⭐⭐⭐⭐</td>
+    </tr>
+    <tr>
+      <td><strong>LEFT JOIN</strong></td>
+      <td>左表全部 + 右表匹配部分</td>
+      <td>右表列填 NULL</td>
+      <td><code>arr1.map(x => ({...x, match: arr2.find(...)}))</code></td>
+      <td>⭐⭐⭐⭐</td>
+    </tr>
+    <tr>
+      <td><strong>RIGHT JOIN</strong></td>
+      <td>右表全部 + 左表匹配部分</td>
+      <td>左表列填 NULL</td>
+      <td>交换左右表后用 LEFT JOIN</td>
+      <td>⭐</td>
+    </tr>
+    <tr>
+      <td><strong>CROSS JOIN</strong></td>
+      <td>笛卡尔积（每行 × 每行）</td>
+      <td>不适用</td>
+      <td>双重 for 循环</td>
+      <td>极少</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2>核心语法</h2>
+
+<pre><code><span class="kw">SELECT</span> <span class="tbl">a</span>.<span class="tbl">col1</span>, <span class="tbl">b</span>.<span class="tbl">col2</span>
+<span class="kw">FROM</span> <span class="tbl">table_a</span> <span class="tbl">a</span>
+<span class="kw">[INNER | LEFT | RIGHT] JOIN</span> <span class="tbl">table_b</span> <span class="tbl">b</span>
+  <span class="kw">ON</span> <span class="tbl">a</span>.<span class="tbl">fk_col</span> <span class="op">=</span> <span class="tbl">b</span>.<span class="tbl">pk_col</span>;  <span class="cmt">-- ON 定义连接条件</span></code></pre>
+
+<h2>如何选择 JOIN 类型</h2>
+
+<table>
+  <thead>
+    <tr><th>场景</th><th>推荐 JOIN</th><th>示例</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>只要有关联的数据</td>
+      <td>INNER JOIN</td>
+      <td>「有订单的用户」</td>
+    </tr>
+    <tr>
+      <td>要左表全部，不管有没有关联</td>
+      <td>LEFT JOIN</td>
+      <td>「所有用户（包括没下过单的）」</td>
+    </tr>
+    <tr>
+      <td>找出没有关联的行</td>
+      <td>LEFT JOIN + WHERE IS NULL</td>
+      <td>「从未被购买过的商品」</td>
+    </tr>
+    <tr>
+      <td>三表及以上关联</td>
+      <td>多个 INNER/LEFT JOIN 串联</td>
+      <td>users → orders → products</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2>常见模式</h2>
+
+<h3>两表关联</h3>
+<pre><code><span class="kw">SELECT</span> <span class="tbl">u</span>.<span class="tbl">name</span>, <span class="tbl">o</span>.<span class="tbl">amount</span>
+<span class="kw">FROM</span> <span class="tbl">users</span> <span class="tbl">u</span>
+<span class="kw">INNER JOIN</span> <span class="tbl">orders</span> <span class="tbl">o</span> <span class="kw">ON</span> <span class="tbl">u</span>.<span class="tbl">id</span> <span class="op">=</span> <span class="tbl">o</span>.<span class="tbl">user_id</span>;</code></pre>
+
+<h3>三表关联</h3>
+<pre><code><span class="kw">SELECT</span> <span class="tbl">u</span>.<span class="tbl">name</span>, <span class="tbl">p</span>.<span class="tbl">name</span>, <span class="tbl">o</span>.<span class="tbl">amount</span>
+<span class="kw">FROM</span> <span class="tbl">users</span> <span class="tbl">u</span>
+<span class="kw">INNER JOIN</span> <span class="tbl">orders</span> <span class="tbl">o</span>   <span class="kw">ON</span> <span class="tbl">u</span>.<span class="tbl">id</span> <span class="op">=</span> <span class="tbl">o</span>.<span class="tbl">user_id</span>
+<span class="kw">INNER JOIN</span> <span class="tbl">products</span> <span class="tbl">p</span> <span class="kw">ON</span> <span class="tbl">o</span>.<span class="tbl">product_id</span> <span class="op">=</span> <span class="tbl">p</span>.<span class="tbl">id</span>;</code></pre>
+
+<h3>LEFT JOIN + 聚合</h3>
+<pre><code><span class="kw">SELECT</span> <span class="tbl">u</span>.<span class="tbl">name</span>, <span class="fn">COUNT</span>(<span class="tbl">o</span>.<span class="tbl">id</span>) <span class="kw">AS</span> <span class="tbl">order_count</span>
+<span class="kw">FROM</span> <span class="tbl">users</span> <span class="tbl">u</span>
+<span class="kw">LEFT JOIN</span> <span class="tbl">orders</span> <span class="tbl">o</span> <span class="kw">ON</span> <span class="tbl">u</span>.<span class="tbl">id</span> <span class="op">=</span> <span class="tbl">o</span>.<span class="tbl">user_id</span>
+<span class="kw">GROUP BY</span> <span class="tbl">u</span>.<span class="tbl">id</span>, <span class="tbl">u</span>.<span class="tbl">name</span>;</code></pre>
+
+<h3>找无关联的行</h3>
+<pre><code><span class="kw">SELECT</span> <span class="tbl">p</span>.<span class="tbl">name</span>
+<span class="kw">FROM</span> <span class="tbl">products</span> <span class="tbl">p</span>
+<span class="kw">LEFT JOIN</span> <span class="tbl">orders</span> <span class="tbl">o</span> <span class="kw">ON</span> <span class="tbl">p</span>.<span class="tbl">id</span> <span class="op">=</span> <span class="tbl">o</span>.<span class="tbl">product_id</span>
+<span class="kw">WHERE</span> <span class="tbl">o</span>.<span class="tbl">id</span> <span class="kw">IS NULL</span>;  <span class="cmt">-- 没被买过的商品</span></code></pre>
+
+<h3>自关联</h3>
+<pre><code><span class="kw">SELECT</span> <span class="tbl">e</span>.<span class="tbl">name</span> <span class="kw">AS</span> <span class="tbl">员工</span>, <span class="tbl">m</span>.<span class="tbl">name</span> <span class="kw">AS</span> <span class="tbl">经理</span>
+<span class="kw">FROM</span> <span class="tbl">employees</span> <span class="tbl">e</span>
+<span class="kw">LEFT JOIN</span> <span class="tbl">employees</span> <span class="tbl">m</span> <span class="kw">ON</span> <span class="tbl">e</span>.<span class="tbl">manager_id</span> <span class="op">=</span> <span class="tbl">m</span>.<span class="tbl">id</span>;</code></pre>
+
+<h2>UNION vs UNION ALL</h2>
+
+<table>
+  <thead>
+    <tr><th></th><th>UNION</th><th>UNION ALL</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>去重</td><td>✅ 自动去重</td><td>❌ 保留重复</td></tr>
+    <tr><td>性能</td><td>较慢</td><td>较快</td></tr>
+    <tr><td>方向</td><td colspan="2">纵向合并（增加行，不是列）</td></tr>
+  </tbody>
+</table>
+
+<pre><code><span class="kw">SELECT</span> <span class="tbl">name</span> <span class="kw">FROM</span> <span class="tbl">users</span>
+<span class="kw">UNION</span>          <span class="cmt">-- 去重合并</span>
+<span class="kw">SELECT</span> <span class="tbl">name</span> <span class="kw">FROM</span> <span class="tbl">customers</span>;
+
+<span class="kw">SELECT</span> <span class="tbl">name</span> <span class="kw">FROM</span> <span class="tbl">users</span>
+<span class="kw">UNION ALL</span>      <span class="cmt">-- 不去重，更快</span>
+<span class="kw">SELECT</span> <span class="tbl">name</span> <span class="kw">FROM</span> <span class="tbl">customers</span>;</code></pre>
+
+<h2>关键原则</h2>
+
+<div class="callout callout-warn">
+  <p><strong>90% 的场景只需要 INNER JOIN 和 LEFT JOIN。</strong><br>
+  先把这两种练熟，再学其他类型。<br><br>
+  <strong>ON 是连接条件，WHERE 是过滤条件——不要混淆。</strong><br>
+  ON 决定哪些行应该匹配到一起，WHERE 决定哪些行应该被丢掉。</p>
+</div>
+
+<div class="lesson-footer">
+  <p><a href="../lessons/0003-join-multi-table.html">← 返回 Lesson 03</a> | <a href="../reference/glossary.html">术语表</a> | <a href="aggregate-functions.html">聚合函数速查</a></p>
+</div>
+
+</body>
+</html>

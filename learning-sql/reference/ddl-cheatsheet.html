@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>DDL 与数据类型速查 — SQL 学习系列</title>
+  <link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+
+<h1>DDL 与数据类型速查表</h1>
+<div class="lesson-meta">
+  <span>📋 快速查阅参考</span>
+  <span>打印友好</span>
+</div>
+
+<h2>DDL 命令</h2>
+
+<table>
+  <thead>
+    <tr><th>命令</th><th>作用</th><th>示例</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>CREATE TABLE</code></td><td>创建新表</td><td><code>CREATE TABLE users (...)</code></td></tr>
+    <tr><td><code>ALTER TABLE</code></td><td>修改表结构</td><td><code>ALTER TABLE users ADD COLUMN phone VARCHAR(20)</code></td></tr>
+    <tr><td><code>DROP TABLE</code></td><td>删除整张表（⚠️ 危险）</td><td><code>DROP TABLE users</code></td></tr>
+    <tr><td><code>TRUNCATE TABLE</code></td><td>清空数据，保留结构</td><td><code>TRUNCATE TABLE users</code></td></tr>
+  </tbody>
+</table>
+
+<h2>数值类型</h2>
+
+<table>
+  <thead>
+    <tr><th>类型</th><th>范围</th><th>用途</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>TINYINT</code></td><td>-128 ~ 127</td><td>状态码、布尔值</td></tr>
+    <tr><td><code>SMALLINT</code></td><td>-32768 ~ 32767</td><td>较小整数</td></tr>
+    <tr><td><code>INT</code></td><td>-21亿 ~ 21亿</td><td>最常用（ID、数量）</td></tr>
+    <tr><td><code>BIGINT</code></td><td>极大整数</td><td>超大 ID、毫秒时间戳</td></tr>
+    <tr><td><code>DECIMAL(M,D)</code></td><td>精确小数</td><td>金额（如 DECIMAL(10,2)）</td></tr>
+    <tr><td><code>FLOAT / DOUBLE</code></td><td>浮点数</td><td>科学计算（⚠️ 不用于金额）</td></tr>
+  </tbody>
+</table>
+
+<h2>字符串类型</h2>
+
+<table>
+  <thead>
+    <tr><th>类型</th><th>特点</th><th>用途</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>CHAR(N)</code></td><td>固定长度</td><td>手机号、身份证号</td></tr>
+    <tr><td><code>VARCHAR(N)</code></td><td>可变长度</td><td>姓名、邮箱、地址（最常用）</td></tr>
+    <tr><td><code>TEXT</code></td><td>最大 64KB</td><td>文章正文、评论</td></tr>
+    <tr><td><code>MEDIUMTEXT</code></td><td>最大 16MB</td><td>超长文本</td></tr>
+    <tr><td><code>LONGTEXT</code></td><td>最大 4GB</td><td>极大文本（极少用）</td></tr>
+  </tbody>
+</table>
+
+<h2>日期时间类型</h2>
+
+<table>
+  <thead>
+    <tr><th>类型</th><th>格式</th><th>用途</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>DATE</code></td><td>YYYY-MM-DD</td><td>生日、日期</td></tr>
+    <tr><td><code>TIME</code></td><td>HH:MM:SS</td><td>纯时间</td></tr>
+    <tr><td><code>DATETIME</code></td><td>YYYY-MM-DD HH:MM:SS</td><td>最常用，存储具体时间点</td></tr>
+    <tr><td><code>TIMESTAMP</code></td><td>YYYY-MM-DD HH:MM:SS</td><td>自动时区转换</td></tr>
+    <tr><td><code>YEAR</code></td><td>YYYY</td><td>年份</td></tr>
+  </tbody>
+</table>
+
+<h2>约束</h2>
+
+<table>
+  <thead>
+    <tr><th>约束</th><th>作用</th><th>示例</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>PRIMARY KEY</code></td><td>主键，唯一标识每行</td><td><code>id INT PRIMARY KEY</code></td></tr>
+    <tr><td><code>NOT NULL</code></td><td>不允许为空</td><td><code>name VARCHAR(50) NOT NULL</code></td></tr>
+    <tr><td><code>UNIQUE</code></td><td>唯一约束</td><td><code>email VARCHAR(100) UNIQUE</code></td></tr>
+    <tr><td><code>DEFAULT</code></td><td>默认值</td><td><code>age INT DEFAULT 0</code></td></tr>
+    <tr><td><code>CHECK</code></td><td>检查条件（MySQL 8.0.16+）</td><td><code>age INT CHECK (age >= 0)</code></td></tr>
+    <tr><td><code>FOREIGN KEY</code></td><td>外键</td><td><code>FOREIGN KEY (user_id) REFERENCES users(id)</code></td></tr>
+    <tr><td><code>AUTO_INCREMENT</code></td><td>自增</td><td><code>id INT AUTO_INCREMENT</code></td></tr>
+  </tbody>
+</table>
+
+<h2>外键行为</h2>
+
+<table>
+  <thead>
+    <tr><th>行为</th><th>说明</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>CASCADE</code></td><td>父表删除/更新时，子表对应行也删除/更新</td></tr>
+    <tr><td><code>RESTRICT</code></td><td>如果子表有引用，禁止删除/更新父表行</td></tr>
+    <tr><td><code>SET NULL</code></td><td>父表删除/更新时，子表外键设为 NULL</td></tr>
+    <tr><td><code>NO ACTION</code></td><td>同 RESTRICT</td></tr>
+  </tbody>
+</table>
+
+<h2>ALTER TABLE 常用操作</h2>
+
+<pre><code><span class="cmt">-- 添加列</span>
+<span class="kw">ALTER TABLE</span> <span class="tbl">users</span> <span class="kw">ADD COLUMN</span> <span class="tbl">phone</span> <span class="tbl">VARCHAR</span>(<span class="num">20</span>);
+
+<span class="cmt">-- 修改列类型</span>
+<span class="kw">ALTER TABLE</span> <span class="tbl">users</span> <span class="kw">MODIFY COLUMN</span> <span class="tbl">email</span> <span class="tbl">VARCHAR</span>(<span class="num">200</span>);
+
+<span class="cmt">-- 重命名列</span>
+<span class="kw">ALTER TABLE</span> <span class="tbl">users</span> <span class="kw">CHANGE COLUMN</span> <span class="tbl">city</span> <span class="tbl">location</span> <span class="tbl">VARCHAR</span>(<span class="num">50</span>);
+
+<span class="cmt">-- 删除列</span>
+<span class="kw">ALTER TABLE</span> <span class="tbl">users</span> <span class="kw">DROP COLUMN</span> <span class="tbl">age</span>;
+
+<span class="cmt">-- 添加索引</span>
+<span class="kw">ALTER TABLE</span> <span class="tbl">users</span> <span class="kw">ADD INDEX</span> <span class="tbl">idx_email</span> (<span class="tbl">email</span>);</code></pre>
+
+<h2>范式速记</h2>
+
+<table>
+  <thead>
+    <tr><th>范式</th><th>要求</th><th>核心思想</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><strong>1NF</strong></td><td>原子性</td><td>每个字段不可再分</td></tr>
+    <tr><td><strong>2NF</strong></td><td>消除部分依赖</td><td>非主键字段必须完全依赖于主键</td></tr>
+    <tr><td><strong>3NF</strong></td><td>消除传递依赖</td><td>非主键字段之间不能有依赖</td></tr>
+  </tbody>
+</table>
+
+<div class="callout callout-tip">
+  <p><strong>反范式化原则</strong>：读多写少 → 适当冗余提升查询性能；写多读少 → 保持范式减少不一致风险；关键数据（金额）→ 绝不冗余。</p>
+</div>
+
+<div class="lesson-footer">
+  <p><a href="../lessons/0007-ddl-and-normalization.html">← 返回 Lesson 07</a> | <a href="../reference/glossary.html">术语表</a> | <a href="dml-cheatsheet.html">DML 速查</a></p>
+</div>
+
+</body>
+</html>

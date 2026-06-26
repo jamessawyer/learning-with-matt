@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>子查询模式速查 — SQL 学习系列</title>
+  <link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+
+<h1>子查询与 CTE 模式速查表</h1>
+<div class="lesson-meta">
+  <span>📋 快速查阅参考</span>
+  <span>打印友好</span>
+</div>
+
+<h2>三种子查询类型</h2>
+
+<table>
+  <thead>
+    <tr><th>类型</th><th>返回</th><th>使用位置</th><th>示例</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>标量子查询</strong></td>
+      <td>一行一列（单个值）</td>
+      <td>SELECT / WHERE / HAVING 等任何表达式位置</td>
+      <td><code>WHERE id = (SELECT MAX(id) FROM users)</code></td>
+    </tr>
+    <tr>
+      <td><strong>列子查询</strong></td>
+      <td>一列多行</td>
+      <td>IN / NOT IN / ANY / ALL</td>
+      <td><code>WHERE id IN (SELECT user_id FROM orders)</code></td>
+    </tr>
+    <tr>
+      <td><strong>表子查询</strong></td>
+      <td>多行多列</td>
+      <td>FROM 子句（当作临时表）</td>
+      <td><code>FROM (SELECT ... GROUP BY ...) AS stats</code></td>
+    </tr>
+  </tbody>
+</table>
+
+<h2>相关 vs 非相关</h2>
+
+<table>
+  <thead>
+    <tr><th></th><th>非相关子查询</th><th>相关子查询</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><strong>依赖外层</strong></td><td>❌ 不依赖，可独立执行</td><td>✅ 引用外层列，不能独立执行</td></tr>
+    <tr><td><strong>执行次数</strong></td><td>一次（结果可缓存）</td><td>外层每行执行一次（可能很慢）</td></tr>
+    <tr><td><strong>优化建议</strong></td><td>直接用</td><td>考虑改写成 JOIN</td></tr>
+  </tbody>
+</table>
+
+<h2>EXISTS vs IN</h2>
+
+<table>
+  <thead>
+    <tr><th></th><th>EXISTS</th><th>IN</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><strong>语义</strong></td><td>检查有无行（布尔值）</td><td>检查值是否在集合中</td></tr>
+    <tr><td><strong>NULL 安全</strong></td><td>✅ 不受影响</td><td>❌ NOT IN + NULL = 空结果</td></tr>
+    <tr><td><strong>性能</strong></td><td>找到第一行就停止</td><td>通常扫描全部</td></tr>
+    <tr><td><strong>推荐场景</strong></td><td>相关子查询、大数据集</td><td>小数据集、非相关子查询</td></tr>
+  </tbody>
+</table>
+
+<h2>CTE 基本语法</h2>
+
+<pre><code><span class="kw">WITH</span> <span class="tbl">cte_name</span> <span class="kw">AS</span> (
+  <span class="cmt">-- 定义命名临时结果集</span>
+  <span class="kw">SELECT</span> ...
+)
+<span class="kw">SELECT</span> ... <span class="kw">FROM</span> <span class="tbl">cte_name</span>;  <span class="cmt">-- 主查询引用</span></code></pre>
+
+<h3>多个 CTE</h3>
+
+<pre><code><span class="kw">WITH</span>
+<span class="tbl">first_cte</span> <span class="kw">AS</span> (<span class="kw">SELECT</span> ...),
+<span class="tbl">second_cte</span> <span class="kw">AS</span> (<span class="kw">SELECT</span> ... <span class="kw">FROM</span> <span class="tbl">first_cte</span>)  <span class="cmt">-- 可以引用前面的 CTE</span>
+<span class="kw">SELECT</span> ... <span class="kw">FROM</span> <span class="tbl">second_cte</span>;</code></pre>
+
+<h2>常见模式</h2>
+
+<h3>标量子查询</h3>
+<pre><code><span class="cmt">-- 在 SELECT 中使用</span>
+<span class="kw">SELECT</span> <span class="tbl">name</span>,
+  (<span class="kw">SELECT</span> <span class="fn">COUNT</span>(*) <span class="kw">FROM</span> <span class="tbl">orders</span> <span class="kw">WHERE</span> <span class="tbl">user_id</span> <span class="op">=</span> <span class="tbl">u</span>.<span class="tbl">id</span>) <span class="kw">AS</span> <span class="tbl">order_count</span>
+<span class="kw">FROM</span> <span class="tbl">users</span> <span class="tbl">u</span>;
+
+<span class="cmt">-- 在 WHERE 中使用</span>
+<span class="kw">SELECT</span> <span class="tbl">name</span>
+<span class="kw">FROM</span> <span class="tbl">users</span>
+<span class="kw">WHERE</span> <span class="tbl">id</span> <span class="op">=</span> (
+  <span class="kw">SELECT</span> <span class="tbl">user_id</span> <span class="kw">FROM</span> <span class="tbl">orders</span> <span class="kw">ORDER BY</span> <span class="tbl">amount</span> <span class="kw">DESC LIMIT</span> <span class="num">1</span>
+);</code></pre>
+
+<h3>列子查询（IN / NOT IN）</h3>
+<pre><code><span class="cmt">-- 找出下过单的用户</span>
+<span class="kw">SELECT</span> <span class="tbl">name</span>
+<span class="kw">FROM</span> <span class="tbl">users</span>
+<span class="kw">WHERE</span> <span class="tbl">id</span> <span class="kw">IN</span> (<span class="kw">SELECT</span> <span class="tbl">user_id</span> <span class="kw">FROM</span> <span class="tbl">orders</span>);
+
+<span class="cmt">-- ⚠️ NOT IN + NULL 陷阱：改用 NOT EXISTS</span>
+<span class="kw">SELECT</span> <span class="tbl">name</span>
+<span class="kw">FROM</span> <span class="tbl">users</span>
+<span class="kw">WHERE</span> <span class="kw">NOT EXISTS</span> (
+  <span class="kw">SELECT</span> <span class="num">1</span> <span class="kw">FROM</span> <span class="tbl">orders</span> <span class="kw">WHERE</span> <span class="tbl">user_id</span> <span class="op">=</span> <span class="tbl">users</span>.<span class="tbl">id</span>
+);</code></pre>
+
+<h3>表子查询（FROM 中的虚拟表）</h3>
+<pre><code><span class="kw">SELECT</span> <span class="tbl">u</span>.<span class="tbl">name</span>, <span class="tbl">stats</span>.<span class="tbl">order_count</span>
+<span class="kw">FROM</span> <span class="tbl">users</span> <span class="tbl">u</span>
+<span class="kw">INNER JOIN</span> (
+  <span class="kw">SELECT</span> <span class="tbl">user_id</span>, <span class="fn">COUNT</span>(*) <span class="kw">AS</span> <span class="tbl">order_count</span>
+  <span class="kw">FROM</span> <span class="tbl">orders</span>
+  <span class="kw">GROUP BY</span> <span class="tbl">user_id</span>
+) <span class="tbl">stats</span> <span class="kw">ON</span> <span class="tbl">u</span>.<span class="tbl">id</span> <span class="op">=</span> <span class="tbl">stats</span>.<span class="tbl">user_id</span>;</code></pre>
+
+<h3>EXISTS / NOT EXISTS</h3>
+<pre><code><span class="cmt">-- 存在性检查</span>
+<span class="kw">SELECT</span> <span class="tbl">name</span>
+<span class="kw">FROM</span> <span class="tbl">users</span> <span class="tbl">u</span>
+<span class="kw">WHERE</span> <span class="kw">EXISTS</span> (
+  <span class="kw">SELECT</span> <span class="num">1</span> <span class="kw">FROM</span> <span class="tbl">orders</span> <span class="kw">WHERE</span> <span class="tbl">user_id</span> <span class="op">=</span> <span class="tbl">u</span>.<span class="tbl">id</span>
+);
+
+<span class="cmt">-- 找无关联的行</span>
+<span class="kw">SELECT</span> <span class="tbl">name</span>
+<span class="kw">FROM</span> <span class="tbl">products</span> <span class="tbl">p</span>
+<span class="kw">WHERE</span> <span class="kw">NOT EXISTS</span> (
+  <span class="kw">SELECT</span> <span class="num">1</span> <span class="kw">FROM</span> <span class="tbl">orders</span> <span class="kw">WHERE</span> <span class="tbl">product_id</span> <span class="op">=</span> <span class="tbl">p</span>.<span class="tbl">id</span>
+);</code></pre>
+
+<h3>CTE 重构复杂查询</h3>
+<pre><code><span class="cmt">-- 不用 CTE：嵌套深，难读</span>
+<span class="kw">SELECT</span> * <span class="kw">FROM</span> (
+  <span class="kw">SELECT</span> ... <span class="kw">FROM</span> (...) <span class="kw">WHERE</span> ...
+) <span class="kw">WHERE</span> ...;
+
+<span class="cmt">-- 用 CTE：清晰有结构</span>
+<span class="kw">WITH</span>
+<span class="tbl">step1</span> <span class="kw">AS</span> (<span class="kw">SELECT</span> ...),
+<span class="tbl">step2</span> <span class="kw">AS</span> (<span class="kw">SELECT</span> ... <span class="kw">FROM</span> <span class="tbl">step1</span>)
+<span class="kw">SELECT</span> ... <span class="kw">FROM</span> <span class="tbl">step2</span>;</code></pre>
+
+<h2>关键原则</h2>
+
+<div class="callout callout-warn">
+  <p><strong>优先用 CTE 而非深层嵌套子查询。</strong>CTE 让查询有名字、有结构、可维护。<br>
+  <strong>警惕相关子查询的性能。</strong>如果子查询引用外层列，可能对每行执行一次，考虑改写成 JOIN。<br>
+  <strong>NOT IN 遇到 NULL 会失效。</strong>用 NOT EXISTS 或 LEFT JOIN ... IS NULL 替代。<br>
+  <strong>EXISTS 比 IN 更适合大数据集。</strong>EXISTS 找到第一行就停止，IN 通常需要扫描全部。</p>
+</div>
+
+<div class="lesson-footer">
+  <p><a href="../lessons/0004-subqueries-and-cte.html">← 返回 Lesson 04</a> | <a href="../reference/glossary.html">术语表</a> | <a href="join-types.html">JOIN 类型速查</a></p>
+</div>
+
+</body>
+</html>
