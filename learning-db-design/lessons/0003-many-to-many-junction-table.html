@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>第 3 课：多对多关系 — 中间表的艺术</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+
+<div class="lesson-header">
+  <div class="lesson-number">第 3 课</div>
+  <h1 class="lesson-title">多对多关系：中间表的艺术</h1>
+  <div class="lesson-meta">
+    <span>⏱ 预计 40 分钟</span>
+    <span>🎯 难度：入门 → 进阶</span>
+    <span>📎 前置：<a href="0002-one-to-many-foreign-key.html">第 2 课</a></span>
+  </div>
+</div>
+
+<h2>从第 2 课的"错误"开始</h2>
+
+<p>你在练习 2c 中判断"文章←→标签"是一对多，这其实是大多数初学者的直觉反应。让我们重新审视：</p>
+
+<div class="scenario">
+  <strong>真实场景：</strong>一篇文章可以打"Java"、"Spring"、"数据库"三个标签。"Java"这个标签又可以被 50 篇文章使用。文章和标签之间，两边都是"多"。
+</div>
+
+<p>这就是<strong>多对多关系</strong>。它不能用一张表的外键字段解决——因为外键字段只能存一个值。</p>
+
+<h2>错误做法（反模式）</h2>
+
+<p>初学者经常这样干：</p>
+
+<pre><code>-- ❌ 在文章表里用逗号分隔存标签ID
+ALTER TABLE article ADD COLUMN tag_ids VARCHAR(500);
+-- 存成：'1,3,7,12'
+
+-- ❌ 或者在标签表里存文章ID列表
+ALTER TABLE tag ADD COLUMN article_ids VARCHAR(500);
+-- 存成：'5,8,23,47'</code></pre>
+
+<div class="callout warn">
+  <strong>这是灾难：</strong>逗号分隔存 ID 会导致你无法用索引查询"标签 Java 下有哪些文章"、无法保证数据完整性、字段长度有上限。永远不要这样做。
+</div>
+
+<h2>正确做法：中间表（关联表）</h2>
+
+<p>多对多关系的标准解决方案是<strong>创建第三张表</strong>，专门存放两边的关联关系：</p>
+
+<pre><code>┌──────────┐     ┌──────────────────┐     ┌──────────┐
+│ article  │     │ article_tag_rel  │     │   tag    │
+├──────────┤     ├──────────────────┤     ├──────────┤
+│ id (PK)  │◄────│ article_id (FK)  │     │ id (PK)  │
+│ title    │     │ tag_id (FK)      │────►│ name     │
+│ content  │     │ created_at       │     │          │
+└──────────┘     └──────────────────┘     └──────────┘</code></pre>
+
+<p>中间表的核心：<strong>每一条记录就是一个"关联"</strong>。一篇文章有 3 个标签 → 中间表里就有 3 条记录。</p>
+
+<h2>中间表的建表语句</h2>
+
+<pre><code>CREATE TABLE `article_tag_rel` (
+    `id`          BIGINT   NOT NULL AUTO_INCREMENT COMMENT '关联ID',
+    `article_id`  BIGINT   NOT NULL                COMMENT '文章ID',
+    `tag_id`      BIGINT   NOT NULL                COMMENT '标签ID',
+    `created_at`  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '关联时间',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_article_tag` (`article_id`, `tag_id`),
+    KEY `idx_tag_id` (`tag_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='文章标签关联表';</code></pre>
+
+<p>这里有三个关键设计点：</p>
+
+<h3>1. 联合唯一索引 uk_article_tag</h3>
+
+<pre><code>UNIQUE KEY `uk_article_tag` (`article_id`, `tag_id`)</code></pre>
+
+<p>这保证了同一篇文章不能重复打同一个标签。如果没有这个约束，就可能出现两条一模一样的关联记录。</p>
+
+<h3>2. 反向索引 idx_tag_id</h3>
+
+<pre><code>KEY `idx_tag_id` (`tag_id`)</code></pre>
+
+<p>联合唯一索引 <code>(article_id, tag_id)</code> 只对"根据文章查标签"有效。如果要"根据标签查文章"（查询最左前缀原则），需要单独给 tag_id 加索引。</p>
+
+<div class="callout tip">
+  <strong>MySQL 最左前缀原则：</strong>联合索引 (A, B) 对查询 WHERE A=? 有效，但对 WHERE B=? 无效。所以多对多中间表通常需要两个索引：联合唯一索引（保证不重复 + 正向查询）+ 反向单列索引（保证反向查询性能）。
+</div>
+
+<h3>3. id 是否需要？</h3>
+
+<p>中间表的 id 是可选的。如果中间表只存关联关系、不需要单独操作某条关联记录，可以用联合主键代替：</p>
+
+<pre><code>-- 极简版（无自增ID）
+PRIMARY KEY (`article_id`, `tag_id`)</code></pre>
+
+<p>但保留自增 ID 的好处是：后续如果中间表要加字段（比如关联的创建人、权重排序），有 ID 更方便。我推荐保留。</p>
+
+<h2>实战：回到任务管理系统</h2>
+
+<div class="scenario">
+  <strong>场景延伸：</strong>产品经理说："一个任务可以分配给多个人协作完成，一个人也可以参与多个任务。需要记录每个人被分配到任务的时间。"
+</div>
+
+<p>这就是典型的多对多：</p>
+
+<pre><code>┌──────────┐     ┌──────────────────┐     ┌──────────┐
+│   task   │     │  task_assignee   │     │   user   │
+├──────────┤     ├──────────────────┤     ├──────────┤
+│ id (PK)  │◄────│ task_id (FK)     │     │ id (PK)  │
+│ title    │     │ user_id (FK)     │────►│ username │
+│ ...      │     │ assigned_at      │     │ ...      │
+└──────────┘     └──────────────────┘     └──────────┘</code></pre>
+
+<pre><code>CREATE TABLE `task_assignee` (
+    `id`          BIGINT   NOT NULL AUTO_INCREMENT COMMENT '关联ID',
+    `task_id`     BIGINT   NOT NULL                COMMENT '任务ID',
+    `user_id`     BIGINT   NOT NULL                COMMENT '用户ID',
+    `assigned_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '分配时间',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_task_user` (`task_id`, `user_id`),
+    KEY `idx_user_id` (`user_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='任务分配表';</code></pre>
+
+<p>注意到中间表不仅仅是"两张表 ID 的容器"——它还可以有自己的业务字段。这里的 <code>assigned_at</code> 就是中间表自己的字段，记录了"这个关联是什么时候建立的"。</p>
+
+<h2>一对多 vs 多对多：决策树</h2>
+
+<p>面对一个关系需求时，按以下步骤判断：</p>
+
+<pre><code>问：A 的一个实例可以关联 B 的多个实例吗？
+  ├─ 否 → 问：B 的一个实例可以关联 A 的多个实例吗？
+  │        ├─ 否 → <strong>一对一</strong>：在任意一方加外键 + UNIQUE
+  │        └─ 是 → <strong>多对一</strong>：在 A 方加外键（等同于B对A的一对多）
+  └─ 是 → 问：B 的一个实例可以关联 A 的多个实例吗？
+           ├─ 否 → <strong>一对多</strong>：在 B 方加外键
+           └─ 是 → <strong>多对多</strong>：创建中间表</code></pre>
+
+<h2>中间表命名惯例</h2>
+
+<table>
+  <thead><tr><th>风格</th><th>示例</th><th>适用场景</th></tr></thead>
+  <tbody>
+    <tr><td>两表名拼接</td><td><code>article_tag_rel</code></td><td>通用，关系表</td></tr>
+    <tr><td>动作命名</td><td><code>task_assignee</code></td><td>关联有业务含义</td></tr>
+    <tr><td>动词命名</td><td><code>user_likes_article</code></td><td>关联是用户行为</td></tr>
+    <tr><td>缩写拼接</td><td><code>user_role</code></td><td>简单的权限关联</td></tr>
+  </tbody>
+</table>
+
+<div class="callout">
+  <strong>命名建议：</strong>当关联关系本身有业务含义时（如"分配"、"点赞"、"收藏"），用动词/动作命名。当关联只是纯粹的技术关联时（如"文章和标签"），用表名拼接。命名的好坏决定了三个月后你能否一眼看懂这张表是干什么的。
+</div>
+
+<div class="section-divider">练习时间</div>
+
+<h2>动手练习</h2>
+
+<div class="exercise">
+  <h3>练习 1：标签系统</h3>
+  <p>回到任务管理系统，产品经理说：</p>
+  <div class="task">
+    <p>"每个任务可以打多个标签（如'紧急'、'后端'、'需要设计'），一个标签可以用在多个任务上。标签只有名称，由用户自由创建。"</p>
+  </div>
+  <p>请写出所需的全部 CREATE TABLE 语句。</p>
+</div>
+
+<div class="exercise">
+  <h3>练习 2：关系类型判断（升级版）</h3>
+  <p>判断以下关系类型，并说明你的实现方案：</p>
+  <div class="task">
+    <ol type="a">
+      <li>用户 ←→ 角色（一个用户可以有多个角色，一个角色可以分配给多个用户）</li>
+      <li>订单 ←→ 订单项（一个订单包含多个商品项，每个订单项只属于一个订单）</li>
+      <li>学生 ←→ 课程（一个学生选多门课，一门课有多个学生）</li>
+      <li>用户 ←→ 用户资料（每个用户有一份详细资料，每份资料只属于一个用户）</li>
+      <li>任务 ←→ 任务日志（一个任务有多条操作日志，每条日志只属于一个任务）</li>
+    </ol>
+  </div>
+</div>
+
+<div class="exercise">
+  <h3>练习 3：设计评审</h3>
+  <p>同事为了给任务打标签，设计了这样一张任务表：</p>
+  <div class="task">
+<pre><code>CREATE TABLE task (
+    id BIGINT AUTO_INCREMENT,
+    title VARCHAR(100),
+    tag_ids VARCHAR(500) COMMENT '标签ID，逗号分隔，如：1,3,5',
+    PRIMARY KEY (id)
+);</code></pre>
+  </div>
+  <p>请至少说出<strong>3 个问题</strong>，并给出正确的设计。</p>
+</div>
+
+<h2>自查清单</h2>
+
+<div class="quiz" id="q1">
+  <h3>问题 1：多对多关系在数据库中如何实现？</h3>
+  <div class="quiz-options">
+    <div class="quiz-option" data-answer="wrong">在任意一方加外键字段</div>
+    <div class="quiz-option" data-answer="wrong">在双方各加外键字段</div>
+    <div class="quiz-option" data-answer="correct">创建第三张中间表（关联表）</div>
+    <div class="quiz-option" data-answer="wrong">用 JSON 字段存储关联的 ID 数组</div>
+  </div>
+  <div class="quiz-feedback correct">✅ 正确！多对多 = 中间表。每一条中间表记录代表一个关联关系。</div>
+  <div class="quiz-feedback wrong">❌ 不对。两边都是"多"，任何一方都无法用单个字段存储多个关联。必须用中间表。</div>
+</div>
+
+<div class="quiz" id="q2">
+  <h3>问题 2：中间表的联合唯一索引 (task_id, user_id) 的作用是？</h3>
+  <div class="quiz-options">
+    <div class="quiz-option" data-answer="wrong">加速所有类型的查询</div>
+    <div class="quiz-option" data-answer="correct">防止同一个任务重复分配给同一个用户</div>
+    <div class="quiz-option" data-answer="wrong">替代主键，省掉自增ID</div>
+    <div class="quiz-option" data-answer="wrong">只是命名规范，没有实际作用</div>
+  </div>
+  <div class="quiz-feedback correct">✅ 正确！联合唯一索引保证业务上不会出现重复关联。同时它也能加速"根据任务查用户"的查询。</div>
+  <div class="quiz-feedback wrong">❌ 再想想。联合唯一索引的核心作用是保证关联关系的唯一性（防重复），其次才是查询加速。</div>
+</div>
+
+<div class="quiz" id="q3">
+  <h3>问题 3：中间表除了存关联关系，还能存什么？</h3>
+  <div class="quiz-options">
+    <div class="quiz-option" data-answer="wrong">只能存两个外键ID，不能有其他字段</div>
+    <div class="quiz-option" data-answer="wrong">可以存任意字段，和普通表一样</div>
+    <div class="quiz-option" data-answer="correct">可以存描述这个"关联关系本身"的业务字段</div>
+    <div class="quiz-option" data-answer="wrong">可以存被关联表的字段副本，减少JOIN</div>
+  </div>
+  <div class="quiz-feedback correct">✅ 正确！中间表可以有自己的字段，但这些字段应该描述"关联关系本身"（如分配时间、排序权重），而不是被关联实体的属性。</div>
+  <div class="quiz-feedback wrong">❌ 中间表可以有自己的字段，但应限于描述"关联关系"本身的属性（如分配时间），而不是把被关联表的字段复制过来。</div>
+</div>
+
+<div class="section-divider">下一步</div>
+
+<h2>推荐阅读</h2>
+<ul>
+  <li>《Database Design for Mere Mortals》第 10 章：多对多关系</li>
+  <li><a href="https://dev.mysql.com/doc/refman/8.0/en/multiple-column-indexes.html">MySQL 官方文档：多列索引与最左前缀</a></li>
+</ul>
+
+<h2>下节课预告</h2>
+<p>现在你掌握了三种关系：一对一、一对多、多对多。但现实业务远比这三种关系复杂——什么时候该把数据拆成多张表？什么时候又该合并？下节课学习<strong>范式与反范式</strong>，理解数据库设计的深层逻辑。</p>
+
+<div class="lesson-footer">
+  <p><strong>💡 有疑问？</strong>直接问你的 AI 老师。比如："中间表需要自增 ID 吗？联合主键不行吗？"</p>
+  <p><strong>📝 完成练习后</strong>发给我，获取反馈。</p>
+  <p>← <a href="0002-one-to-many-foreign-key.html">第 2 课</a> | <a href="../reference/0003-many-to-many-cheatsheet.html">速查表</a></p>
+</div>
+
+<script>
+document.querySelectorAll('.quiz-option').forEach(opt => {
+  opt.addEventListener('click', function() {
+    const quiz = this.closest('.quiz');
+    quiz.querySelectorAll('.quiz-option').forEach(o => {
+      o.classList.remove('selected', 'correct', 'wrong');
+    });
+    quiz.querySelectorAll('.quiz-feedback').forEach(f => f.classList.remove('show'));
+    this.classList.add('selected');
+    const answer = this.dataset.answer;
+    this.classList.add(answer);
+    const feedback = quiz.querySelector('.quiz-feedback.' + answer);
+    if (feedback) feedback.classList.add('show');
+  });
+});
+</script>
+
+</body>
+</html>

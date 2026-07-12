@@ -1,0 +1,585 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>第 8 课：电商订单系统完整设计</title>
+<link rel="stylesheet" href="../assets/style.css">
+<style>
+/* === 页面布局：居中，固定宽度，两边留白 === */
+body {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 2rem 1.5rem 4rem;
+}
+.callout { border-left: 4px solid #e2b93b; background: #fff8e6; padding: 12px 16px; margin: 16px 0; border-radius: 4px; }
+.callout strong { color: #b68a00; }
+.bad { border-left: 4px solid #e74c3c; background: #fff0ef; padding: 12px 16px; margin: 16px 0; border-radius: 4px; }
+.good { border-left: 4px solid #27ae60; background: #eafaf1; padding: 12px 16px; margin: 16px 0; border-radius: 4px; }
+.compare { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 16px 0; }
+.diagram { background: #1a1a2e; color: #e0e0e0; padding: 20px; border-radius: 8px; margin: 16px 0; font-family: 'SF Mono', monospace; font-size: 13px; line-height: 1.8; overflow-x: auto; }
+.diagram .hl { color: #f0c040; }
+.diagram .dim { color: #888; }
+.diagram .warn { color: #e74c3c; }
+.diagram .good { color: #27ae60; }
+table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 14px; }
+th { background: #f0f4f8; text-align: left; padding: 8px 12px; border: 1px solid #ddd; }
+td { padding: 8px 12px; border: 1px solid #ddd; }
+tr:nth-child(even) { background: #fafbfc; }
+pre.sql { background: #1a1a2e; color: #e0e0e0; padding: 16px; border-radius: 6px; overflow-x: auto; font-size: 13px; line-height: 1.7; }
+pre.sql .kw { color: #66d9ef; }
+pre.sql .fn { color: #a6e22e; }
+pre.sql .str { color: #e6db74; }
+pre.sql .num { color: #ae81ff; }
+pre.sql .cmt { color: #888; }
+.step-number { display: inline-block; width: 28px; height: 28px; background: #3498db; color: #fff; text-align: center; line-height: 28px; border-radius: 50%; margin-right: 8px; font-weight: bold; font-size: 14px; }
+.flow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 16px 0; font-size: 14px; }
+.flow-box { background: #e8f4fd; border: 2px solid #3498db; padding: 8px 16px; border-radius: 6px; font-weight: bold; }
+.flow-arrow { color: #3498db; font-size: 18px; }
+</style>
+</head>
+<body>
+
+<div class="lesson-container">
+
+<h1>第 8 课：电商订单系统完整设计</h1>
+
+<div class="meta">
+  <span>⏱️ 预计 60 分钟</span>
+  <span>📊 难度：高级</span>
+  <span>🔗 前置：第 1-7 课</span>
+</div>
+
+<hr>
+
+<h2>开篇</h2>
+
+<p>前 7 课你已经掌握了数据库设计的所有核心技能。今天进入整个课程最硬核的一课——<strong>电商订单系统</strong>。</p>
+
+<p>这不是简单的"建几张表"。电商订单是数据库设计领域的终极考题：它同时涉及<strong>高并发写</strong>（秒杀）、<strong>一致性</strong>（钱不能少）、<strong>状态机</strong>（订单生命周期）、<strong>读写分离</strong>（订单量上亿）。</p>
+
+<div class="callout">
+  <strong>为什么电商订单是最经典的设计场景？</strong> 因为它把前 7 课的所有知识点压缩在一个系统中：字段设计、外键关系、范式决策、联合索引、状态机、软删除、多租户——全都要用。
+</div>
+
+<hr>
+
+<!-- ============================================================ -->
+<!-- SECTION 1: 需求分析 -->
+<!-- ============================================================ -->
+<h2>一、需求分析</h2>
+
+<h3>业务流程图</h3>
+
+<div class="flow">
+  <span class="flow-box">用户注册</span>
+  <span class="flow-arrow">→</span>
+  <span class="flow-box">浏览商品</span>
+  <span class="flow-arrow">→</span>
+  <span class="flow-box">加购物车</span>
+  <span class="flow-arrow">→</span>
+  <span class="flow-box">下单</span>
+  <span class="flow-arrow">→</span>
+  <span class="flow-box">支付</span>
+  <span class="flow-arrow">→</span>
+  <span class="flow-box">发货</span>
+  <span class="flow-arrow">→</span>
+  <span class="flow-box">收货</span>
+</div>
+
+<p>你的任务：设计一个简化但完整的电商数据库，覆盖从商品到退货的全流程。</p>
+
+<h3>需求清单</h3>
+
+<ol>
+  <li><strong>商品管理：</strong> 商品有名称、描述、价格、库存、分类。一个商品有多个规格（颜色、尺寸），每个规格组合有不同的价格和库存</li>
+  <li><strong>购物车：</strong> 用户加商品到购物车，记录数量、选中的规格</li>
+  <li><strong>下单：</strong> 用户从购物车选中商品下单，生成订单。下单时扣库存</li>
+  <li><strong>支付：</strong> 支持多种支付方式（微信、支付宝、银行卡）。支付成功后订单状态变为"待发货"</li>
+  <li><strong>退款：</strong> 支付后、发货前可申请退款。发货后可申请退货退款</li>
+  <li><strong>收货地址：</strong> 每个用户有多个收货地址，下单时选择一个</li>
+</ol>
+
+<hr>
+
+<!-- ============================================================ -->
+<!-- SECTION 2: 核心概念 -->
+<!-- ============================================================ -->
+<h2>二、电商的核心设计概念</h2>
+
+<h3>1. SPU vs SKU — 这是入门第一个坑</h3>
+
+<p>你打开淘宝，看到一台 iPhone 16：</p>
+
+<div class="compare">
+  <div style="background:#f0f7ff; padding:12px; border-radius:6px;">
+    <strong>SPU（Standard Product Unit）</strong><br>
+    = "iPhone 16" 这个商品本身<br>
+    <span class="dim">名称、描述、品牌、主图——和规格无关的属性</span>
+  </div>
+  <div style="background:#fff8e6; padding:12px; border-radius:6px;">
+    <strong>SKU（Stock Keeping Unit）</strong><br>
+    = "iPhone 16 黑色 256GB" 这个具体可购买的规格<br>
+    <span class="dim">价格、库存、规格图——规格组合决定的属性</span>
+  </div>
+</div>
+
+<div class="diagram">
+  <span class="hl">SPU: iPhone 16</span><br>
+  ├── <span class="good">SKU-1:</span> 黑色 / 128GB / ¥5999 / 库存 200<br>
+  ├── <span class="good">SKU-2:</span> 黑色 / 256GB / ¥6999 / 库存 150<br>
+  ├── <span class="good">SKU-3:</span> 白色 / 128GB / ¥5999 / 库存 100<br>
+  └── <span class="good">SKU-4:</span> 白色 / 256GB / ¥6999 / 库存 80<br>
+  <br>
+  <span class="dim">颜色 × 容量 = 2 × 2 = 4 个 SKU</span>
+</div>
+
+<div class="bad">
+  <strong>新手的错误：</strong> 把颜色、尺寸、价格、库存全部塞在一张 product 表里。结果一个商品有 20 种规格就要 20 行，名称和描述复制 20 遍。
+</div>
+
+<div class="good">
+  <strong>正确做法：</strong> SPU（product）一张表，SKU（product_sku）一张表，规格属性（product_spec）一张表，规格值（product_spec_value）一张表。
+</div>
+
+<h3>2. 订单金额的四个字段 — 财务一致性</h3>
+
+<p>订单金额不能只存一个数字。为什么？看这个场景：</p>
+
+<pre class="sql"><span class="cmt">-- 用户买了这个 SKU</span>
+<span class="kw">SELECT</span> price <span class="kw">FROM</span> product_sku <span class="kw">WHERE</span> id = <span class="num">42</span>;  <span class="cmt">-- 当时是 99 元</span>
+
+<span class="cmt">-- 3 个月后运营调价</span>
+<span class="kw">UPDATE</span> product_sku <span class="kw">SET</span> price = <span class="num">129</span> <span class="kw">WHERE</span> id = <span class="num">42</span>;
+
+<span class="cmt">-- 用户查历史订单，如果金额是从 SKU 表 JOIN 来的 → 显示 129 元 ❌</span></pre>
+
+<p>所以订单表必须<strong>独立存储下单时的价格快照</strong>：</p>
+
+<pre class="sql"><span class="kw">CREATE TABLE</span> order_item (
+    ...
+    unit_price    <span class="kw">DECIMAL</span>(<span class="num">10</span>,<span class="num">2</span>) <span class="kw">NOT NULL COMMENT</span> <span class="str">'下单时单价（快照）'</span>,
+    total_price   <span class="kw">DECIMAL</span>(<span class="num">10</span>,<span class="num">2</span>) <span class="kw">NOT NULL COMMENT</span> <span class="str">'小计 = unit_price × quantity'</span>,
+    ...
+);
+
+<span class="kw">CREATE TABLE</span> order (
+    ...
+    total_amount     <span class="kw">DECIMAL</span>(<span class="num">12</span>,<span class="num">2</span>) <span class="kw">NOT NULL COMMENT</span> <span class="str">'商品总价'</span>,
+    discount_amount  <span class="kw">DECIMAL</span>(<span class="num">10</span>,<span class="num">2</span>) <span class="kw">NOT NULL DEFAULT</span> <span class="num">0.00</span>,
+    freight_amount   <span class="kw">DECIMAL</span>(<span class="num">10</span>,<span class="num">2</span>) <span class="kw">NOT NULL DEFAULT</span> <span class="num">0.00</span>,
+    payment_amount   <span class="kw">DECIMAL</span>(<span class="num">12</span>,<span class="num">2</span>) <span class="kw">NOT NULL COMMENT</span> <span class="str">'实付金额 = 商品总价 - 折扣 + 运费'</span>,
+    ...
+);</pre>
+
+<div class="callout">
+  <strong>金额字段用 DECIMAL，绝不用 FLOAT。</strong> <code>DECIMAL(12,2)</code> 表示总共 12 位数字，其中 2 位小数（最大 9,999,999,999.99）。FLOAT 会有精度误差，0.1+0.2 可能等于 0.30000000000000004——财务系统一票否决。
+</div>
+
+<h3>3. 库存扣减 — 并发安全</h3>
+
+<p>库存扣减是电商系统最大的技术难题。核心原则：</p>
+
+<div class="diagram">
+  <span class="hl">下单时扣库存的三种时机：</span><br>
+  <br>
+  方案 A：加购物车时扣 → <span class="warn">❌ 恶意用户加满购物车不下单，库存锁死</span><br>
+  方案 B：下单时扣 → <span class="good">✅ 最常用，配合超卖检测</span><br>
+  方案 C：支付成功后扣 → <span class="warn">❌ 先到先得没法做，超卖风险最高</span>
+</div>
+
+<p>即使选方案 B，高并发下仍然有超卖风险。数据库层最基础的防护：</p>
+
+<pre class="sql"><span class="cmt">-- ✅ 用 UPDATE 的行锁保证原子性</span>
+<span class="kw">UPDATE</span> product_sku
+<span class="kw">SET</span> stock = stock - ?
+<span class="kw">WHERE</span> id = ? <span class="kw">AND</span> stock >= ?;  <span class="cmt">-- stock >= ? 防超卖</span>
+
+<span class="cmt">-- 如果 affected_rows = 0，说明库存不足，下单失败</span></pre>
+
+<p>但真正的秒杀场景（1 万 QPS 抢 100 件商品），光靠数据库行锁不够，需要 Redis 预扣库存 + 异步落库。这节课聚焦数据库层的设计。</p>
+
+<h3>4. 订单编号 — 不只是自增 ID</h3>
+
+<p>订单号对外展示给用户，有特殊要求：</p>
+
+<table>
+  <tr><th>方案</th><th>示例</th><th>优点</th><th>缺点</th></tr>
+  <tr><td>自增 ID</td><td>1001</td><td>简单</td><td>暴露订单量、容易被遍历</td></tr>
+  <tr><td>时间戳 + 随机数</td><td>2026062714053012345</td><td>可读、不重复</td><td>并发可能碰撞</td></tr>
+  <tr><td><strong>雪花算法</strong></td><td>7182039456123456</td><td>趋势递增、高性能</td><td>依赖机器时钟</td></tr>
+  <tr><td><strong>号段模式</strong></td><td>DD2026062700001</td><td>业务含义明确</td><td>需要额外的发号服务</td></tr>
+</table>
+
+<div class="good">
+  <strong>实际做法：</strong> 内部用自增 BIGINT 做主键（性能最好），对外展示用独立的 <code>order_no VARCHAR(32)</code> 字段。两个 ID 各司其职。
+</div>
+
+<hr>
+
+<!-- ============================================================ -->
+<!-- SECTION 3: 表结构设计 -->
+<!-- ============================================================ -->
+<h2>三、表结构概览（11 张表）</h2>
+
+<div class="diagram">
+  <span class="hl">商品域：</span><br>
+  <span class="str">category</span> —— 商品分类<br>
+  <span class="str">product</span> —— 商品 SPU<br>
+  <span class="str">product_spec</span> —— 规格定义（颜色、尺寸）<br>
+  <span class="str">product_spec_value</span> —— 规格值（黑色、白色；128GB、256GB）<br>
+  <span class="str">product_sku</span> —— SKU（规格组合 × 价格 × 库存）<br>
+  <br>
+  <span class="hl">用户域：</span><br>
+  <span class="str">user</span> —— 用户基本信息<br>
+  <span class="str">user_address</span> —— 收货地址<br>
+  <br>
+  <span class="hl">交易域：</span><br>
+  <span class="str">cart_item</span> —— 购物车<br>
+  <span class="str">order</span> —— 订单主表<br>
+  <span class="str">order_item</span> —— 订单商品明细<br>
+  <span class="str">payment</span> —— 支付记录<br>
+  <span class="str">refund</span> —— 退款/退货记录<br>
+</div>
+
+<p>别急着写 SQL。先用关系图画清谁跟谁关联：</p>
+
+<pre class="sql"><span class="cmt">商品关系链：</span>
+category <span class="kw">1</span> ──<span class="kw">N</span> product <span class="kw">1</span> ──<span class="kw">N</span> product_sku <span class="kw">N</span> ──<span class="kw">1</span> product
+product <span class="kw">1</span> ──<span class="kw">N</span> product_spec <span class="kw">1</span> ──<span class="kw">N</span> product_spec_value
+
+<span class="cmt">用户关系链：</span>
+user <span class="kw">1</span> ──<span class="kw">N</span> user_address
+user <span class="kw">1</span> ──<span class="kw">N</span> cart_item <span class="kw">N</span> ──<span class="kw">1</span> product_sku
+
+<span class="cmt">交易关系链：</span>
+user <span class="kw">1</span> ──<span class="kw">N</span> order <span class="kw">1</span> ──<span class="kw">N</span> order_item <span class="kw">N</span> ──<span class="kw">1</span> product_sku
+order <span class="kw">1</span> ──<span class="kw">N</span> payment
+order_item <span class="kw">1</span> ──<span class="kw">N</span> refund</pre>
+
+<hr>
+
+<!-- ============================================================ -->
+<!-- SECTION 4: 关键表DDL -->
+<!-- ============================================================ -->
+<h2>四、关键表 DDL 详解</h2>
+
+<h3>商品域（5 张表）</h3>
+
+<pre class="sql"><span class="cmt">-- 分类表：支持多级分类（邻接表）</span>
+<span class="kw">CREATE TABLE</span> category (
+    id         <span class="kw">BIGINT NOT NULL AUTO_INCREMENT</span>,
+    name       <span class="kw">VARCHAR</span>(<span class="num">50</span>) <span class="kw">NOT NULL</span>,
+    parent_id  <span class="kw">BIGINT DEFAULT NULL</span>,
+    sort_order <span class="kw">INT NOT NULL DEFAULT</span> <span class="num">0</span>,
+    <span class="kw">PRIMARY KEY</span> (id),
+    <span class="kw">KEY</span> idx_parent_id (parent_id)
+);
+
+<span class="cmt">-- 商品 SPU 表</span>
+<span class="kw">CREATE TABLE</span> product (
+    id            <span class="kw">BIGINT NOT NULL AUTO_INCREMENT</span>,
+    name          <span class="kw">VARCHAR</span>(<span class="num">200</span>) <span class="kw">NOT NULL</span>,
+    description   <span class="kw">TEXT</span>,
+    category_id   <span class="kw">BIGINT NOT NULL</span>,
+    main_image    <span class="kw">VARCHAR</span>(<span class="num">500</span>) <span class="kw">DEFAULT NULL</span>,
+    status        <span class="kw">TINYINT NOT NULL DEFAULT</span> <span class="num">1</span> <span class="kw">COMMENT</span> <span class="str">'1-上架 2-下架'</span>,
+    created_at    <span class="kw">DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP</span>,
+    updated_at    <span class="kw">DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP</span>,
+    <span class="kw">PRIMARY KEY</span> (id),
+    <span class="kw">KEY</span> idx_category_id (category_id),
+    <span class="kw">KEY</span> idx_status (status)
+);
+
+<span class="cmt">-- 规格定义表</span>
+<span class="kw">CREATE TABLE</span> product_spec (
+    id          <span class="kw">BIGINT NOT NULL AUTO_INCREMENT</span>,
+    product_id  <span class="kw">BIGINT NOT NULL</span>,
+    name        <span class="kw">VARCHAR</span>(<span class="num">50</span>) <span class="kw">NOT NULL COMMENT</span> <span class="str">'规格名：颜色、尺寸、容量'</span>,
+    <span class="kw">PRIMARY KEY</span> (id),
+    <span class="kw">KEY</span> idx_product_id (product_id)
+);
+
+<span class="cmt">-- 规格值表</span>
+<span class="kw">CREATE TABLE</span> product_spec_value (
+    id        <span class="kw">BIGINT NOT NULL AUTO_INCREMENT</span>,
+    spec_id   <span class="kw">BIGINT NOT NULL</span>,
+    value     <span class="kw">VARCHAR</span>(<span class="num">100</span>) <span class="kw">NOT NULL COMMENT</span> <span class="str">'规格值：黑色、128GB'</span>,
+    <span class="kw">PRIMARY KEY</span> (id),
+    <span class="kw">KEY</span> idx_spec_id (spec_id)
+);
+
+<span class="cmt">-- SKU 表：这才是真正卖的东西</span>
+<span class="kw">CREATE TABLE</span> product_sku (
+    id               <span class="kw">BIGINT NOT NULL AUTO_INCREMENT</span>,
+    product_id       <span class="kw">BIGINT NOT NULL</span>,
+    sku_code         <span class="kw">VARCHAR</span>(<span class="num">100</span>) <span class="kw">NOT NULL COMMENT</span> <span class="str">'SKU 编码'</span>,
+    spec_value_ids   <span class="kw">VARCHAR</span>(<span class="num">500</span>) <span class="kw">NOT NULL COMMENT</span> <span class="str">'规格值ID组合: "1,4"'</span>,
+    price            <span class="kw">DECIMAL</span>(<span class="num">10</span>,<span class="num">2</span>) <span class="kw">NOT NULL</span>,
+    stock            <span class="kw">INT NOT NULL DEFAULT</span> <span class="num">0</span>,
+    image            <span class="kw">VARCHAR</span>(<span class="num">500</span>) <span class="kw">DEFAULT NULL</span>,
+    status           <span class="kw">TINYINT NOT NULL DEFAULT</span> <span class="num">1</span> <span class="kw">COMMENT</span> <span class="str">'1-正常 2-停售'</span>,
+    created_at       <span class="kw">DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP</span>,
+    updated_at       <span class="kw">DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP</span>,
+    <span class="kw">PRIMARY KEY</span> (id),
+    <span class="kw">UNIQUE KEY</span> uk_sku_code (sku_code),
+    <span class="kw">KEY</span> idx_product_id (product_id)
+);</pre>
+
+<div class="callout">
+  <strong>spec_value_ids 是反范式设计：</strong> 用逗号分隔的 ID 字符串（如 <code>"3,7"</code>）存储规格值组合，而不是建一张 sku_spec_value 中间表。因为 SKU 的规格值关系是 <strong>只读不查</strong>——下单时组装，入库后永不按 spec_value_id 查 SKU。如果规范化，多 JOIN 两张表只增加查询成本。
+</div>
+
+<h3>购物车表</h3>
+
+<pre class="sql"><span class="kw">CREATE TABLE</span> cart_item (
+    id         <span class="kw">BIGINT NOT NULL AUTO_INCREMENT</span>,
+    user_id    <span class="kw">BIGINT NOT NULL</span>,
+    sku_id     <span class="kw">BIGINT NOT NULL</span>,
+    quantity   <span class="kw">INT NOT NULL DEFAULT</span> <span class="num">1</span>,
+    selected   <span class="kw">TINYINT NOT NULL DEFAULT</span> <span class="num">1</span> <span class="kw">COMMENT</span> <span class="str">'0-未选中 1-已选中（下单时只结算选中的）'</span>,
+    created_at <span class="kw">DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP</span>,
+    updated_at <span class="kw">DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP</span>,
+    <span class="kw">PRIMARY KEY</span> (id),
+    <span class="kw">UNIQUE KEY</span> uk_user_sku (user_id, sku_id),  <span class="cmt">-- 同一用户同一SKU只加一次</span>
+    <span class="kw">KEY</span> idx_user_selected (user_id, selected)   <span class="cmt">-- 查购物车列表用</span>
+);</pre>
+
+<div class="good">
+  <strong>购物车的 selected 字段：</strong> 用户在购物车页勾选/取消勾选商品，下单时只结算 selected=1 的。这比"删掉不买的、再加回来"方便得多。这是一个被很多人忽略但实际很实用的设计。
+</div>
+
+<h3>订单核心表</h3>
+
+<pre class="sql"><span class="cmt">-- 订单主表</span>
+<span class="kw">CREATE TABLE</span> `order` (
+    id               <span class="kw">BIGINT NOT NULL AUTO_INCREMENT</span>,
+    order_no         <span class="kw">VARCHAR</span>(<span class="num">32</span>) <span class="kw">NOT NULL COMMENT</span> <span class="str">'订单号（对外）'</span>,
+    user_id          <span class="kw">BIGINT NOT NULL</span>,
+    status           <span class="kw">TINYINT NOT NULL DEFAULT</span> <span class="num">1</span> <span class="kw">COMMENT</span> <span class="str">'1-待支付 2-已支付 3-已发货 4-已完成 5-已关闭'</span>,
+    total_amount     <span class="kw">DECIMAL</span>(<span class="num">12</span>,<span class="num">2</span>) <span class="kw">NOT NULL</span>,
+    discount_amount  <span class="kw">DECIMAL</span>(<span class="num">10</span>,<span class="num">2</span>) <span class="kw">NOT NULL DEFAULT</span> <span class="num">0.00</span>,
+    freight_amount   <span class="kw">DECIMAL</span>(<span class="num">10</span>,<span class="num">2</span>) <span class="kw">NOT NULL DEFAULT</span> <span class="num">0.00</span>,
+    payment_amount   <span class="kw">DECIMAL</span>(<span class="num">12</span>,<span class="num">2</span>) <span class="kw">NOT NULL</span>,
+    receiver_name    <span class="kw">VARCHAR</span>(<span class="num">50</span>) <span class="kw">NOT NULL COMMENT</span> <span class="str">'收货人（下单快照）'</span>,
+    receiver_phone   <span class="kw">VARCHAR</span>(<span class="num">20</span>) <span class="kw">NOT NULL</span>,
+    receiver_address <span class="kw">VARCHAR</span>(<span class="num">500</span>) <span class="kw">NOT NULL</span>,
+    paid_at          <span class="kw">DATETIME DEFAULT NULL</span>,
+    shipped_at       <span class="kw">DATETIME DEFAULT NULL</span>,
+    finished_at      <span class="kw">DATETIME DEFAULT NULL</span>,
+    created_at       <span class="kw">DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP</span>,
+    updated_at       <span class="kw">DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP</span>,
+    <span class="kw">PRIMARY KEY</span> (id),
+    <span class="kw">UNIQUE KEY</span> uk_order_no (order_no),
+    <span class="kw">KEY</span> idx_user_id (user_id),
+    <span class="kw">KEY</span> idx_user_status (user_id, status),
+    <span class="kw">KEY</span> idx_status_created (status, created_at)
+);
+
+<span class="cmt">-- 订单商品明细</span>
+<span class="kw">CREATE TABLE</span> order_item (
+    id            <span class="kw">BIGINT NOT NULL AUTO_INCREMENT</span>,
+    order_id      <span class="kw">BIGINT NOT NULL</span>,
+    sku_id        <span class="kw">BIGINT NOT NULL</span>,
+    product_name  <span class="kw">VARCHAR</span>(<span class="num">200</span>) <span class="kw">NOT NULL COMMENT</span> <span class="str">'商品名（快照）'</span>,
+    sku_spec      <span class="kw">VARCHAR</span>(<span class="num">500</span>) <span class="kw">NOT NULL COMMENT</span> <span class="str">'规格描述（快照）: "黑色/256GB"'</span>,
+    unit_price    <span class="kw">DECIMAL</span>(<span class="num">10</span>,<span class="num">2</span>) <span class="kw">NOT NULL</span>,
+    quantity      <span class="kw">INT NOT NULL</span>,
+    total_price   <span class="kw">DECIMAL</span>(<span class="num">10</span>,<span class="num">2</span>) <span class="kw">NOT NULL</span>,
+    <span class="kw">PRIMARY KEY</span> (id),
+    <span class="kw">KEY</span> idx_order_id (order_id)
+);</pre>
+
+<div class="callout">
+  <strong>收货地址为什么做快照？</strong> 和价格做快照是同一个道理——用户下单后改了收货地址，历史订单的收货地址不能跟着变。所以 <code>receiver_name/phone/address</code> 直接存在 order 表里，不 JOIN user_address。
+</div>
+
+<h3>支付和退款表</h3>
+
+<pre class="sql"><span class="cmt">-- 支付记录</span>
+<span class="kw">CREATE TABLE</span> payment (
+    id              <span class="kw">BIGINT NOT NULL AUTO_INCREMENT</span>,
+    order_id        <span class="kw">BIGINT NOT NULL</span>,
+    payment_no      <span class="kw">VARCHAR</span>(<span class="num">64</span>) <span class="kw">NOT NULL COMMENT</span> <span class="str">'支付流水号（第三方返回）'</span>,
+    method          <span class="kw">TINYINT NOT NULL COMMENT</span> <span class="str">'支付方式：1-微信 2-支付宝 3-银行卡'</span>,
+    amount          <span class="kw">DECIMAL</span>(<span class="num">12</span>,<span class="num">2</span>) <span class="kw">NOT NULL</span>,
+    status          <span class="kw">TINYINT NOT NULL DEFAULT</span> <span class="num">1</span> <span class="kw">COMMENT</span> <span class="str">'1-待支付 2-支付成功 3-支付失败'</span>,
+    paid_at         <span class="kw">DATETIME DEFAULT NULL</span>,
+    created_at      <span class="kw">DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP</span>,
+    updated_at      <span class="kw">DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP</span>,
+    <span class="kw">PRIMARY KEY</span> (id),
+    <span class="kw">UNIQUE KEY</span> uk_payment_no (payment_no),
+    <span class="kw">KEY</span> idx_order_id (order_id)
+);
+
+<span class="cmt">-- 退款/退货表</span>
+<span class="kw">CREATE TABLE</span> refund (
+    id              <span class="kw">BIGINT NOT NULL AUTO_INCREMENT</span>,
+    order_id        <span class="kw">BIGINT NOT NULL</span>,
+    order_item_id   <span class="kw">BIGINT NOT NULL COMMENT</span> <span class="str">'退哪个商品（支持部分退款）'</span>,
+    refund_no       <span class="kw">VARCHAR</span>(<span class="num">64</span>) <span class="kw">NOT NULL</span>,
+    type            <span class="kw">TINYINT NOT NULL COMMENT</span> <span class="str">'1-仅退款 2-退货退款'</span>,
+    reason          <span class="kw">VARCHAR</span>(<span class="num">500</span>) <span class="kw">NOT NULL</span>,
+    amount          <span class="kw">DECIMAL</span>(<span class="num">12</span>,<span class="num">2</span>) <span class="kw">NOT NULL</span>,
+    status          <span class="kw">TINYINT NOT NULL DEFAULT</span> <span class="num">1</span> <span class="kw">COMMENT</span> <span class="str">'1-待审核 2-已同意 3-已拒绝 4-退款中 5-已退款'</span>,
+    refunded_at     <span class="kw">DATETIME DEFAULT NULL</span>,
+    created_at      <span class="kw">DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP</span>,
+    updated_at      <span class="kw">DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP</span>,
+    <span class="kw">PRIMARY KEY</span> (id),
+    <span class="kw">UNIQUE KEY</span> uk_refund_no (refund_no),
+    <span class="kw">KEY</span> idx_order_id (order_id),
+    <span class="kw">KEY</span> idx_order_item_id (order_item_id)
+);</pre>
+
+<hr>
+
+<!-- ============================================================ -->
+<!-- SECTION 5: 核心设计决策 -->
+<!-- ============================================================ -->
+<h2>五、四个你必须做的设计决策</h2>
+
+<h3>决策 1：订单状态机的完整流转</h3>
+
+<div class="diagram">
+  <span class="str">1-待支付</span> ──支付成功→ <span class="str">2-已支付</span> ──发货→ <span class="str">3-已发货</span> ──确认收货→ <span class="str">4-已完成</span><br>
+  &nbsp;&nbsp;│&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;│&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;│<br>
+  &nbsp;&nbsp;└──超时取消→ <span class="str">5-已关闭</span> ←─发货前取消──────┘&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;└──退货退款→ <span class="str">5-已关闭</span><br>
+  <br>
+  <span class="dim">合法转移：(1,2)(1,5)(2,3)(2,5)(3,4)(3,5)(4,5)</span>
+</div>
+
+<div class="bad">
+  <strong>不要用 BOOL 字段模拟状态：</strong> <code>is_paid, is_shipped, is_finished</code> 三个字段。一旦出现"已支付但未发货但用户要退款"这种中间态，BOOL 就失控了。一律用单一 status 字段。
+</div>
+
+<h3>决策 2：order_item 的 product_name 和 sku_spec 是快照</h3>
+
+<p>这两个字段是你主动做的<strong>反范式</strong>。为什么？</p>
+
+<pre class="sql"><span class="cmt">-- 如果不做快照，查订单详情要 JOIN 4 张表</span>
+<span class="kw">SELECT</span> oi.*, p.name, sku.price, sv1.value <span class="kw">AS</span> color, sv2.value <span class="kw">AS</span> capacity
+<span class="kw">FROM</span> order_item oi
+<span class="kw">LEFT JOIN</span> product_sku sku <span class="kw">ON</span> oi.sku_id = sku.id
+<span class="kw">LEFT JOIN</span> product p <span class="kw">ON</span> sku.product_id = p.id
+<span class="kw">LEFT JOIN</span> product_spec_value sv1 <span class="kw">ON</span> ... <span class="cmt">-- 颜色值</span>
+<span class="kw">LEFT JOIN</span> product_spec_value sv2 <span class="kw">ON</span> ... <span class="cmt">-- 容量值</span>
+<span class="kw">WHERE</span> oi.order_id = ?;
+
+<span class="cmt">-- 做了快照：直接读，不需要 JOIN</span>
+<span class="kw">SELECT</span> * <span class="kw">FROM</span> order_item <span class="kw">WHERE</span> order_id = ?;</pre>
+
+<p>代价是存储冗余（一条 order_item 存几十个字节的 product_name），收益是查询快 4 倍以上。订单详情是最频繁的查询之一，这个权衡值得。</p>
+
+<h3>决策 3：payment 表和 order 表的关系</h3>
+
+<p>一笔订单可以有多次支付尝试：</p>
+
+<div class="diagram">
+  order (id=<span class="num">1001</span>)<br>
+  ├── payment (id=<span class="num">2001</span>, method=微信, status=支付失败)<br>
+  └── payment (id=<span class="num">2002</span>, method=支付宝, status=支付成功)<br>
+  <br>
+  <span class="dim">所以是 1:N，不是 1:1</span>
+</div>
+
+<h3>决策 4：退款支持部分退款</h3>
+
+<p>refund 表的 <code>order_item_id</code> 表示退的是哪个明细商品：</p>
+
+<div class="diagram">
+  order (id=<span class="num">1001</span>)<br>
+  ├── order_item (id=<span class="num">3001</span>, iPhone 16 × <span class="num">1</span>, ¥6999)<br>
+  ├── order_item (id=<span class="num">3002</span>, 手机壳 × <span class="num">1</span>, ¥49)<br>
+  └── order_item (id=<span class="num">3003</span>, 充电器 × <span class="num">2</span>, ¥298)<br>
+  <br>
+  refund (order_item_id=<span class="num">3002</span>, type=仅退款, amount=¥49)  <span class="dim">← 只退手机壳</span>
+</div>
+
+<hr>
+
+<!-- ============================================================ -->
+<!-- SECTION 6: 索引设计 -->
+<!-- ============================================================ -->
+<h2>六、核心查询与索引</h2>
+
+<table>
+  <tr><th>查询</th><th>SQL 特征</th><th>索引</th></tr>
+  <tr>
+    <td>我的订单列表</td>
+    <td><code>WHERE user_id=? ORDER BY created_at DESC</code></td>
+    <td><code>(user_id, created_at)</code></td>
+  </tr>
+  <tr>
+    <td>按状态筛选订单</td>
+    <td><code>WHERE user_id=? AND status=? ORDER BY created_at DESC</code></td>
+    <td><code>(user_id, status, created_at)</code></td>
+  </tr>
+  <tr>
+    <td>待支付超时扫描</td>
+    <td><code>WHERE status=1 AND created_at < NOW()-30min</code></td>
+    <td><code>(status, created_at)</code></td>
+  </tr>
+  <tr>
+    <td>商品详情（SKU）</td>
+    <td><code>WHERE product_id=? AND status=1</code></td>
+    <td><code>(product_id, status)</code></td>
+  </tr>
+  <tr>
+    <td>购物车列表</td>
+    <td><code>WHERE user_id=? AND selected=1</code></td>
+    <td><code>(user_id, selected)</code></td>
+  </tr>
+</table>
+
+<hr>
+
+<!-- ============================================================ -->
+<!-- EXERCISES -->
+<!-- ============================================================ -->
+<h2>练习</h2>
+
+<div class="callout">
+  <strong>说明：</strong> 这是整个课程最后一道大题。用完整的 SQL DDL 表达你的设计。
+</div>
+
+<h3>练习 1：补全所有表的 DDL</h3>
+
+<p>上面的示例只给了关键表的部分字段。请根据业务需求，写出全部 11 张表的<strong>完整 DDL</strong>。</p>
+
+<p>要求：</p>
+<ul>
+  <li>每张表包含所有必要字段、主键、外键索引、唯一约束、COMMENT</li>
+  <li>字段类型要合理（价格用 DECIMAL、金额用 DECIMAL、库存用 INT）</li>
+  <li>applied_at、shipped_at 这类业务时间字段不能少</li>
+  <li>该做快照的地方做快照</li>
+</ul>
+
+<hr>
+
+<h3>练习 2：写核心业务 SQL</h3>
+
+<p>写出以下 5 个核心流程对应的 SQL（可以用伪事务表示）：</p>
+
+<ol>
+  <li><strong>下单流程：</strong> 用户从购物车选中商品 → 生成订单 → 扣库存 → 清购物车已选中项</li>
+  <li><strong>支付成功回调：</strong> 更新 payment 状态 → 更新 order 状态 → 记录 paid_at</li>
+  <li><strong>取消超时订单：</strong> 找出 status=1 且创建超过 30 分钟的订单，批量关闭并回滚库存</li>
+  <li><strong>查看订单详情：</strong> 包含订单基本信息 + 商品明细 + 支付记录</li>
+  <li><strong>申请退款：</strong> 创建 refund 记录（要求校验：订单必须已支付且未发货）</li>
+</ol>
+
+<hr>
+
+<h3>练习 3：设计决策问答题</h3>
+
+<ol>
+  <li>为什么 <code>product_name</code> 和 <code>sku_spec</code> 要存在 order_item 里，而不是 JOIN 获取？这是什么设计模式？</li>
+  <li>order 表的 <code>receiver_address</code> 为什么做快照，而不是存 <code>address_id</code> 关联 user_address？</li>
+  <li>payment 和 order 为什么是 1:N 而不是 1:1？</li>
+  <li>如果你要支持"优惠券"，需要新增哪几张表？order 表需要加什么字段？</li>
+</ol>
+
+</div>
+
+</body>
+</html>

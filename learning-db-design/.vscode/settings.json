@@ -1,0 +1,7 @@
+{
+    "[sql]": {
+      "editor.defaultFormatter": "GuTheSoftware.sqlinform",
+      "editor.formatOnSave": true
+    },
+    "sql-formatter.dialect": "mysql"
+}

@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>第 8 课速查表：电商订单系统</title>
+<link rel="stylesheet" href="../assets/style.css">
+<style>
+table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 14px; }
+th { background: #f0f4f8; text-align: left; padding: 8px 12px; border: 1px solid #ddd; }
+td { padding: 8px 12px; border: 1px solid #ddd; vertical-align: top; }
+tr:nth-child(even) { background: #fafbfc; }
+.bad { border-left: 4px solid #e74c3c; background: #fff0ef; padding: 12px 16px; margin: 16px 0; border-radius: 4px; }
+.good { border-left: 4px solid #27ae60; background: #eafaf1; padding: 12px 16px; margin: 16px 0; border-radius: 4px; }
+pre.code { background: #1a1a2e; color: #e0e0e0; padding: 12px; border-radius: 6px; overflow-x: auto; font-size: 13px; line-height: 1.6; }
+pre.code .kw { color: #66d9ef; }
+pre.code .cmt { color: #888; }
+pre.code .str { color: #e6db74; }
+pre.code .num { color: #ae81ff; }
+</style>
+</head>
+<body>
+
+<div class="lesson-container">
+
+<h1>第 8 课速查表：电商订单系统</h1>
+
+<hr>
+
+<h2>一、11 张表速览</h2>
+
+<table>
+  <tr><th>域</th><th>表</th><th>职责</th><th>关键设计</th></tr>
+  <tr>
+    <td rowspan="5">商品</td>
+    <td>category</td><td>商品分类</td><td>邻接表 parent_id</td>
+  </tr>
+  <tr>
+    <td>product</td><td>商品 SPU</td><td>名称、描述、主图</td>
+  </tr>
+  <tr>
+    <td>product_spec</td><td>规格定义</td><td>颜色、尺寸</td>
+  </tr>
+  <tr>
+    <td>product_spec_value</td><td>规格值</td><td>黑色、128GB</td>
+  </tr>
+  <tr>
+    <td>product_sku</td><td>SKU</td><td>价格、库存、spec_value_ids（反范式）</td>
+  </tr>
+  <tr>
+    <td rowspan="2">用户</td>
+    <td>user</td><td>基本信息</td><td>手机号、密码</td>
+  </tr>
+  <tr>
+    <td>user_address</td><td>收货地址</td><td>user_id 外键，可多个</td>
+  </tr>
+  <tr>
+    <td rowspan="4">交易</td>
+    <td>cart_item</td><td>购物车</td><td>uk(user_id, sku_id)、selected 字段</td>
+  </tr>
+  <tr>
+    <td>order</td><td>订单</td><td>金额快照、地址快照、order_no</td>
+  </tr>
+  <tr>
+    <td>order_item</td><td>订单明细</td><td>商品名快照、规格快照、单价快照</td>
+  </tr>
+  <tr>
+    <td>payment</td><td>支付</td><td>order 1:N、支持多次支付尝试</td>
+  </tr>
+  <tr>
+    <td>退款</td><td>refund</td><td>退款退货</td><td>关联 order_item（支持部分退款）</td>
+  </tr>
+</table>
+
+<hr>
+
+<h2>二、四大核心设计原则</h2>
+
+<pre class="code"><span class="cmt">1. 价格必须做快照</span>
+   <span class="kw">order_item</span> 表独立存储 unit_price / total_price
+   → 运营改价不影响历史订单
+
+<span class="cmt">2. 收货地址必须做快照</span>
+   <span class="kw">order</span> 表独立存储 receiver_name / phone / address
+   → 用户改地址不影响历史订单
+
+<span class="cmt">3. 商品名和规格描述做快照</span>
+   <span class="kw">order_item</span> 存 product_name / sku_spec
+   → 订单详情不用 JOIN 3-4 张表
+
+<span class="cmt">4. 金额用 DECIMAL，绝不用 FLOAT</span>
+   DECIMAL(<span class="num">12</span>,<span class="num">2</span>) = 最多 12 位，2 位小数</pre>
+
+<hr>
+
+<h2>三、订单状态机</h2>
+
+<pre class="code"><span class="num">1</span>-待支付 → <span class="num">2</span>-已支付 → <span class="num">3</span>-已发货 → <span class="num">4</span>-已完成
+  │            │            │            │
+  └─────────→ <span class="num">5</span>-已关闭 ←──────────┘            │
+               ↑ 超时取消    ↑ 发货前取消    ↑ 退货退款</pre>
+
+<pre class="code"><span class="kw">合法转移：</span>(<span class="num">1</span>,<span class="num">2</span>)(<span class="num">1</span>,<span class="num">5</span>)(<span class="num">2</span>,<span class="num">3</span>)(<span class="num">2</span>,<span class="num">5</span>)(<span class="num">3</span>,<span class="num">4</span>)(<span class="num">3</span>,<span class="num">5</span>)(<span class="num">4</span>,<span class="num">5</span>)</pre>
+
+<hr>
+
+<h2>四、库存扣减安全模式</h2>
+
+<pre class="code"><span class="cmt">-- 带库存检查的原子扣减（InnoDB 行锁）</span>
+<span class="kw">UPDATE</span> product_sku
+<span class="kw">SET</span> stock = stock - ?
+<span class="kw">WHERE</span> id = ? <span class="kw">AND</span> stock >= ?;
+
+<span class="cmt">-- affected_rows = 0 → 库存不足，回滚事务</span>
+
+<span class="cmt">-- 取消订单时回滚库存</span>
+<span class="kw">UPDATE</span> product_sku
+<span class="kw">SET</span> stock = stock + ?
+<span class="kw">WHERE</span> id = ?;</pre>
+
+<hr>
+
+<h2>五、SPU/SKU 数据模型</h2>
+
+<pre class="code"><span class="kw">product</span> (SPU)
+  ├── <span class="kw">product_spec</span>: 颜色
+  │   ├── <span class="kw">product_spec_value</span>: 黑色
+  │   └── <span class="kw">product_spec_value</span>: 白色
+  ├── <span class="kw">product_spec</span>: 容量
+  │   ├── <span class="kw">product_spec_value</span>: 128GB
+  │   └── <span class="kw">product_spec_value</span>: 256GB
+  └── <span class="kw">product_sku</span> (SKU × <span class="num">4</span>)
+      ├── 黑色 / 128GB / ¥<span class="num">5999</span> / 库存 <span class="num">200</span>
+      ├── 黑色 / 256GB / ¥<span class="num">6999</span> / 库存 <span class="num">150</span>
+      ├── 白色 / 128GB / ¥<span class="num">5999</span> / 库存 <span class="num">100</span>
+      └── 白色 / 256GB / ¥<span class="num">6999</span> / 库存 <span class="num">80</span></pre>
+
+<hr>
+
+<h2>六、一句话记忆</h2>
+
+<table>
+  <tr><td>金额</td><td>DECIMAL 不是 FLOAT</td></tr>
+  <tr><td>价格/地址/名称</td><td>下单时做快照，不 JOIN</td></tr>
+  <tr><td>状态</td><td>一个 status 字段，不用 is_xxx BOOL</td></tr>
+  <tr><td>库存</td><td>WHERE stock >= ? 防超卖</td></tr>
+  <tr><td>支付</td><td>1:N，允许多次尝试</td></tr>
+  <tr><td>退款</td><td>关联 order_item，支持部分退款</td></tr>
+</table>
+
+</div>
+
+</body>
+</html>

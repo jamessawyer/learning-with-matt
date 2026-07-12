@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>速查表：一对多关系</title>
+<link rel="stylesheet" href="../../assets/style.css">
+</head>
+<body>
+
+<div class="lesson-header">
+  <div class="lesson-number">速查表</div>
+  <h1 class="lesson-title">一对多关系 & 外键</h1>
+  <div class="lesson-meta"><span>对应第 2 课</span></div>
+</div>
+
+<h2>一对多关系实现模板</h2>
+
+<pre><code>-- "一"方（部门）
+CREATE TABLE `department` (
+    `id` BIGINT NOT NULL AUTO_INCREMENT,
+    `name` VARCHAR(50) NOT NULL,
+    PRIMARY KEY (`id`)
+);
+
+-- "多"方（用户），加外键字段 + 索引
+CREATE TABLE `user` (
+    `id` BIGINT NOT NULL AUTO_INCREMENT,
+    `department_id` BIGINT NOT NULL COMMENT '所属部门ID',
+    PRIMARY KEY (`id`),
+    KEY `idx_department_id` (`department_id`)  -- 必须加索引
+);</code></pre>
+
+<h2>外键设计决策矩阵</h2>
+
+<table>
+  <thead><tr><th>场景</th><th>物理外键</th><th>逻辑外键</th></tr></thead>
+  <tbody>
+    <tr><td>内部管理系统、低并发</td><td>✅ 可选</td><td>✅ 推荐</td></tr>
+    <tr><td>高并发互联网应用</td><td>❌ 避免</td><td>✅ 必须</td></tr>
+    <tr><td>分库分表</td><td>❌ 不可能</td><td>✅ 必须</td></tr>
+    <tr><td>数据一致性要求极高</td><td>✅ 推荐</td><td>⚠️ 需额外保证</td></tr>
+    <tr><td>批量数据导入/迁移</td><td>❌ 严重拖慢</td><td>✅ 无影响</td></tr>
+  </tbody>
+</table>
+
+<h2>核心规则</h2>
+
+<ol>
+  <li><strong>在"多"方加字段</strong> — 存"一"方的主键</li>
+  <li><strong>外键字段必须加索引</strong> — 否则关联查询全表扫描</li>
+  <li><strong>NOT NULL 反映业务规则</strong> — 必填就 NOT NULL，可选就 DEFAULT NULL</li>
+  <li><strong>存 ID，不存名称</strong> — 存 department_id，不存 department_name</li>
+  <li><strong>物理外键视场景决定</strong> — 互联网项目通常不用</li>
+</ol>
+
+<h2>常见错误</h2>
+
+<table>
+  <thead><tr><th>错误</th><th>正确做法</th></tr></thead>
+  <tbody>
+    <tr><td>在"一"方存多个 ID（如 department 表加 user_ids 字段）</td><td>在"多"方（user 表）加 department_id</td></tr>
+    <tr><td>外键字段存名称而不是 ID</td><td>存 ID，名称通过 JOIN 查询</td></tr>
+    <tr><td>外键字段没加索引</td><td>必须加 KEY</td></tr>
+    <tr><td>用逗号分隔存多个关联 ID</td><td>这是多对多，需要中间表</td></tr>
+  </tbody>
+</table>
+
+<div class="lesson-footer">
+  <p>← <a href="../../lessons/0002-one-to-many-foreign-key.html">返回第 2 课</a></p>
+</div>
+
+</body>
+</html>

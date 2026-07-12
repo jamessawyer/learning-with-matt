@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>第 5 课：综合实战 — 任务管理系统完整数据库设计</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+
+<div class="lesson-header">
+  <div class="lesson-number">第 5 课</div>
+  <h1 class="lesson-title">综合实战：任务管理系统完整数据库设计</h1>
+  <div class="lesson-meta">
+    <span>⏱ 预计 60 分钟</span>
+    <span>🎯 难度：综合实战</span>
+    <span>📎 前置：<a href="0004-normalization-denormalization.html">第 4 课</a></span>
+  </div>
+</div>
+
+<div class="callout">
+  <strong>这节课没有新知识。</strong>它是前 4 课全部内容的总检验。你将从零开始，根据一份完整的需求文档，独立设计整个系统的数据库。
+</div>
+
+<h2>需求文档</h2>
+
+<div class="scenario">
+  <strong>【产品需求】企业内部任务协同管理系统 v1.0</strong>
+  
+  <p><strong>1. 组织架构</strong></p>
+  <ul>
+    <li>公司有多个部门（如研发部、产品部、设计部），每个部门有名称和唯一编号（如 D001）</li>
+    <li>每个员工属于一个部门，员工有登录账号、姓名、手机号、邮箱</li>
+    <li>每个部门有一名负责人（必须是公司员工）</li>
+    <li>员工的状态分为：正常、禁用</li>
+  </ul>
+
+  <p><strong>2. 项目管理</strong></p>
+  <ul>
+    <li>公司有多个项目（如"用户系统重构"、"移动端适配"），项目有名称、描述、起止日期</li>
+    <li>每个项目属于一个部门</li>
+    <li>每个项目有一名负责人和多名参与人</li>
+    <li>参与人的角色有：开发、测试、产品、设计（每个参与人有一个角色）</li>
+  </ul>
+
+  <p><strong>3. 任务管理</strong></p>
+  <ul>
+    <li>任务属于某个项目，有标题、详细描述、优先级（P0/P1/P2/P3）、状态（待处理/进行中/已完成/已关闭）</li>
+    <li>任务有截止日期</li>
+    <li>任务有创建人、负责人（两人的角色不同）</li>
+    <li>任务可以打多个标签（标签全局共享，用户自由创建）</li>
+    <li>任务状态变更需记录操作日志（谁、什么时候、从什么状态改到什么状态）</li>
+  </ul>
+
+  <p><strong>4. 评论系统</strong></p>
+  <ul>
+    <li>任务下可以有评论，评论内容为纯文本</li>
+    <li>评论可以@其他用户（如"请 @张三 确认下这个方案"）</li>
+    <li>用户可以对评论点赞</li>
+  </ul>
+</div>
+
+<h2>你的任务</h2>
+
+<ol>
+  <li>识别所有<strong>实体</strong></li>
+  <li>画出<strong>ER 关系图</strong>（手绘或脑中）</li>
+  <li>写出所有表的 <strong>CREATE TABLE</strong> 语句</li>
+  <li>标注每张表的主键、外键、索引</li>
+  <li>对关键设计点写出<strong>设计理由</strong></li>
+</ol>
+
+<h2>设计提示</h2>
+
+<div class="callout tip">
+  <strong>慢慢来，从实体识别开始。</strong>先列出所有实体，再逐一分析关系类型（1:1 / 1:N / M:N），最后写建表语句。不要急着一次全写对，设计是迭代的过程。
+</div>
+
+<h3>你可以参考前 4 课的设计</h3>
+<ul>
+  <li>第 1 课：user 表、department 表（已有基础）</li>
+  <li>第 2 课：task 表、task ↔ user 关系（已有基础）</li>
+  <li>第 3 课：task ↔ tag 多对多中间表（已有基础）</li>
+  <li>第 4 课：范式检查、反范式决策</li>
+</ul>
+
+<p>但注意，这份需求文档比之前的更大更复杂，有一些新东西：</p>
+<ul>
+  <li><strong>project 表</strong> — 新增实体</li>
+  <li><strong>project ↔ user 的参与关系</strong> — 多对多，且带角色</li>
+  <li><strong>任务状态变更日志</strong> — 一对多，有自己的业务含义</li>
+  <li><strong>评论 + @提醒 + 点赞</strong> — 多层关系嵌套</li>
+</ul>
+
+<div class="section-divider">开始吧</div>
+
+<h2>第一步：实体识别</h2>
+
+<div class="exercise">
+  <p>先把需求文档中所有的实体列出来。提示：我数出了 <strong>8 个实体</strong>（不含中间表），你试试看。</p>
+</div>
+
+<h2>提交格式</h2>
+
+<p>你可以分步提交，比如：</p>
+<ol>
+  <li>先发实体列表给我确认</li>
+  <li>再发关系分析和 ER 图</li>
+  <li>最后发完整建表语句</li>
+</ol>
+
+<p>这样每一步都有反馈，不会走偏。</p>
+
+<div class="lesson-footer">
+  <p><strong>💡 这是一次完整的实战演练。</strong>完成后，你就拥有了一套可直接用于实际开发的完整数据库设计。把它想象成你入职新公司接到的第一个需求。</p>
+  <p>← <a href="0004-normalization-denormalization.html">第 4 课</a></p>
+</div>
+
+</body>
+</html>

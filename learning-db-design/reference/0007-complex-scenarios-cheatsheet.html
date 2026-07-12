@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>第 7 课速查表：复杂场景</title>
+<link rel="stylesheet" href="../assets/style.css">
+<style>
+table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 14px; }
+th { background: #f0f4f8; text-align: left; padding: 8px 12px; border: 1px solid #ddd; }
+td { padding: 8px 12px; border: 1px solid #ddd; vertical-align: top; }
+tr:nth-child(even) { background: #fafbfc; }
+.bad { border-left: 4px solid #e74c3c; background: #fff0ef; padding: 12px 16px; margin: 16px 0; border-radius: 4px; }
+.good { border-left: 4px solid #27ae60; background: #eafaf1; padding: 12px 16px; margin: 16px 0; border-radius: 4px; }
+pre.code { background: #1a1a2e; color: #e0e0e0; padding: 12px; border-radius: 6px; overflow-x: auto; font-size: 13px; line-height: 1.6; }
+pre.code .kw { color: #66d9ef; }
+pre.code .cmt { color: #888; }
+pre.code .str { color: #e6db74; }
+</style>
+</head>
+<body>
+
+<div class="lesson-container">
+
+<h1>🧠 第 7 课速查表：复杂场景</h1>
+
+<hr>
+
+<h2>一、树形结构快速决策</h2>
+
+<table>
+  <tr><th>条件</th><th>选方案</th><th>SQL 关键字</th></tr>
+  <tr>
+    <td>层级 ≤ 3，只查父子</td>
+    <td><strong>邻接表</strong></td>
+    <td><code>parent_id BIGINT + KEY</code></td>
+  </tr>
+  <tr>
+    <td>层级 ≤ 3，偶尔查所有子孙</td>
+    <td><strong>邻接表 + CTE</strong></td>
+    <td><code>WITH RECURSIVE ...</code></td>
+  </tr>
+  <tr>
+    <td>层级很深，经常查子树，不常移动</td>
+    <td><strong>路径枚举</strong></td>
+    <td><code>path VARCHAR + LIKE '/1/%'</code></td>
+  </tr>
+  <tr>
+    <td>层级很深，经常移动，查询灵活</td>
+    <td><strong>闭包表</strong></td>
+    <td>独立的 <code>tree</code> 表，存所有祖先-后代对</td>
+  </tr>
+</table>
+
+<div class="good">
+  <strong>80% 的情况：邻接表就够了。</strong> 不要过度设计。先上线，真遇到性能瓶颈再升级。
+</div>
+
+<hr>
+
+<h2>二、闭包表结构和核心查询</h2>
+
+<pre class="code"><span class="kw">CREATE TABLE</span> department_tree (
+    ancestor_id   <span class="kw">BIGINT NOT NULL</span>,   <span class="cmt">-- 祖先</span>
+    descendant_id <span class="kw">BIGINT NOT NULL</span>,   <span class="cmt">-- 后代</span>
+    depth         <span class="kw">INT NOT NULL</span>,       <span class="cmt">-- 层级距离（0=自己）</span>
+    <span class="kw">PRIMARY KEY</span> (ancestor_id, descendant_id),
+    <span class="kw">KEY</span> idx_descendant (descendant_id)
+);
+
+<span class="cmt">-- 查所有子孙</span>
+<span class="kw">SELECT</span> d.* <span class="kw">FROM</span> department d
+<span class="kw">JOIN</span> department_tree dt <span class="kw">ON</span> d.id = dt.descendant_id
+<span class="kw">WHERE</span> dt.ancestor_id = ? <span class="kw">AND</span> dt.depth > <span class="num">0</span>;
+
+<span class="cmt">-- 查所有祖先</span>
+<span class="kw">SELECT</span> d.* <span class="kw">FROM</span> department d
+<span class="kw">JOIN</span> department_tree dt <span class="kw">ON</span> d.id = dt.ancestor_id
+<span class="kw">WHERE</span> dt.descendant_id = ? <span class="kw">AND</span> dt.depth > <span class="num">0</span>;
+
+<span class="cmt">-- 查直接子节点</span>
+<span class="kw">SELECT</span> d.* <span class="kw">FROM</span> department d
+<span class="kw">JOIN</span> department_tree dt <span class="kw">ON</span> d.id = dt.descendant_id
+<span class="kw">WHERE</span> dt.ancestor_id = ? <span class="kw">AND</span> dt.depth = <span class="num">1</span>;</pre>
+
+<hr>
+
+<h2>三、状态机设计决策</h2>
+
+<table>
+  <tr><th>条件</th><th>选方案</th></tr>
+  <tr><td>状态 ≤ 6 个，规则不会频繁变动</td><td><strong>代码白名单</strong>（Map + 校验）</td></tr>
+  <tr><td>状态 > 6 个，或运营/产品需要动态配置</td><td><strong>数据库状态转移表</strong></td></tr>
+</table>
+
+<div class="bad">
+  <strong>无论哪种方案：状态变更必须记日志。</strong> task_log 或类似的审计表。否则出了事根本不知道谁改的。
+</div>
+
+<hr>
+
+<h2>四、软删除</h2>
+
+<table>
+  <tr><th>方案</th><th>字段</th><th>查询</th><th>推荐度</th></tr>
+  <tr>
+    <td>is_deleted</td>
+    <td><code>TINYINT DEFAULT 0</code></td>
+    <td><code>WHERE is_deleted = 0</code></td>
+    <td>⭐ 简单但丢了删除时间</td>
+  </tr>
+  <tr>
+    <td>deleted_at</td>
+    <td><code>DATETIME DEFAULT NULL</code></td>
+    <td><code>WHERE deleted_at IS NULL</code></td>
+    <td>⭐⭐⭐ 推荐。保留删除时间</td>
+  </tr>
+</table>
+
+<h3>软删除索引策略</h3>
+
+<pre class="code"><span class="cmt">-- ✅ 推荐：deleted_at 放第一列（99%的查询都要过滤未删除）</span>
+<span class="kw">KEY</span> idx_del_project_status (deleted_at, project_id, status);
+
+<span class="cmt">-- ✅ 唯一约束必须包含 deleted_at</span>
+<span class="kw">UNIQUE KEY</span> uk_username_del (username, deleted_at);
+<span class="cmt">-- 允许 "zhangsan" + NULL（未删除） 和 "zhangsan" + '2026-01-01'（已删除）同时存在</span></pre>
+
+<hr>
+
+<h2>五、多租户</h2>
+
+<h3>三种方案</h3>
+
+<table>
+  <tr><th>方案</th><th>隔离方式</th><th>何时用</th></tr>
+  <tr><td>独立数据库</td><td>每个租户一个 DB</td><td>金融、医疗、法律强制要求</td></tr>
+  <tr><td>独立 Schema</td><td>每个租户一个 Schema</td><td>中等规模、需要部分隔离</td></tr>
+  <tr><td>共享表 + tenant_id</td><td>所有表加 tenant_id 列</td><td>🟢 90% 的 SaaS 选这个</td></tr>
+</table>
+
+<h3>tenant_id 设计要点</h3>
+
+<pre class="code"><span class="cmt">-- 1. 所有业务表加 tenant_id</span>
+<span class="kw">ALTER TABLE</span> task <span class="kw">ADD COLUMN</span> tenant_id <span class="kw">BIGINT NOT NULL</span>;
+
+<span class="cmt">-- 2. tenant_id 放索引第一列</span>
+<span class="kw">KEY</span> idx_tenant_project (tenant_id, project_id);
+
+<span class="cmt">-- 3. 唯一约束包含 tenant_id</span>
+<span class="kw">UNIQUE KEY</span> uk_tenant_username (tenant_id, username);
+
+<span class="cmt">-- 4. 应用层用拦截器自动注入，不要手动拼 SQL</span></pre>
+
+<h3>多租户 + 软删除：索引第一列优先级</h3>
+
+<pre class="code"><span class="cmt">-- 方案 A：tenant 在前（推荐 — 隔离性优先）</span>
+<span class="kw">KEY</span> idx_t_del_project (tenant_id, deleted_at, project_id);
+
+<span class="cmt">-- 方案 B：deleted_at 在前（极端场景：租户少但每个租户数据极多）</span>
+<span class="kw">KEY</span> idx_del_t_project (deleted_at, tenant_id, project_id);</pre>
+
+<div class="good">
+  <strong>选方案 A。</strong> tenant_id 选择性最高（每个租户独立），放在第一列符合"最左前缀"原则，也符合安全隔离的语义。
+</div>
+
+<hr>
+
+<h2>六、一句话记忆</h2>
+
+<table>
+  <tr><td>树形</td><td>层级不深用邻接，又深又变用闭包</td></tr>
+  <tr><td>状态机</td><td>规则写在哪儿都行，但变更日志必须有</td></tr>
+  <tr><td>软删除</td><td>用 deleted_at，放索引第一列，唯一约束别忘带</td></tr>
+  <tr><td>多租户</td><td>共享表 + tenant_id，拦截器注入，别手拼</td></tr>
+</table>
+
+</div>
+
+</body>
+</html>

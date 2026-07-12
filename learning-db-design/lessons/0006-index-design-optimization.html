@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>第 6 课：索引设计与查询优化</title>
+<link rel="stylesheet" href="../assets/style.css">
+<style>
+.callout { border-left: 4px solid #e2b93b; background: #fff8e6; padding: 12px 16px; margin: 16px 0; border-radius: 4px; }
+.callout strong { color: #b68a00; }
+.bad { border-left: 4px solid #e74c3c; background: #fff0ef; padding: 12px 16px; margin: 16px 0; border-radius: 4px; }
+.good { border-left: 4px solid #27ae60; background: #eafaf1; padding: 12px 16px; margin: 16px 0; border-radius: 4px; }
+.compare { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 16px 0; }
+.diagram { background: #1a1a2e; color: #e0e0e0; padding: 20px; border-radius: 8px; margin: 16px 0; font-family: 'SF Mono', monospace; font-size: 13px; line-height: 1.8; overflow-x: auto; }
+.diagram .hl { color: #f0c040; }
+.diagram .dim { color: #888; }
+.diagram .warn { color: #e74c3c; }
+table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 14px; }
+th { background: #f0f4f8; text-align: left; padding: 8px 12px; border: 1px solid #ddd; }
+td { padding: 8px 12px; border: 1px solid #ddd; }
+tr:nth-child(even) { background: #fafbfc; }
+pre.sql { background: #1a1a2e; color: #e0e0e0; padding: 16px; border-radius: 6px; overflow-x: auto; font-size: 13px; line-height: 1.7; }
+pre.sql .kw { color: #66d9ef; }
+pre.sql .fn { color: #a6e22e; }
+pre.sql .str { color: #e6db74; }
+pre.sql .num { color: #ae81ff; }
+pre.sql .cmt { color: #888; }
+.step-number { display: inline-block; width: 28px; height: 28px; background: #3498db; color: #fff; text-align: center; line-height: 28px; border-radius: 50%; margin-right: 8px; font-weight: bold; font-size: 14px; }
+</style>
+</head>
+<body>
+
+<div class="lesson-container">
+
+<h1>第 6 课：索引设计与查询优化</h1>
+
+<div class="meta">
+  <span>⏱️ 预计 40 分钟</span>
+  <span>📊 难度：中高级</span>
+  <span>🔗 前置：第 1-5 课</span>
+</div>
+
+<hr>
+
+<h2>场景切入</h2>
+
+<p>你的任务管理系统上线两个月了。用户量从 50 人涨到 2000 人，task 表积累了 50 万条数据。</p>
+
+<p>运营同事来找你：<strong>"任务列表页打开要 8 秒，怎么回事？"</strong></p>
+
+<p>你打开慢查询日志，看到这条 SQL：</p>
+
+<pre class="sql"><span class="kw">SELECT</span> t.title, t.status, t.priority, u.nickname <span class="kw">AS</span> assignee_name
+<span class="kw">FROM</span> task t
+<span class="kw">LEFT JOIN</span> user u <span class="kw">ON</span> t.assignee_id = u.id
+<span class="kw">WHERE</span> t.project_id = <span class="num">42</span>
+  <span class="kw">AND</span> t.status <span class="kw">IN</span> (<span class="num">1</span>, <span class="num">2</span>)
+  <span class="kw">AND</span> t.created_at > <span class="str">'2026-05-01'</span>
+<span class="kw">ORDER BY</span> t.priority <span class="kw">ASC</span>, t.created_at <span class="kw">DESC</span>
+<span class="kw">LIMIT</span> <span class="num">20</span>;</pre>
+
+<p>你在第 5 课给 task 表加了 <code>idx_project_id</code>、<code>idx_creator_id</code>、<code>idx_assignee_id</code> 三个单列索引，为什么还是慢？</p>
+
+<p>这就是第 6 课要解决的问题。</p>
+
+<hr>
+
+<h2>核心知识</h2>
+
+<h3>1. B+Tree：索引为什么快</h3>
+
+<p>MySQL InnoDB 的索引底层是 <strong>B+Tree</strong>。你不用记住算法细节，但要理解它的三个关键特性：</p>
+
+<div class="diagram">
+  特性 1：数据按顺序存储 → 等值查询 + 范围查询都快<br>
+  特性 2：叶子节点形成链表 → 范围扫描效率极高<br>
+  特性 3：树的高度很低（3-4 层）→ 查一行只需要 3-4 次磁盘 I/O
+</div>
+
+<p><strong>类比：</strong> 索引就像书的目录。要找"第 6 课"，你用目录定位到页码，翻一次就到。没有目录，你得从第一页翻到最后。</p>
+
+<h3>2. 单列索引的局限性</h3>
+
+<p>回到开头的 SQL。你有 <code>idx_project_id</code>，MySQL 用它找到 project_id=42 的 8000 条任务。然后呢？</p>
+
+<ul>
+  <li>剩下的条件是 <code>status IN (1,2)</code> 和 <code>created_at > '2026-05-01'</code>——索引里没有</li>
+  <li>还得按 <code>priority ASC, created_at DESC</code> 排序——索引里也没有</li>
+  <li>MySQL 只能把 8000 条全部读出来，在内存中逐条过滤 + 排序</li>
+</ul>
+
+<div class="bad">
+  <strong>问题本质：</strong> 单列索引只能覆盖 WHERE 中的一个条件。剩余条件 + 排序都变成了"全量内存操作"。
+</div>
+
+<h3>3. 联合索引（Composite Index）</h3>
+
+<p>这就是联合索引存在的意义——<strong>一个索引包含多列，让 WHERE、ORDER BY、GROUP BY 都在索引内完成。</strong></p>
+
+<pre class="sql"><span class="kw">CREATE INDEX</span> idx_project_status_created <span class="kw">ON</span> task (project_id, status, created_at);</pre>
+
+<p>现在 B+Tree 的数据组织变成了：</p>
+
+<div class="diagram">
+  先按 project_id 排序<br>
+  → project_id 相同，按 status 排序<br>
+  → status 相同，按 created_at 排序<br>
+  <br>
+  <span class="hl">查询 project_id=42 AND status IN(1,2) AND created_at>'2026-05-01'</span><br>
+  → 定位到 (42, 1, '2026-05-01') → 沿着叶子节点链表顺序扫描 → <span class="hl">全部命中！</span>
+</div>
+
+<h3>4. 最左前缀原则（Leftmost Prefix）</h3>
+
+<p>这是索引设计中最容易踩的坑。</p>
+
+<div class="callout">
+  <strong>核心规则：</strong> 联合索引 (A, B, C) 只有在查询条件包含 <strong>A</strong> 时才能被使用。查询条件从联合索引的最左列开始，必须连续匹配。
+</div>
+
+<table>
+  <tr><th>查询条件</th><th>能否用到索引 (A,B,C)？</th><th>说明</th></tr>
+  <tr><td>WHERE A=1 AND B=2 AND C=3</td><td>✅ 全部三列</td><td>完美匹配</td></tr>
+  <tr><td>WHERE A=1 AND B=2</td><td>✅ 前两列</td><td>前缀匹配</td></tr>
+  <tr><td>WHERE A=1 AND C=3</td><td>⚠️ 只用 A</td><td>跳过 B，C 无法使用</td></tr>
+  <tr><td>WHERE B=2 AND C=3</td><td>❌ 完全不用</td><td>缺少最左列 A</td></tr>
+  <tr><td>WHERE A>1 AND B=2</td><td>⚠️ 只用 A</td><td>范围列之后的列失效</td></tr>
+</table>
+
+<p><strong>记不住就一句话：</strong> 查询条件必须从索引第一列开始，连续使用，中间不能跳过，遇到范围查询就断。</p>
+
+<h3>5. 覆盖索引（Covering Index）</h3>
+
+<p>如果 SELECT 的所有列都在索引里，MySQL 不用回表（再查一次聚簇索引），直接返回结果：</p>
+
+<pre class="sql"><span class="cmt">-- idx: (project_id, status, created_at, priority, title)</span>
+<span class="kw">SELECT</span> title, status, priority, created_at
+<span class="kw">FROM</span> task
+<span class="kw">WHERE</span> project_id = <span class="num">42</span> <span class="kw">AND</span> status = <span class="num">1</span>;
+<span class="cmt">-- 所有需要的列都在索引里 → 覆盖索引，无需回表 ✨</span></pre>
+
+<p>EXPLAIN 结果中 <code>Extra: Using index</code> 就表示覆盖索引。</p>
+
+<h3>6. EXPLAIN：验证你的索引设计</h3>
+
+<p>索引设计出来不是猜的，是用 EXPLAIN 验证的。看几个关键字段：</p>
+
+<table>
+  <tr><th>字段</th><th>含义</th><th>好的信号</th><th>坏的信号</th></tr>
+  <tr><td>type</td><td>访问方式</td><td>const, eq_ref, ref, range</td><td>ALL（全表扫描）, index</td></tr>
+  <tr><td>key</td><td>使用的索引</td><td>你建的索引名</td><td>NULL</td></tr>
+  <tr><td>key_len</td><td>索引使用长度</td><td>越大越好</td><td>只有 8（只用了第一列）</td></tr>
+  <tr><td>rows</td><td>扫描行数（估算）</td><td>越小越好</td><td>接近总行数</td></tr>
+  <tr><td>Extra</td><td>额外信息</td><td>Using index</td><td>Using filesort, Using temporary</td></tr>
+</table>
+
+<div class="bad">
+  <strong>Using filesort:</strong> MySQL 在内存/磁盘中额外做排序。说明 ORDER BY 没走索引。
+</div>
+
+<div class="bad">
+  <strong>Using temporary:</strong> MySQL 建了临时表。说明 GROUP BY 或 DISTINCT 没走索引。
+</div>
+
+<hr>
+
+<h2>实战：优化你的任务系统</h2>
+
+<p>我们来分析你的 task 表会遇到的所有核心查询，并设计对应的索引。</p>
+
+<h3>查询 1：项目看板 — 按状态筛选任务</h3>
+
+<pre class="sql"><span class="kw">SELECT</span> id, title, status, priority, assignee_id, deadline
+<span class="kw">FROM</span> task
+<span class="kw">WHERE</span> project_id = ?
+  <span class="kw">AND</span> status = ?
+<span class="kw">ORDER BY</span> priority <span class="kw">ASC</span>, created_at <span class="kw">DESC</span>
+<span class="kw">LIMIT</span> <span class="num">20</span>;</pre>
+
+<div class="good">
+  <strong>最佳索引：</strong> <code>(project_id, status, priority)</code>
+  <br>
+  WHERE: project_id + status → 前两列精确匹配 → ref
+  <br>
+  ORDER BY: priority → 第三列 → 索引内排序，无需 filesort
+  <br>
+  <strong>注意：</strong> created_at DESC 是第二排序字段，放在索引里会导致 priority 排序被破坏。这种情况要么接受 filesort，要么把 priority+created_at 联合写在索引里（但 ORDER BY 方向要一致）。
+</div>
+
+<p><strong>更稳妥的方案：</strong> <code>(project_id, status, priority, created_at)</code></p>
+
+<p>但这不完美——ORDER BY priority ASC, created_at DESC，方向混了。MySQL 8.0+ 支持降序索引，但在此之前，混序 ORDER BY 一定会 filesort。</p>
+
+<p><strong>折中方案：</strong> 把优先级高的排前面，同一优先级按创建时间倒序。如果 ORDER BY 写成 priority DESC, created_at DESC——方向一致了：</p>
+
+<pre class="sql"><span class="kw">CREATE INDEX</span> idx_proj_status_pri_time
+    <span class="kw">ON</span> task (project_id, status, priority <span class="kw">DESC</span>, created_at <span class="kw">DESC</span>);  <span class="cmt">-- MySQL 8.0+</span></pre>
+
+<h3>查询 2：我的任务列表</h3>
+
+<pre class="sql"><span class="kw">SELECT</span> id, title, status, priority, deadline
+<span class="kw">FROM</span> task
+<span class="kw">WHERE</span> assignee_id = ?
+  <span class="kw">AND</span> status <span class="kw">IN</span> (<span class="num">1</span>, <span class="num">2</span>)
+<span class="kw">ORDER BY</span> deadline <span class="kw">ASC</span>
+<span class="kw">LIMIT</span> <span class="num">20</span>;</pre>
+
+<div class="good">
+  <strong>最佳索引：</strong> <code>(assignee_id, status, deadline)</code>
+</div>
+
+<p>这里的 status IN (1,2) 虽然是范围条件，但范围条件在联合索引中只会"阻断"后续的排序使用。不过 deadline 按索引顺序排，IN 之后的第一个范围值可以走排序。实际上这个查询 MySQL 可能会拆成两次 index range scan。</p>
+
+<p><strong>或者更简单有效的方案：</strong> <code>(assignee_id, deadline)</code> + 在应用层过滤 status。如果一个人只有几十个任务，应用层过滤成本极低。</p>
+
+<h3>查询 3：我创建的任务</h3>
+
+<pre class="sql"><span class="kw">SELECT</span> id, title, status, created_at
+<span class="kw">FROM</span> task
+<span class="kw">WHERE</span> creator_id = ?
+<span class="kw">ORDER BY</span> created_at <span class="kw">DESC</span>
+<span class="kw">LIMIT</span> <span class="num">10</span>;</pre>
+
+<div class="good">
+  <strong>最佳索引：</strong> <code>(creator_id, created_at)</code>
+  <br>
+  WHERE: creator_id 精确匹配 → ref
+  <br>
+  ORDER BY: created_at DESC → 索引内排序
+  <br>
+  <strong>结果：</strong> type=ref, Extra=Using index（如果 SELECT 都在索引里就是覆盖索引）
+</div>
+
+<h3>查询 4：搜索任务（模糊查询）</h3>
+
+<pre class="sql"><span class="kw">SELECT</span> id, title, status
+<span class="kw">FROM</span> task
+<span class="kw">WHERE</span> project_id = ?
+  <span class="kw">AND</span> title <span class="kw">LIKE</span> <span class="str">'%keyword%'</span>
+<span class="kw">LIMIT</span> <span class="num">20</span>;</pre>
+
+<div class="bad">
+  <strong>B+Tree 索引对 LIKE '%xxx%' 无效</strong> — 前后都有 %，无法利用 B+Tree 的有序性。
+</div>
+
+<div class="good">
+  <strong>解决方案：</strong>
+  <ol>
+    <li>MySQL 内置全文索引：<code>ALTER TABLE task ADD FULLTEXT INDEX ft_title (title);</code></li>
+    <li>Elasticsearch 等外部搜索引擎（数据量大的终极方案）</li>
+    <li>如果搜索场景不频繁，让 <code>project_id</code> 索引先缩小范围，再 LIKE 过滤剩下的少量数据也行</li>
+  </ol>
+</div>
+
+<hr>
+
+<h2>索引设计原则总结</h2>
+
+<table>
+  <tr><th>#</th><th>原则</th><th>说明</th></tr>
+  <tr><td>1</td><td>等值条件在前，范围条件在后</td><td>联合索引：(=条件, =条件, 范围条件, 排序列)</td></tr>
+  <tr><td>2</td><td>高选择性的列在前</td><td>选择性 = 不重复值 / 总行数。越接近 1 越好</td></tr>
+  <tr><td>3</td><td>ORDER BY 的列放入索引</td><td>避免 Using filesort</td></tr>
+  <tr><td>4</td><td>覆盖索引省回表</td><td>SELECT 的列放入索引末尾，Extra=Using index</td></tr>
+  <tr><td>5</td><td>不要凭感觉建索引</td><td>用 EXPLAIN 验证，上线后用慢查询日志迭代</td></tr>
+</table>
+
+<hr>
+
+<h2>常见的索引反模式</h2>
+
+<h3>反模式 1：给每个列单独建索引</h3>
+
+<pre class="sql"><span class="cmt">-- ❌ 5 个单列索引</span>
+<span class="kw">CREATE INDEX</span> idx_a <span class="kw">ON</span> task (project_id);
+<span class="kw">CREATE INDEX</span> idx_b <span class="kw">ON</span> task (status);
+<span class="kw">CREATE INDEX</span> idx_c <span class="kw">ON</span> task (assignee_id);
+<span class="kw">CREATE INDEX</span> idx_d <span class="kw">ON</span> task (priority);
+<span class="kw">CREATE INDEX</span> idx_e <span class="kw">ON</span> task (created_at);</pre>
+
+<p>问题：WHERE project_id=42 AND status=1 → MySQL 只会用其中一个索引（通常是选择性最高的），剩下的条件全在内存里过滤。而且 5 个索引意味着 INSERT 时要维护 5 棵 B+Tree。</p>
+
+<h3>反模式 2：联合索引建得和 SQL 一模一样</h3>
+
+<pre class="sql"><span class="cmt">-- ❌ 给每个 SQL 单独建一个索引</span>
+<span class="kw">INDEX</span> idx_q1 (project_id, status, priority)
+<span class="kw">INDEX</span> idx_q2 (project_id, status, created_at)
+<span class="kw">INDEX</span> idx_q3 (project_id, assignee_id, deadline)</pre>
+
+<p>如果 project_id 相同，idx_q1 和 idx_q2 的前缀完全一致。可以合并为 <code>(project_id, status, priority, created_at)</code> —— idx_q2 用前两列，idx_q1 用前三列。</p>
+
+<h3>反模式 3：给低选择性列建索引</h3>
+
+<p>status 只有 4 个值（1,2,3,4），单独建索引 → 50 万条数据，每个值约 12 万条，扫描范围太大。但它在联合索引里作为第二列就很有用。</p>
+
+<hr>
+
+<h2>练习</h2>
+
+<h3>练习 1：为 task 表设计联合索引</h3>
+
+<p>基于你第 5 课的 task 表，为以下 4 种核心查询设计最少的联合索引（尽量复用，减少索引总数）：</p>
+
+<pre class="sql"><span class="cmt">-- Q1: 项目看板</span>
+<span class="kw">SELECT</span> id, title, status, priority, assignee_id, deadline
+<span class="kw">FROM</span> task
+<span class="kw">WHERE</span> project_id = ? <span class="kw">AND</span> status = ?
+<span class="kw">ORDER BY</span> priority <span class="kw">ASC</span>
+<span class="kw">LIMIT</span> <span class="num">20</span>;
+
+<span class="cmt">-- Q2: 我的任务</span>
+<span class="kw">SELECT</span> id, title, status, priority, deadline
+<span class="kw">FROM</span> task
+<span class="kw">WHERE</span> assignee_id = ? <span class="kw">AND</span> status <span class="kw">IN</span> (<span class="num">1</span>,<span class="num">2</span>)
+<span class="kw">ORDER BY</span> deadline <span class="kw">ASC</span>
+<span class="kw">LIMIT</span> <span class="num">20</span>;
+
+<span class="cmt">-- Q3: 我创建的任务</span>
+<span class="kw">SELECT</span> id, title, status, created_at
+<span class="kw">FROM</span> task
+<span class="kw">WHERE</span> creator_id = ?
+<span class="kw">ORDER BY</span> created_at <span class="kw">DESC</span>
+<span class="kw">LIMIT</span> <span class="num">10</span>;
+
+<span class="cmt">-- Q4: 跨项目搜索（管理员功能）</span>
+<span class="kw">SELECT</span> id, title, project_id, status, priority
+<span class="kw">FROM</span> task
+<span class="kw">WHERE</span> status <span class="kw">IN</span> (<span class="num">1</span>,<span class="num">2</span>)
+<span class="kw">ORDER BY</span> created_at <span class="kw">DESC</span>
+<span class="kw">LIMIT</span> <span class="num">50</span>;</pre>
+
+<p><strong>要求：</strong> 写出你设计的索引（ALTER TABLE 语句），并解释每个索引覆盖了哪些查询。</p>
+
+<hr>
+
+<h3>练习 2：判断索引是否生效</h3>
+
+<p>假设 task 表有联合索引 <code>(project_id, status, priority, created_at)</code>。以下 SQL 能否使用这个索引？能用多少列？</p>
+
+<table>
+  <tr><th>#</th><th style="width:60%">SQL</th><th>是否使用</th><th>用了几列</th></tr>
+  <tr><td>a</td><td><code>WHERE project_id=1 AND status=1 ORDER BY priority</code></td><td></td><td></td></tr>
+  <tr><td>b</td><td><code>WHERE project_id=1 AND priority=0</code></td><td></td><td></td></tr>
+  <tr><td>c</td><td><code>WHERE status=1 AND priority=0</code></td><td></td><td></td></tr>
+  <tr><td>d</td><td><code>WHERE project_id>5 AND status=1</code></td><td></td><td></td></tr>
+  <tr><td>e</td><td><code>WHERE project_id=1 ORDER BY created_at</code></td><td></td><td></td></tr>
+  <tr><td>f</td><td><code>WHERE project_id=1 AND status IN (1,2) AND priority=0</code></td><td></td><td></td></tr>
+</table>
+
+<hr>
+
+<h3>练习 3：审查索引，删除冗余</h3>
+
+<p>同事给 task 表加了以下索引，找出冗余的并解释理由：</p>
+
+<pre class="sql"><span class="kw">CREATE INDEX</span> idx_a <span class="kw">ON</span> task (project_id, status);
+<span class="kw">CREATE INDEX</span> idx_b <span class="kw">ON</span> task (project_id, status, priority, created_at);
+<span class="kw">CREATE INDEX</span> idx_c <span class="kw">ON</span> task (project_id);
+<span class="kw">CREATE INDEX</span> idx_d <span class="kw">ON</span> task (assignee_id);
+<span class="kw">CREATE INDEX</span> idx_e <span class="kw">ON</span> task (creator_id, created_at);
+<span class="kw">CREATE INDEX</span> idx_f <span class="kw">ON</span> task (creator_id);</pre>
+
+<p>哪些索引可以安全删除？理由是什么？</p>
+
+</div>
+
+</body>
+</html>

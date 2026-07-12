@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>速查表：多对多关系</title>
+<link rel="stylesheet" href="../../assets/style.css">
+</head>
+<body>
+
+<div class="lesson-header">
+  <div class="lesson-number">速查表</div>
+  <h1 class="lesson-title">多对多关系 & 中间表</h1>
+  <div class="lesson-meta"><span>对应第 3 课</span></div>
+</div>
+
+<h2>中间表标准模板</h2>
+
+<pre><code>CREATE TABLE `task_assignee` (
+    `id`          BIGINT   NOT NULL AUTO_INCREMENT COMMENT '关联ID',
+    `task_id`     BIGINT   NOT NULL                COMMENT '任务ID',
+    `user_id`     BIGINT   NOT NULL                COMMENT '用户ID',
+    `assigned_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '分配时间',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_task_user` (`task_id`, `user_id`),  -- 防重复 + 正向查询
+    KEY `idx_user_id` (`user_id`)                       -- 反向查询
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='任务分配表';</code></pre>
+
+<h2>中间表设计检查清单</h2>
+
+<table>
+  <thead><tr><th>检查项</th><th>要求</th></tr></thead>
+  <tbody>
+    <tr><td>两个外键字段</td><td>NOT NULL，分别指向两张关联表</td></tr>
+    <tr><td>联合唯一索引</td><td>(外键1, 外键2)，防止重复关联</td></tr>
+    <tr><td>反向索引</td><td>给第二个外键单独建索引，支持反向查询</td></tr>
+    <tr><td>业务字段</td><td>描述"关联关系本身"的属性，不是被关联表的属性</td></tr>
+    <tr><td>命名有意义</td><td>关联有业务含义用动词命名，否则用表名拼接</td></tr>
+  </tbody>
+</table>
+
+<h2>关系类型决策树</h2>
+
+<pre><code>A的一个实例 ↔ B的多个实例？
+  ├─ 否 → B的一个实例 ↔ A的多个实例？
+  │        ├─ 否 → <strong>一对一</strong>：任一方加外键+UNIQUE
+  │        └─ 是 → <strong>多对一</strong>：A方加外键
+  └─ 是 → B的一个实例 ↔ A的多个实例？
+           ├─ 否 → <strong>一对多</strong>：B方加外键
+           └─ 是 → <strong>多对多</strong>：创建中间表</code></pre>
+
+<h2>三种关系的实现对比</h2>
+
+<table>
+  <thead><tr><th>关系</th><th>实现</th><th>示例</th></tr></thead>
+  <tbody>
+    <tr><td>一对一</td><td>任一方加外键 + UNIQUE</td><td>用户 ↔ 用户资料</td></tr>
+    <tr><td>一对多</td><td>"多"方加外键</td><td>部门 ↔ 用户</td></tr>
+    <tr><td>多对多</td><td>中间表</td><td>任务 ↔ 标签</td></tr>
+  </tbody>
+</table>
+
+<h2>常见反模式</h2>
+
+<table>
+  <thead><tr><th>反模式</th><th>问题</th></tr></thead>
+  <tbody>
+    <tr><td>逗号分隔存 ID 列表</td><td>无法用索引、无法保证完整性、长度有限</td></tr>
+    <tr><td>JSON 数组存关联 ID</td><td>查询困难、无法加外键约束、不利于统计</td></tr>
+    <tr><td>重复建两张中间表</td><td>数据冗余、维护两份数据的一致性</td></tr>
+    <tr><td>中间表缺联合唯一索引</td><td>可能出现重复关联</td></tr>
+    <tr><td>中间表缺反向索引</td><td>反向查询全表扫描</td></tr>
+  </tbody>
+</table>
+
+<div class="lesson-footer">
+  <p>← <a href="../../lessons/0003-many-to-many-junction-table.html">返回第 3 课</a></p>
+</div>
+
+</body>
+</html>

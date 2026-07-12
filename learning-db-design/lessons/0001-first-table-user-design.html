@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>第 1 课：第一张表 — 用户表的设计</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+
+<div class="lesson-header">
+  <div class="lesson-number">第 1 课</div>
+  <h1 class="lesson-title">第一张表：用户表的设计</h1>
+  <div class="lesson-meta">
+    <span>⏱ 预计 35 分钟</span>
+    <span>🎯 难度：入门</span>
+  </div>
+</div>
+
+<h2>从一个需求开始</h2>
+
+<div class="scenario">
+  <strong>真实场景：</strong>你要做一个企业内部的任务管理系统。产品经理说："首先得有用户，每个用户有账号、昵称、手机号、邮箱，还要能登录。"
+</div>
+
+<p>听上去很简单对吧？让我们一步步来设计。</p>
+
+<h2>第一步：识别实体</h2>
+
+<p>数据库设计的起点永远是<strong>识别实体</strong>。实体就是"一个独立存在的东西"，通常对应现实世界中的名词。</p>
+
+<p>上面这个需求里，实体非常明显：<strong>用户（User）</strong>。</p>
+
+<div class="callout tip">
+  <strong>核心原则：</strong>一张表 = 一个实体。当你犹豫"要不要新建一张表"时，先问自己：这是一个独立存在的东西，还是某个东西的属性？
+</div>
+
+<h2>第二步：决定字段</h2>
+
+<p>字段从哪里来？<strong>从需求中来，而不是从想象中来</strong>。这是初学者最容易犯的错误——一上来就想"用户表应该有什么"，然后塞进去一堆暂时用不到的字段。</p>
+
+<p>回到需求："每个用户有账号、昵称、手机号、邮箱，还要能登录"。拆解一下：</p>
+
+<table>
+  <thead>
+    <tr><th>需求描述</th><th>需要的字段</th><th>推理</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>每个用户</td><td><code>id</code></td><td>每个实体都需要一个唯一标识</td></tr>
+    <tr><td>有账号</td><td><code>username</code></td><td>登录用的账号名</td></tr>
+    <tr><td>有昵称</td><td><code>nickname</code></td><td>显示用的名字</td></tr>
+    <tr><td>有手机号</td><td><code>phone</code></td><td>手机号</td></tr>
+    <tr><td>有邮箱</td><td><code>email</code></td><td>邮箱地址</td></tr>
+    <tr><td>能登录</td><td><code>password_hash</code></td><td>密码（绝不能存明文！）</td></tr>
+  </tbody>
+</table>
+
+<div class="callout think">
+  <strong>思考题：</strong>需求里没有提到"注册时间"和"最后登录时间"，要不要加？
+</div>
+
+<p>这是一个需要权衡的问题。我的建议是：<strong>注册时间</strong>几乎总是需要加的——它几乎没有成本，但后续做数据分析、用户增长报表时非常有用。而<strong>最后登录时间</strong>如果需求没提，可以暂时不加。</p>
+
+<div class="callout">
+  <strong>YAGNI 原则：</strong>You Ain't Gonna Need It。不要预先添加"将来可能用到"的字段。字段多了会拖慢查询、增加存储、让表结构变得难以维护。宁可后期通过 DDL 加字段，也不要一开始就过度设计。
+</div>
+
+<h2>第三步：选择主键</h2>
+
+<p>每条记录必须有一个<strong>唯一标识</strong>，这就是主键。常见的选择有：</p>
+
+<table>
+  <thead>
+    <tr><th>方案</th><th>优点</th><th>缺点</th><th>适用场景</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>自增 ID<br><code>BIGINT AUTO_INCREMENT</code></td>
+      <td>简单、有序、占用小</td>
+      <td>分布式环境下会冲突</td>
+      <td>单机应用、内部系统</td>
+    </tr>
+    <tr>
+      <td>UUID<br><code>CHAR(36)</code></td>
+      <td>全局唯一、不暴露业务量</td>
+      <td>占用大、无序（索引性能差）</td>
+      <td>分布式系统</td>
+    </tr>
+    <tr>
+      <td>雪花 ID<br><code>BIGINT</code></td>
+      <td>全局唯一、有序、占用小</td>
+      <td>需要引入 ID 生成器</td>
+      <td>分布式系统（推荐）</td>
+    </tr>
+    <tr>
+      <td>业务主键<br>如手机号</td>
+      <td>自然、有意义</td>
+      <td>业务变了主键就要改</td>
+      <td>几乎不推荐</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="callout warn">
+  <strong>黄金法则：</strong>主键应该<strong>无业务含义</strong>。不要用手机号、身份证号、邮箱做主键。业务会变，主键不能变。
+</div>
+
+<p>我们的任务管理系统是内部系统，单机部署，选择<strong>自增 ID</strong>就够了。</p>
+
+<h2>第四步：字段约束</h2>
+
+<p>字段不是随便定义的，每个字段都应该加上合适的<strong>约束</strong>来保证数据质量：</p>
+
+<table>
+  <thead>
+    <tr><th>约束</th><th>含义</th><th>示例</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>NOT NULL</code></td><td>不能为空</td><td>username 必须有值</td></tr>
+    <tr><td><code>UNIQUE</code></td><td>值不能重复</td><td>username 不能和别人重名</td></tr>
+    <tr><td><code>DEFAULT</code></td><td>默认值</td><td>状态默认为 1（正常）</td></tr>
+    <tr><td><code>VARCHAR(N)</code></td><td>变长字符串，最大 N 个字符</td><td>昵称最长 50 字</td></tr>
+    <tr><td><code>COMMENT</code></td><td>字段注释</td><td>给后来的维护者看</td></tr>
+  </tbody>
+</table>
+
+<div class="callout">
+  <strong>COMMENT 不是可选项：</strong>你可能觉得自己写的表自己肯定记得住，但三个月后回来看，或者同事接手你的代码时，COMMENT 就是救命稻草。养成每个字段都加 COMMENT 的习惯。
+</div>
+
+<h2>完整的建表语句</h2>
+
+<pre><code>CREATE TABLE `user` (
+    `id`            BIGINT       NOT NULL AUTO_INCREMENT  COMMENT '用户ID',
+    `username`      VARCHAR(50)  NOT NULL                 COMMENT '登录账号',
+    `nickname`      VARCHAR(50)  NOT NULL                 COMMENT '显示昵称',
+    `phone`         VARCHAR(20)  NOT NULL DEFAULT ''      COMMENT '手机号',
+    `email`         VARCHAR(100) NOT NULL DEFAULT ''      COMMENT '邮箱',
+    `password_hash` VARCHAR(255) NOT NULL                 COMMENT '密码哈希值',
+    `status`        TINYINT      NOT NULL DEFAULT 1       COMMENT '状态：1-正常 2-禁用',
+    `created_at`    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    `updated_at`    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_username` (`username`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='用户表';</code></pre>
+
+<p>逐行解释几个你可能不太熟悉的选择：</p>
+
+<ul>
+  <li><strong>BIGINT 而不是 INT：</strong>INT 最大约 21 亿，BIGINT 约 922 亿亿。多几个字节的成本几乎为零，但将来不用为溢出操心。</li>
+  <li><strong>VARCHAR(255) 给密码：</strong>bcrypt 等哈希算法的输出长度固定约 60 字符，255 是安全余量。</li>
+  <li><strong>ENGINE=InnoDB：</strong>MySQL 默认引擎，支持事务、行级锁、外键。</li>
+  <li><strong>utf8mb4：</strong>MySQL 的 utf8 实际上是阉割版，不支持 emoji。utf8mb4 才是真正的 UTF-8。</li>
+  <li><strong>created_at / updated_at：</strong>这两个时间戳字段几乎是每张业务表的标准配置。</li>
+</ul>
+
+<div class="section-divider">练习时间</div>
+
+<h2>动手练习</h2>
+
+<div class="exercise">
+  <h3>练习 1：需求分析 → 表设计</h3>
+  <p>产品经理给了你一个新需求：</p>
+  <div class="task">
+    <p>"每个用户属于一个部门。部门有部门名称、部门编号（如 D001）、部门负责人。"</p>
+  </div>
+  <p>请完成以下任务（在纸上或脑中进行）：</p>
+  <ol>
+    <li>识别出几个实体？</li>
+    <li>每个实体需要哪些字段？</li>
+    <li>写出 CREATE TABLE 语句。</li>
+  </ol>
+</div>
+
+<div class="exercise">
+  <h3>练习 2：审查以下设计</h3>
+  <p>你同事写了这张用户表，请找出其中的问题：</p>
+  <div class="task">
+<pre><code>CREATE TABLE users (
+    id INT AUTO_INCREMENT,
+    name VARCHAR(100),
+    password VARCHAR(100),
+    phone INT,
+    PRIMARY KEY (id)
+);</code></pre>
+  </div>
+</div>
+
+<div class="callout tip">
+  <strong>提示：</strong>练习 2 至少能找出 5 个问题。试试看！
+</div>
+
+<h2>自查清单</h2>
+
+<p>学完这节课，你应该能回答以下问题：</p>
+
+<div class="quiz" id="q1">
+  <h3>问题 1：设计一张表时，字段从哪里来？</h3>
+  <div class="quiz-options">
+    <div class="quiz-option" data-answer="wrong">从其他系统的同类表中参考复制</div>
+    <div class="quiz-option" data-answer="wrong">把所有能想到的属性都加上，避免以后改表</div>
+    <div class="quiz-option" data-answer="correct">从业务需求中逐一分析得出</div>
+    <div class="quiz-option" data-answer="wrong">让产品经理列出所有字段</div>
+  </div>
+  <div class="quiz-feedback correct">✅ 正确！字段是需求的映射，不是想象的产物。YAGNI 原则：不要预先加"可能用到"的字段。</div>
+  <div class="quiz-feedback wrong">❌ 不是最佳答案。字段应该从需求分析中推导出来，遵循"需求里有什么就加什么"的原则。</div>
+</div>
+
+<div class="quiz" id="q2">
+  <h3>问题 2：以下哪种做法是正确的？</h3>
+  <div class="quiz-options">
+    <div class="quiz-option" data-answer="wrong">用手机号作为用户表的主键，因为手机号是唯一的</div>
+    <div class="quiz-option" data-answer="correct">用自增 ID 作为主键，手机号加 UNIQUE 约束</div>
+    <div class="quiz-option" data-answer="wrong">不用主键，用手机号+邮箱做联合唯一约束就行</div>
+    <div class="quiz-option" data-answer="wrong">用 UUID 字符串做主键，因为最通用</div>
+  </div>
+  <div class="quiz-feedback correct">✅ 正确！主键应无业务含义，自增 ID 简单可靠。手机号用 UNIQUE 约束保证不重复即可。</div>
+  <div class="quiz-feedback wrong">❌ 再想想。主键的核心原则是"无业务含义"，业务会变，主键不能变。</div>
+</div>
+
+<div class="quiz" id="q3">
+  <h3>问题 3：MySQL 中存储用户姓名，应该用什么字符集？</h3>
+  <div class="quiz-options">
+    <div class="quiz-option" data-answer="wrong">utf8 — MySQL 默认的 UTF-8 字符集</div>
+    <div class="quiz-option" data-answer="wrong">latin1 — 最通用的字符集</div>
+    <div class="quiz-option" data-answer="correct">utf8mb4 — 支持 emoji 的完整 UTF-8</div>
+    <div class="quiz-option" data-answer="wrong">gbk — 中文场景用中文编码</div>
+  </div>
+  <div class="quiz-feedback correct">✅ 正确！MySQL 的 utf8 只支持最多 3 字节的 UTF-8 字符，不支持 emoji（4字节）。utf8mb4 才是完整实现。</div>
+  <div class="quiz-feedback wrong">❌ 不对。MySQL 的 utf8 是阉割版（最多 3 字节），无法存储 emoji 等 4 字节字符。utf8mb4 才是正确的选择。</div>
+</div>
+
+<div class="section-divider">下一步</div>
+
+<h2>推荐阅读</h2>
+<ul>
+  <li>《Database Design for Mere Mortals》第 4-5 章：实体识别与字段定义</li>
+  <li>MySQL 官方文档：<a href="https://dev.mysql.com/doc/refman/8.0/en/data-types.html">Data Types</a> — 了解所有可用的字段类型</li>
+</ul>
+
+<h2>下节课预告</h2>
+<p>有了用户表和部门表，它们之间怎么关联？下节课我们将学习<strong>一对多关系</strong>——外键的奥秘，以及为什么你在实际项目中很少看到 FOREIGN KEY 约束。</p>
+
+<div class="lesson-footer">
+  <p><strong>💡 有任何疑问？</strong>直接在对话中向你的 AI 老师提问。比如："为什么密码用 VARCHAR(255) 而不是 CHAR(60)？"</p>
+  <p><strong>📝 完成练习后，</strong>把你的答案发给 AI 老师，获得反馈。</p>
+  <p>← <a href="../../MISSION.md">返回学习使命</a> | <a href="../reference/0001-user-table-cheatsheet.html">速查表：用户表设计</a></p>
+</div>
+
+<script>
+document.querySelectorAll('.quiz-option').forEach(opt => {
+  opt.addEventListener('click', function() {
+    const quiz = this.closest('.quiz');
+    // Reset
+    quiz.querySelectorAll('.quiz-option').forEach(o => {
+      o.classList.remove('selected', 'correct', 'wrong');
+    });
+    quiz.querySelectorAll('.quiz-feedback').forEach(f => f.classList.remove('show'));
+    // Set this one
+    this.classList.add('selected');
+    const answer = this.dataset.answer;
+    this.classList.add(answer);
+    const feedback = quiz.querySelector('.quiz-feedback.' + answer);
+    if (feedback) feedback.classList.add('show');
+  });
+});
+</script>
+
+</body>
+</html>

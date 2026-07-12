@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>速查表：用户表设计</title>
+<link rel="stylesheet" href="../../assets/style.css">
+</head>
+<body>
+
+<div class="lesson-header">
+  <div class="lesson-number">速查表</div>
+  <h1 class="lesson-title">用户表设计要点</h1>
+  <div class="lesson-meta"><span>对应第 1 课</span></div>
+</div>
+
+<h2>标准用户表模板</h2>
+
+<pre><code>CREATE TABLE `user` (
+    `id`            BIGINT       NOT NULL AUTO_INCREMENT  COMMENT '用户ID',
+    `username`      VARCHAR(50)  NOT NULL                 COMMENT '登录账号',
+    `nickname`      VARCHAR(50)  NOT NULL                 COMMENT '显示昵称',
+    `phone`         VARCHAR(20)  NOT NULL DEFAULT ''      COMMENT '手机号',
+    `email`         VARCHAR(100) NOT NULL DEFAULT ''      COMMENT '邮箱',
+    `password_hash` VARCHAR(255) NOT NULL                 COMMENT '密码哈希值',
+    `status`        TINYINT      NOT NULL DEFAULT 1       COMMENT '状态：1-正常 2-禁用',
+    `created_at`    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    `updated_at`    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_username` (`username`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='用户表';</code></pre>
+
+<h2>设计决策速查</h2>
+
+<table>
+  <thead><tr><th>决策点</th><th>推荐</th><th>原因</th></tr></thead>
+  <tbody>
+    <tr><td>主键类型</td><td>自增 BIGINT（单机）<br>雪花ID（分布式）</td><td>无业务含义，不可变</td></tr>
+    <tr><td>密码存储</td><td>bcrypt 哈希</td><td>绝不能存明文</td></tr>
+    <tr><td>字符集</td><td>utf8mb4</td><td>支持 emoji</td></tr>
+    <tr><td>引擎</td><td>InnoDB</td><td>支持事务、外键</td></tr>
+    <tr><td>时间字段</td><td>created_at + updated_at</td><td>每张业务表标配</td></tr>
+    <tr><td>软删除</td><td>status 字段</td><td>不用真的 DELETE</td></tr>
+  </tbody>
+</table>
+
+<h2>字段设计原则</h2>
+
+<ol>
+  <li><strong>从需求出发，不凭空想象</strong> — YAGNI 原则</li>
+  <li><strong>每个字段加 COMMENT</strong> — 三个月后的你会感谢现在的你</li>
+  <li><strong>主键无业务含义</strong> — 不用手机号/身份证号做主键</li>
+  <li><strong>加合适的约束</strong> — NOT NULL、UNIQUE、DEFAULT 保障数据质量</li>
+  <li><strong>选择正确的类型</strong> — 不用 VARCHAR 存数字，不用 INT 存时间</li>
+</ol>
+
+<h2>常见反模式</h2>
+
+<table>
+  <thead><tr><th>反模式</th><th>问题</th><th>正确做法</th></tr></thead>
+  <tbody>
+    <tr><td>明文存密码</td><td>数据泄露后果严重</td><td>bcrypt 哈希</td></tr>
+    <tr><td>用 INT 做主键</td><td>21亿上限可能不够</td><td>用 BIGINT</td></tr>
+    <tr><td>utf8 字符集</td><td>不支持 emoji</td><td>用 utf8mb4</td></tr>
+    <tr><td>缺少 COMMENT</td><td>维护困难</td><td>每个字段都加</td></tr>
+    <tr><td>用业务字段做主键</td><td>业务变了主键要变</td><td>无意义自增ID</td></tr>
+    <tr><td>手机号用 INT</td><td>溢出、丢前导0</td><td>VARCHAR(20)</td></tr>
+  </tbody>
+</table>
+
+<div class="lesson-footer">
+  <p>← <a href="../../lessons/0001-first-table-user-design.html">返回第 1 课</a></p>
+</div>
+
+</body>
+</html>

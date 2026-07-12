@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>第 4 课：范式与反范式 — 什么时候该拆表，什么时候该合并</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+
+<div class="lesson-header">
+  <div class="lesson-number">第 4 课</div>
+  <h1 class="lesson-title">范式与反范式：什么时候该拆表，什么时候该合并</h1>
+  <div class="lesson-meta">
+    <span>⏱ 预计 45 分钟</span>
+    <span>🎯 难度：进阶</span>
+    <span>📎 前置：<a href="0003-many-to-many-junction-table.html">第 3 课</a></span>
+  </div>
+</div>
+
+<div class="callout warn">
+  <strong>这是整个课程中最重要的转折点。</strong>前三课教你"怎么做"，这节课教你"为什么这样做"以及"什么时候可以不这样做"。
+</div>
+
+<h2>从一个充满问题的设计开始</h2>
+
+<p>假设同事设计了这样一张表来存储任务和它的创建人信息：</p>
+
+<pre><code>CREATE TABLE task (
+    id              BIGINT AUTO_INCREMENT,
+    title           VARCHAR(100),
+    creator_id      BIGINT,
+    creator_name    VARCHAR(50),    -- ⚠️
+    creator_phone   VARCHAR(20),    -- ⚠️
+    creator_dept_id BIGINT,         -- ⚠️
+    creator_dept    VARCHAR(50),    -- ⚠️
+    PRIMARY KEY (id)
+);
+
+-- 数据示例：
+-- | id | title | creator_id | creator_name | creator_phone | creator_dept_id | creator_dept |
+-- |  1 | 重构  | 100        | 张三         | 13800138000   | 10              | 研发部       |
+-- |  2 | 发布  | 100        | 张三         | 13800138000   | 10              | 研发部       |
+-- |  3 | 修Bug | 100        | 张三         | 13800138000   | 10              | 研发部       |
+-- |  4 | 写文档| 100        | 张三         | 13900139000   | 10              | 研发部       |  ← 张三换号了？</code></pre>
+
+<p>问题暴露了吗？第 4 行张三的手机号和前 3 行不一样——<strong>数据不一致</strong>。到底哪个才是张三的真实手机号？</p>
+
+<div class="callout">
+  <strong>这就是范式的出发点：</strong>消灭数据冗余，确保数据一致性。范式是一套规则，告诉我们如何组织数据才能避免这类问题。
+</div>
+
+<h2>第一范式（1NF）：字段不可再分</h2>
+
+<div class="scenario">
+  <strong>最简单的一条：</strong>每个字段的值必须是原子的，不能是数组、集合或可再分的子结构。
+</div>
+
+<pre><code>-- ❌ 违反 1NF：一个字段存多个值
+tag_ids VARCHAR(500) COMMENT '1,3,7,12'
+
+-- ❌ 违反 1NF：字段包含子结构
+address VARCHAR(200) COMMENT '广东省-深圳市-南山区-科技园'
+
+-- ✅ 符合 1NF
+tag_id BIGINT    -- 一个字段存一个值
+province VARCHAR(20), city VARCHAR(20), district VARCHAR(20)  -- 拆开</code></pre>
+
+<div class="callout tip">
+  <strong>第 3 课的逗号分隔 tag_ids 就是典型的违反 1NF。</strong>你现在知道为啥它是灾难了吧——不是经验之谈，而是它违反了数据库设计的第一条基本规则。
+</div>
+
+<h2>第二范式（2NF）：消除部分依赖</h2>
+
+<div class="scenario">
+  <strong>核心：</strong>非主键字段必须完全依赖于<strong>整个</strong>主键，不能只依赖于主键的一部分。这条规则主要影响<strong>联合主键</strong>的表。
+</div>
+
+<p>看这个订单明细表（联合主键：order_id + product_id）：</p>
+
+<pre><code>CREATE TABLE order_detail (
+    order_id    BIGINT,
+    product_id  BIGINT,
+    product_name VARCHAR(100),   -- ❌ 只依赖 product_id！
+    product_price DECIMAL(10,2), -- ❌ 只依赖 product_id！
+    quantity    INT,             -- ✅ 依赖整个主键（这个订单的这个商品买了几件）
+    PRIMARY KEY (order_id, product_id)
+);</code></pre>
+
+<p><code>product_name</code> 和 <code>product_price</code> 只依赖 <code>product_id</code>，不依赖 <code>order_id</code>。这会导致：如果商品改名，需要更新这张表的所有行。</p>
+
+<p><strong>修正方案：</strong>拆表。把只依赖 product_id 的字段放到独立的 product 表里：</p>
+
+<pre><code>-- ✅ 产品表（独立出来）
+CREATE TABLE product (
+    id    BIGINT PRIMARY KEY,
+    name  VARCHAR(100),
+    price DECIMAL(10,2)
+);
+
+-- ✅ 订单明细表（只保留真正依赖联合主键的字段）
+CREATE TABLE order_detail (
+    order_id   BIGINT,
+    product_id BIGINT,
+    quantity   INT,
+    PRIMARY KEY (order_id, product_id)
+);</code></pre>
+
+<h2>第三范式（3NF）：消除传递依赖</h2>
+
+<div class="scenario">
+  <strong>核心：</strong>非主键字段不能依赖于<strong>其他非主键字段</strong>。这是日常设计中最常违反的一条。
+</div>
+
+<p>回到开头的反例：</p>
+
+<pre><code>-- ❌ 违反 3NF
+CREATE TABLE task (
+    id              BIGINT PRIMARY KEY,
+    title           VARCHAR(100),
+    creator_id      BIGINT,       -- 非主键
+    creator_name    VARCHAR(50),  -- 依赖 creator_id，不直接依赖 id！
+    creator_dept_id BIGINT,
+    creator_dept    VARCHAR(50)   -- 依赖 creator_dept_id，不直接依赖 id！
+);</code></pre>
+
+<p>依赖链是这样的：</p>
+
+<pre><code>id → creator_id → creator_name（传递依赖！）
+id → creator_id → creator_dept_id → creator_dept（两级传递依赖！）</code></pre>
+
+<p>creator_name 实际上由 creator_id 决定，而不是由 task 的 id 决定。这就是<strong>传递依赖</strong>。</p>
+
+<p><strong>修正：</strong>去掉所有传递依赖的字段，通过 JOIN 获取：</p>
+
+<pre><code>-- ✅ 符合 3NF
+CREATE TABLE task (
+    id              BIGINT PRIMARY KEY,
+    title           VARCHAR(100),
+    creator_id      BIGINT NOT NULL COMMENT '创建人ID',
+    -- 不再有 creator_name、creator_phone、creator_dept
+    KEY idx_creator_id (creator_id)
+);</code></pre>
+
+<div class="callout">
+  <strong>一句话总结三种范式：</strong><br>
+  1NF → 字段不可拆（一个字段只存一个值）<br>
+  2NF → 消除部分依赖（联合主键时，非主键字段依赖整个主键）<br>
+  3NF → 消除传递依赖（非主键字段只依赖主键，不依赖其他非主键字段）
+</div>
+
+<h2>实战：任务管理系统的范式检查</h2>
+
+<p>我们来看看当前的 task 表是否符合范式：</p>
+
+<pre><code>CREATE TABLE `task` (
+    `id`             BIGINT PRIMARY KEY,
+    `title`          VARCHAR(50),
+    `description`    TEXT,
+    `level`          INT,
+    `deadline`       DATETIME,
+    `create_user_id` BIGINT,       -- 外键
+    `created_at`     DATETIME,
+    `updated_at`     DATETIME
+);</code></pre>
+
+<table>
+  <thead><tr><th>范式</th><th>检查</th><th>结果</th></tr></thead>
+  <tbody>
+    <tr><td>1NF</td><td>所有字段都是原子的？</td><td>✅ 通过</td></tr>
+    <tr><td>2NF</td><td>主键是单列，不存在部分依赖问题</td><td>✅ 自动通过</td></tr>
+    <tr><td>3NF</td><td>title、description、level 等依赖 create_user_id 吗？</td><td>✅ 不依赖，它们直接依赖 id</td></tr>
+  </tbody>
+</table>
+
+<p>task 表设计符合 3NF。你的直觉已经让你在做对的事，现在你知道了背后的原理。</p>
+
+<h2>范式不是银弹：反范式的必要性</h2>
+
+<div class="callout think">
+  <strong>关键问题：</strong>如果严格遵守 3NF，查询"每个任务及其创建人姓名"时，每次都要 JOIN user 表。如果这个查询每天执行 100 万次呢？
+</div>
+
+<p>这就是<strong>反范式（Denormalization）</strong>的用武之地——<strong>故意引入冗余数据，换取查询性能</strong>。</p>
+
+<h3>反范式经典案例</h3>
+
+<pre><code>-- 纯范式：每次查任务列表都要 JOIN
+SELECT t.*, u.nickname AS creator_name
+FROM task t
+LEFT JOIN user u ON t.create_user_id = u.id;
+
+-- 反范式：在 task 表冗余存一份 creator_name
+ALTER TABLE task ADD COLUMN creator_name VARCHAR(50) NOT NULL DEFAULT '' COMMENT '创建人姓名（冗余）';</code></pre>
+
+<p>冗余存一份 creator_name 的代价和收益：</p>
+
+<table>
+  <thead><tr><th></th><th>代价</th><th>收益</th></tr></thead>
+  <tbody>
+    <tr><td>存储</td><td>多了 50 字节/行</td><td>省掉一次 JOIN</td></tr>
+    <tr><td>写入</td><td>创建任务时多写一个字段</td><td>—</td></tr>
+    <tr><td>一致性</td><td>用户改名后历史数据不一致</td><td>历史数据保留当时的名字（可能是好事！）</td></tr>
+  </tbody>
+</table>
+
+<div class="callout tip">
+  <strong>creator_name 反范式其实很常见而且合理。</strong>因为"任务创建时创建人叫什么"本身就是一个业务事实——你将来查历史任务时，可能就想看到创建时的名字，而不是最新改过的名字。这时候冗余不是 bug，是 feature。
+</div>
+
+<h2>什么时候该反范式？决策框架</h2>
+
+<table>
+  <thead><tr><th>考虑因素</th><th>倾向范式</th><th>倾向反范式</th></tr></thead>
+  <tbody>
+    <tr><td>读/写比例</td><td>写多读少</td><td>读多写少</td></tr>
+    <tr><td>一致性要求</td><td>数据绝对不能不一致</td><td>可以容忍短暂不一致</td></tr>
+    <tr><td>字段变更频率</td><td>频繁变更</td><td>几乎不变</td></tr>
+    <tr><td>是否需要历史快照</td><td>需要最新值</td><td>需要当时的值</td></tr>
+    <tr><td>JOIN 成本</td><td>JOIN 的表小</td><td>JOIN 的表大或跨库</td></tr>
+  </tbody>
+</table>
+
+<h3>常见反范式场景</h3>
+
+<ol>
+  <li><strong>冗余创建人姓名：</strong>task 表存 creator_name，用于列表展示</li>
+  <li><strong>冗余部门名称：</strong>user 表存 department_name，省掉 JOIN</li>
+  <li><strong>统计计数字段：</strong>article 表存 comment_count，避免每次 COUNT</li>
+  <li><strong>快照数据：</strong>order 表存商品当时的名称和价格，而不是只存 product_id</li>
+</ol>
+
+<div class="callout warn">
+  <strong>反范式不是随意反的：</strong>每次反范式都是在"读性能"和"数据一致性"之间做权衡。你必须清楚知道自己在牺牲什么，换取什么。
+</div>
+
+<h2>范式 vs 反范式：实战对比</h2>
+
+<div class="scenario">
+  <strong>场景：</strong>订单表需要展示用户昵称。日查询量 10 万次，用户改名频率约每人每年 1 次。
+</div>
+
+<table>
+  <thead><tr><th></th><th>范式方案</th><th>反范式方案</th></tr></thead>
+  <tbody>
+    <tr><td>存储</td><td>只存 user_id</td><td>存 user_id + user_nickname</td></tr>
+    <tr><td>查询</td><td>JOIN user 表</td><td>直接读 user_nickname</td></tr>
+    <tr><td>用户改名</td><td>自动最新</td><td>需批量更新订单表</td></tr>
+    <tr><td>性能</td><td>多了 JOIN 开销</td><td>无 JOIN，更快</td></tr>
+  </tbody>
+</table>
+
+<p><strong>决策：</strong>读多写少（10 万次 vs 1 次/年），反范式更优。用户改名时后台异步更新订单表即可，那点延迟业务可接受。</p>
+
+<div class="section-divider">练习时间</div>
+
+<h2>动手练习</h2>
+
+<div class="exercise">
+  <h3>练习 1：范式识别</h3>
+  <p>判断以下设计违反了什么范式，并给出修正：</p>
+  <div class="task">
+    <ol type="a">
+      <li><code>CREATE TABLE article (tags VARCHAR(500) COMMENT '标签,逗号分隔');</code></li>
+      <li><code>CREATE TABLE score (student_id, course_id, course_name, score, PRIMARY KEY(student_id, course_id));</code> — course_name 只和 course_id 有关</li>
+      <li><code>CREATE TABLE employee (id PK, name, dept_id, dept_name);</code> — dept_name 由 dept_id 决定</li>
+    </ol>
+  </div>
+</div>
+
+<div class="exercise">
+  <h3>练习 2：反范式决策</h3>
+  <p>以下三个场景，你选择范式还是反范式？说明理由：</p>
+  <div class="task">
+    <ol type="a">
+      <li>任务管理系统的任务列表页（每天访问 5000 次），需要展示创建人姓名和部门名称</li>
+      <li>订单表需要展示收货地址。用户修改收货地址后，历史订单显示新地址还是旧地址？</li>
+      <li>文章表需要展示评论数。评论变动频繁（每天新增 1000 条），文章详情页日访问 10 万次</li>
+    </ol>
+  </div>
+</div>
+
+<div class="exercise">
+  <h3>练习 3：设计优化</h3>
+  <p>你现在是团队的数据库设计评审。同事设计了下表，请优化：</p>
+  <div class="task">
+<pre><code>CREATE TABLE project (
+    id              BIGINT AUTO_INCREMENT,
+    name            VARCHAR(100),
+    manager_id      BIGINT,
+    manager_name    VARCHAR(50),
+    manager_dept_id BIGINT,
+    manager_dept    VARCHAR(50),
+    member_ids      VARCHAR(500) COMMENT '参与人ID，逗号分隔',
+    member_count    INT DEFAULT 0,
+    created_at      DATETIME,
+    PRIMARY KEY (id)
+);</code></pre>
+  </div>
+  <p>至少找出 4 个问题，并给出优化后的设计。</p>
+</div>
+
+<h2>自查清单</h2>
+
+<div class="quiz" id="q1">
+  <h3>问题 1：第三范式（3NF）的核心要求是什么？</h3>
+  <div class="quiz-options">
+    <div class="quiz-option" data-answer="wrong">每个字段的值必须是原子的，不可再分</div>
+    <div class="quiz-option" data-answer="wrong">非主键字段必须完全依赖于整个主键</div>
+    <div class="quiz-option" data-answer="correct">非主键字段不能依赖于其他非主键字段（消除传递依赖）</div>
+    <div class="quiz-option" data-answer="wrong">主键必须是单一字段，不能用联合主键</div>
+  </div>
+  <div class="quiz-feedback correct">✅ 正确！3NF 消除传递依赖：非主键字段只能依赖主键，不能通过其他非主键字段间接依赖。</div>
+  <div class="quiz-feedback wrong">❌ 再想想。原子性是 1NF，完全依赖主键是 2NF。3NF 解决的是传递依赖问题。</div>
+</div>
+
+<div class="quiz" id="q2">
+  <h3>问题 2：以下哪种情况适合反范式（引入冗余）？</h3>
+  <div class="quiz-options">
+    <div class="quiz-option" data-answer="wrong">数据变更非常频繁，需要保证强一致性</div>
+    <div class="quiz-option" data-answer="correct">读多写少，高频查询需要 JOIN 大表，性能是瓶颈</div>
+    <div class="quiz-option" data-answer="wrong">所有场景都应该严格遵守范式</div>
+    <div class="quiz-option" data-answer="wrong">表的数据量很小，JOIN 成本可以忽略</div>
+  </div>
+  <div class="quiz-feedback correct">✅ 正确！读多写少 + 高频查询 + JOIN 成本高 = 反范式的典型场景。</div>
+  <div class="quiz-feedback wrong">❌ 反范式的典型场景是读多写少 + 高频 JOIN 成为性能瓶颈。写多读少应严守范式。</div>
+</div>
+
+<div class="quiz" id="q3">
+  <h3>问题 3：订单表冗余存商品名称和价格，这是什么决策？</h3>
+  <div class="quiz-options">
+    <div class="quiz-option" data-answer="wrong">错误的范式违反，应该只存 product_id 然后 JOIN</div>
+    <div class="quiz-option" data-answer="wrong">多此一举，商品改名后历史订单显示错误数据</div>
+    <div class="quiz-option" data-answer="correct">合理的反范式，保留了订单创建时的商品快照</div>
+    <div class="quiz-option" data-answer="wrong">应该存 JSON 格式而不是单独字段</div>
+  </div>
+  <div class="quiz-feedback correct">✅ 正确！订单是法律凭证，必须记录下单当时的商品信息。即使商品后来改名涨价，订单上的信息也不能变。冗余在这里是业务需求，不是坏设计。</div>
+  <div class="quiz-feedback wrong">❌ 订单是商业凭证，必须记录下单当时的商品信息。这不是冗余，是快照——法律和业务上都需要它。</div>
+</div>
+
+<div class="section-divider">课程总结</div>
+
+<h2>范式设计原则（牢记）</h2>
+
+<pre><code>默认遵循 3NF → 遇到性能瓶颈 → 分析读写比 → 针对性反范式
+                     ↓
+              不是一开始就反！</code></pre>
+
+<p><strong>先范式，后反范式。先设计正确，再优化性能。</strong></p>
+
+<h2>下节课预告</h2>
+<p>前三节课我们设计了 5 张表（user、department、task、task_assignee、task_tag_rel），加上范式的理解，现在可以做一个完整的实战了。下节课：<strong>任务管理系统 — 完整数据库设计实战</strong>，你将独立完成从需求到完整 ER 图的全流程。</p>
+
+<div class="lesson-footer">
+  <p><strong>💡 有疑问？</strong>直接问你的 AI 老师。比如："BCNF 和 4NF 需要了解吗？" 或者 "订单表反范式到底冗余哪些字段？"</p>
+  <p><strong>📝 完成练习后</strong>发给我，获取反馈。</p>
+  <p>← <a href="0003-many-to-many-junction-table.html">第 3 课</a> | <a href="../reference/0004-normalization-cheatsheet.html">速查表</a></p>
+</div>
+
+<script>
+document.querySelectorAll('.quiz-option').forEach(opt => {
+  opt.addEventListener('click', function() {
+    const quiz = this.closest('.quiz');
+    quiz.querySelectorAll('.quiz-option').forEach(o => {
+      o.classList.remove('selected', 'correct', 'wrong');
+    });
+    quiz.querySelectorAll('.quiz-feedback').forEach(f => f.classList.remove('show'));
+    this.classList.add('selected');
+    const answer = this.dataset.answer;
+    this.classList.add(answer);
+    const feedback = quiz.querySelector('.quiz-feedback.' + answer);
+    if (feedback) feedback.classList.add('show');
+  });
+});
+</script>
+
+</body>
+</html>

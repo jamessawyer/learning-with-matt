@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>第 2 课：一对多关系 — 外键的真相</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+
+<div class="lesson-header">
+  <div class="lesson-number">第 2 课</div>
+  <h1 class="lesson-title">一对多关系：外键的真相</h1>
+  <div class="lesson-meta">
+    <span>⏱ 预计 40 分钟</span>
+    <span>🎯 难度：入门</span>
+    <span>📎 前置：<a href="0001-first-table-user-design.html">第 1 课</a></span>
+  </div>
+</div>
+
+<h2>上节课留下的问题</h2>
+
+<p>在第 1 课的练习中，你设计了部门表，里面有一个 <code>manager_id</code> 字段。这个字段存的是用户表的 ID——这就是<strong>表与表之间最基础的关系</strong>。</p>
+
+<div class="scenario">
+  <strong>真实场景继续：</strong>产品经理说："每个用户属于一个部门，每个部门可以有多个用户。部门可以没有用户（刚创建的部门），但用户必须属于一个部门。"
+</div>
+
+<p>这个需求描述的就是<strong>一对多关系</strong>：一个部门有多个用户，一个用户只属于一个部门。</p>
+
+<h2>一对多的本质</h2>
+
+<p>一对多关系在数据库中的实现极其简单，只需要一个动作：</p>
+
+<div class="callout">
+  <strong>核心规则：在"多"的那一方，加一个字段存"一"的那一方的主键。</strong>
+</div>
+
+<p>谁是"多"？用户。一个部门有多个用户。所以：</p>
+
+<pre><code>-- 在 user 表中加一个字段
+ALTER TABLE `user` ADD COLUMN `department_id` BIGINT NOT NULL COMMENT '所属部门ID';</code></pre>
+
+<p>一张图胜过千言万语：</p>
+
+<pre><code>┌─────────────────────┐          ┌─────────────────────┐
+│     department      │          │        user          │
+├─────────────────────┤          ├─────────────────────┤
+│ id (PK)             │◄─────────│ department_id (FK)  │
+│ name                │  一对多   │ username            │
+│ serial_number       │          │ nickname            │
+│ manager_id          │          │ ...                 │
+└─────────────────────┘          └─────────────────────┘</code></pre>
+
+<p>箭头从 <code>user.department_id</code> 指向 <code>department.id</code>。这就是外键关系的本质：<strong>user 表通过 department_id 字段"引用"了 department 表的 id</strong>。</p>
+
+<h2>外键约束：加还是不加？</h2>
+
+<p>这是数据库设计中最经典的争论之一。有两种做法：</p>
+
+<table>
+  <thead>
+    <tr><th>方式</th><th>做法</th><th>效果</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>物理外键</strong></td>
+      <td><code>FOREIGN KEY (department_id) REFERENCES department(id)</code></td>
+      <td>数据库强制保证引用完整性</td>
+    </tr>
+    <tr>
+      <td><strong>逻辑外键</strong></td>
+      <td>只在字段上存 ID，不加 FOREIGN KEY 约束</td>
+      <td>应用层保证引用完整性</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3>物理外键的优点</h3>
+<ul>
+  <li>删除部门时，如果还有用户属于它，数据库会报错——防止数据不一致</li>
+  <li>级联操作：<code>ON DELETE CASCADE</code> 可以让删除部门时自动删除关联用户</li>
+  <li>数据库工具能自动画出 ER 图</li>
+</ul>
+
+<h3>物理外键的缺点（为什么很多公司不用）</h3>
+<ul>
+  <li><strong>性能开销：</strong>每次插入/更新用户时，数据库都要检查 department_id 是否真实存在</li>
+  <li><strong>锁竞争：</strong>外键检查会持有父表的共享锁，高并发下可能成为瓶颈</li>
+  <li><strong>分库分表不兼容：</strong>跨库跨表的外键约束无法生效</li>
+  <li><strong>运维噩梦：</strong>数据迁移、批量导入时外键检查会严重拖慢速度</li>
+  <li><strong>级联删除是双刃剑：</strong><code>ON DELETE CASCADE</code> 可能误删大量数据</li>
+</ul>
+
+<div class="callout warn">
+  <strong>行业现状：</strong>阿里巴巴 Java 开发手册明确规定——<strong>不得使用外键与级联，一切外键概念必须在应用层解决</strong>。国内互联网公司普遍采用逻辑外键。
+</div>
+
+<div class="callout think">
+  <strong>但不绝对：</strong>如果你的系统是内部管理系统、并发量不高、对数据一致性要求极高，物理外键是个好选择。关键是根据场景做决策，而不是死记规则。
+</div>
+
+<h2>实战：用户表加入部门关联</h2>
+
+<p>采用<strong>逻辑外键</strong>方式，更新我们的 user 表：</p>
+
+<pre><code>CREATE TABLE `user` (
+    `id`            BIGINT       NOT NULL AUTO_INCREMENT  COMMENT '用户ID',
+    `username`      VARCHAR(50)  NOT NULL                 COMMENT '登录账号',
+    `nickname`      VARCHAR(50)  NOT NULL                 COMMENT '显示昵称',
+    `phone`         VARCHAR(20)  NOT NULL DEFAULT ''      COMMENT '手机号',
+    `email`         VARCHAR(100) NOT NULL DEFAULT ''      COMMENT '邮箱',
+    `password_hash` VARCHAR(255) NOT NULL                 COMMENT '密码哈希值',
+    `department_id` BIGINT       NOT NULL                 COMMENT '所属部门ID',
+    `status`        TINYINT      NOT NULL DEFAULT 1       COMMENT '状态：1-正常 2-禁用',
+    `created_at`    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    `updated_at`    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_username` (`username`),
+    KEY `idx_department_id` (`department_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='用户表';</code></pre>
+
+<p>注意新增了两个东西：</p>
+
+<ol>
+  <li><code>department_id BIGINT NOT NULL</code> — 外键字段本身</li>
+  <li><code>KEY idx_department_id (department_id)</code> — <strong>索引！</strong></li>
+</ol>
+
+<div class="callout tip">
+  <strong>黄金法则：外键字段必须加索引。</strong>不加索引的话，"查询某个部门下的所有用户"会变成全表扫描。加了索引就是 O(log n) 的快速查找。
+</div>
+
+<h2>NOT NULL 还是可空？</h2>
+
+<p>注意我把 <code>department_id</code> 设为了 <code>NOT NULL</code>。为什么？因为产品经理说了"用户必须属于一个部门"。</p>
+
+<p>如果产品经理说的是"用户可以不归属任何部门"，那就应该是：</p>
+
+<pre><code>`department_id` BIGINT DEFAULT NULL COMMENT '所属部门ID，NULL表示未分配部门'</code></pre>
+
+<div class="callout">
+  <strong>约束即需求：</strong>NOT NULL 不是随便加的。它是业务规则的数据库层体现。用户必须属于部门 → NOT NULL；用户可以不归属部门 → DEFAULT NULL。数据库的约束应该和业务规则一一对应。
+</div>
+
+<h2>常见的一对多场景识别</h2>
+
+<p>学会识别一对多关系，是数据库设计的核心能力。看看这些需求描述，能不能一眼识别：</p>
+
+<table>
+  <thead><tr><th>需求描述</th><th>"一"方</th><th>"多"方</th></tr></thead>
+  <tbody>
+    <tr><td>"每个订单包含多个商品"</td><td>订单</td><td>订单商品</td></tr>
+    <tr><td>"每篇文章有多个评论"</td><td>文章</td><td>评论</td></tr>
+    <tr><td>"每个分类下有多个商品"</td><td>分类</td><td>商品</td></tr>
+    <tr><td>"每个部门有多个员工"</td><td>部门</td><td>员工</td></tr>
+  </tbody>
+</table>
+
+<p>规律很明显：只要需求里有 <strong>"每个 X 有多个 Y"</strong> 或 <strong>"Y 属于某个 X"</strong> 的表述，就是一对多。</p>
+
+<div class="section-divider">练习时间</div>
+
+<h2>动手练习</h2>
+
+<div class="exercise">
+  <h3>练习 1：任务表设计</h3>
+  <p>产品经理说：</p>
+  <div class="task">
+    <p>"每个用户可以创建多个任务。任务有标题、详细描述、优先级（高/中/低）、截止日期。创建任务时自动记录创建人和创建时间。"</p>
+  </div>
+  <p>请写出 <code>task</code> 表的 CREATE TABLE 语句。</p>
+</div>
+
+<div class="exercise">
+  <h3>练习 2：关系判断</h3>
+  <p>判断以下关系分别属于"一对多"、"多对一"还是"一对一"：</p>
+  <div class="task">
+    <ol type="a">
+      <li>用户 ←→ 部门（一个部门有多个用户）</li>
+      <li>用户 ←→ 身份证号（一个用户只有一个身份证号）</li>
+      <li>文章 ←→ 标签（一篇文章可以有多个标签）</li>
+      <li>订单 ←→ 收货地址（一个订单只有一个收货地址）</li>
+    </ol>
+  </div>
+</div>
+
+<div class="exercise">
+  <h3>练习 3：设计评审</h3>
+  <p>同事设计了如下任务表，请找出问题：</p>
+  <div class="task">
+<pre><code>CREATE TABLE task (
+    id BIGINT AUTO_INCREMENT,
+    title VARCHAR(100),
+    content TEXT,
+    creator_name VARCHAR(50),
+    department_name VARCHAR(50),
+    PRIMARY KEY (id)
+);</code></pre>
+  </div>
+</div>
+
+<h2>自查清单</h2>
+
+<div class="quiz" id="q1">
+  <h3>问题 1：一对多关系在数据库中如何实现？</h3>
+  <div class="quiz-options">
+    <div class="quiz-option" data-answer="wrong">创建一张新的关联表，存放两边的 ID</div>
+    <div class="quiz-option" data-answer="correct">在"多"的那方加一个字段，存"一"那方的主键</div>
+    <div class="quiz-option" data-answer="wrong">在"一"的那方加一个字段，存"多"那方的主键列表</div>
+    <div class="quiz-option" data-answer="wrong">用逗号分隔的字符串存所有关联 ID</div>
+  </div>
+  <div class="quiz-feedback correct">✅ 正确！一对多 = 多在"多"方加外键字段。比如 user 表加 department_id。</div>
+  <div class="quiz-feedback wrong">❌ 不对。一对多关系通过"多"方加外键字段实现。创建关联表是"多对多"的做法。</div>
+</div>
+
+<div class="quiz" id="q2">
+  <h3>问题 2：外键字段必须做什么？</h3>
+  <div class="quiz-options">
+    <div class="quiz-option" data-answer="wrong">必须加 FOREIGN KEY 约束</div>
+    <div class="quiz-option" data-answer="correct">必须加索引</div>
+    <div class="quiz-option" data-answer="wrong">必须设为主键的一部分</div>
+    <div class="quiz-option" data-answer="wrong">必须加 UNIQUE 约束</div>
+  </div>
+  <div class="quiz-feedback correct">✅ 正确！外键字段不加索引的话，关联查询会全表扫描。索引是必须的，FOREIGN KEY 约束则视场景而定。</div>
+  <div class="quiz-feedback wrong">❌ 再想想。FOREIGN KEY 约束是可选的（很多公司不用），但索引是必须的——否则关联查询性能极差。</div>
+</div>
+
+<div class="quiz" id="q3">
+  <h3>问题 3：阿里规范为什么禁止使用外键？</h3>
+  <div class="quiz-options">
+    <div class="quiz-option" data-answer="wrong">外键功能有 bug，容易导致数据丢失</div>
+    <div class="quiz-option" data-answer="wrong">外键会让 SQL 语句变复杂</div>
+    <div class="quiz-option" data-answer="correct">外键带来性能开销、锁竞争，且分库分表不兼容</div>
+    <div class="quiz-option" data-answer="wrong">MySQL 根本不支持外键</div>
+  </div>
+  <div class="quiz-feedback correct">✅ 正确！每次写操作都要检查引用完整性，高并发下锁竞争严重；分库分表后外键直接失效。</div>
+  <div class="quiz-feedback wrong">❌ 不对。MySQL InnoDB 引擎支持外键，功能也没 bug。问题在于性能、锁和分布式兼容性。</div>
+</div>
+
+<div class="section-divider">下一步</div>
+
+<h2>推荐阅读</h2>
+<ul>
+  <li>《Database Design for Mere Mortals》第 7 章：建立表关系</li>
+  <li><a href="https://dev.mysql.com/doc/refman/8.0/en/create-table-foreign-keys.html">MySQL 官方文档：FOREIGN KEY Constraints</a></li>
+  <li><a href="https://github.com/alibaba/p3c">阿里巴巴 Java 开发手册</a> — ORM 映射规约部分</li>
+</ul>
+
+<h2>下节课预告</h2>
+<p>任务表设计了，但是一个任务可以分配给多个人协作完成，一个人也可以参与多个任务。一对多不够用了！下节课学习<strong>多对多关系</strong>——中间表的设计艺术。</p>
+
+<div class="lesson-footer">
+  <p><strong>💡 有疑问？</strong>直接问你的 AI 老师。比如："物理外键真的会慢很多吗？能不能举个例子？"</p>
+  <p><strong>📝 完成练习后</strong>发给我，获取反馈。</p>
+  <p>← <a href="0001-first-table-user-design.html">第 1 课</a> | <a href="../reference/0002-one-to-many-cheatsheet.html">速查表</a></p>
+</div>
+
+<script>
+document.querySelectorAll('.quiz-option').forEach(opt => {
+  opt.addEventListener('click', function() {
+    const quiz = this.closest('.quiz');
+    quiz.querySelectorAll('.quiz-option').forEach(o => {
+      o.classList.remove('selected', 'correct', 'wrong');
+    });
+    quiz.querySelectorAll('.quiz-feedback').forEach(f => f.classList.remove('show'));
+    this.classList.add('selected');
+    const answer = this.dataset.answer;
+    this.classList.add(answer);
+    const feedback = quiz.querySelector('.quiz-feedback.' + answer);
+    if (feedback) feedback.classList.add('show');
+  });
+});
+</script>
+
+</body>
+</html>

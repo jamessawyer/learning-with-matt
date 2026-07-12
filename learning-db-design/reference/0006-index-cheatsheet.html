@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>速查表：索引设计与 EXPLAIN</title>
+<link rel="stylesheet" href="../assets/style.css">
+<style>
+.cheat-section { margin: 20px 0; }
+.cheat-section h3 { background: #3498db; color: #fff; padding: 8px 14px; margin: 20px 0 10px; border-radius: 4px; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; margin: 10px 0; }
+th { background: #f0f4f8; padding: 6px 10px; border: 1px solid #ddd; text-align: left; }
+td { padding: 6px 10px; border: 1px solid #ddd; }
+tr:nth-child(even) { background: #fafbfc; }
+code { background: #f0f0f0; padding: 1px 5px; border-radius: 3px; font-size: 12px; }
+.bad { border-left: 4px solid #e74c3c; background: #fff0ef; padding: 10px 14px; margin: 10px 0; border-radius: 4px; }
+.good { border-left: 4px solid #27ae60; background: #eafaf1; padding: 10px 14px; margin: 10px 0; border-radius: 4px; }
+.warn { border-left: 4px solid #f39c12; background: #fff8e6; padding: 10px 14px; margin: 10px 0; border-radius: 4px; }
+pre.code-block { background: #1a1a2e; color: #e0e0e0; padding: 12px 16px; border-radius: 6px; font-size: 13px; line-height: 1.6; overflow-x: auto; }
+pre.code-block .kw { color: #66d9ef; }
+pre.code-block .cmt { color: #888; }
+pre.code-block .fn { color: #a6e22e; }
+</style>
+</head>
+<body>
+
+<div class="lesson-container">
+
+<h1>速查表：索引设计与 EXPLAIN</h1>
+
+<div class="meta"><span>第 6 课配套参考</span></div>
+
+<div class="cheat-section">
+<h3>一、索引类型速查</h3>
+<table>
+  <tr><th>类型</th><th>语法</th><th>用途</th><th>场景</th></tr>
+  <tr><td>主键索引</td><td><code>PRIMARY KEY (id)</code></td><td>聚簇索引，数据按此排序</td><td>每表必有一个</td></tr>
+  <tr><td>唯一索引</td><td><code>UNIQUE KEY uk_name (name)</code></td><td>保证唯一性 + 加速查询</td><td>唯一字段（用户名）</td></tr>
+  <tr><td>普通索引</td><td><code>KEY idx_col (col)</code></td><td>加速查询</td><td>外键/高频查询字段</td></tr>
+  <tr><td>联合索引</td><td><code>KEY idx_ab (a, b)</code></td><td>多条件查询 + 排序</td><td>WHERE a=? AND b=?</td></tr>
+  <tr><td>前缀索引</td><td><code>KEY idx_prefix (col(10))</code></td><td>长字符串前缀匹配</td><td>长 VARCHAR/TEXT</td></tr>
+  <tr><td>全文索引</td><td><code>FULLTEXT KEY ft_title (title)</code></td><td>全文搜索</td><td>LIKE '%xx%' 替代</td></tr>
+</table>
+</div>
+
+<div class="cheat-section">
+<h3>二、最左前缀原则速查表</h3>
+<p>联合索引 <code>(A, B, C)</code>，以下 SQL 能用到几列：</p>
+<table>
+  <tr><th style="width:35%">WHERE 条件</th><th>用到列</th><th>说明</th></tr>
+  <tr><td>A=1 AND B=2 AND C=3</td><td>A, B, C</td><td>✅ 全匹配</td></tr>
+  <tr><td>A=1 AND C=3</td><td>A</td><td>⚠️ 跳过B，C 无法用</td></tr>
+  <tr><td>B=2 AND C=3</td><td>无</td><td>❌ 缺最左列 A</td></tr>
+  <tr><td>A=1 AND B>2 AND C=3</td><td>A, B</td><td>⚠️ 范围后 C 失效</td></tr>
+  <tr><td>A=1 AND B IN (2,3) AND C=4</td><td>A, B(部分), C(部分)</td><td>⚠️ IN = 多个等值，C 可能用上</td></tr>
+  <tr><td>A=1 ORDER BY B</td><td>A, B(排序)</td><td>✅ 索引内排序</td></tr>
+  <tr><td>A=1 ORDER BY C</td><td>A</td><td>⚠️ 跳过B，filesort</td></tr>
+  <tr><td>A>1 ORDER BY A,B</td><td>A(范围)</td><td>⚠️ 范围后无法用索引排序</td></tr>
+</table>
+</div>
+
+<div class="cheat-section">
+<h3>三、EXPLAIN 关键字段速查</h3>
+<table>
+  <tr><th>字段</th><th>值</th><th>含义</th><th>评价</th></tr>
+  <tr><td rowspan="6">type</td><td>const</td><td>主键/唯一索引等值查询</td><td>🟢 最快</td></tr>
+  <tr><td>eq_ref</td><td>JOIN 时用主键/唯一索引</td><td>🟢 很好</td></tr>
+  <tr><td>ref</td><td>普通索引等值查询</td><td>🟢 好</td></tr>
+  <tr><td>range</td><td>索引范围扫描</td><td>🟡 可接受</td></tr>
+  <tr><td>index</td><td>全索引扫描</td><td>🔴 通常很慢</td></tr>
+  <tr><td>ALL</td><td>全表扫描</td><td>🔴 慢！需优化</td></tr>
+  <tr><td rowspan="2">Extra</td><td>Using index</td><td>覆盖索引，无需回表</td><td>🟢 优秀</td></tr>
+  <tr><td>Using filesort</td><td>额外排序操作</td><td>🔴 需优化</td></tr>
+</table>
+</div>
+
+<div class="cheat-section">
+<h3>四、索引设计决策流程</h3>
+<pre class="code-block">
+拿到一个 SQL
+    │
+    ├─ WHERE 有多个条件？
+    │   └─ 是 → 考虑联合索引，等值在前范围在后
+    │
+    ├─ 有 ORDER BY？
+    │   └─ 是 → 排序列放入联合索引末尾
+    │
+    ├─ 有 GROUP BY？
+    │   └─ 是 → 分组列放入 WHERE 条件之后
+    │
+    ├─ SELECT 列少？
+    │   └─ 是 → 考虑放入索引尾部实现覆盖索引
+    │
+    └─ 用 EXPLAIN 验证，看到 ALL/index/filesort 就改</pre>
+</div>
+
+<div class="cheat-section">
+<h3>五、索引维护命令</h3>
+<table>
+  <tr><th>操作</th><th>SQL</th></tr>
+  <tr><td>查看表索引</td><td><code>SHOW INDEX FROM task;</code></td></tr>
+  <tr><td>添加索引</td><td><code>ALTER TABLE task ADD INDEX idx_name (col1, col2);</code></td></tr>
+  <tr><td>删除索引</td><td><code>ALTER TABLE task DROP INDEX idx_name;</code></td></tr>
+  <tr><td>查看索引大小</td><td><code>SELECT database_name, table_name, index_name, stat_value*@@innodb_page_size FROM mysql.innodb_index_stats WHERE table_name='task';</code></td></tr>
+  <tr><td>分析查询</td><td><code>EXPLAIN SELECT ...;</code></td></tr>
+  <tr><td>分析实际执行</td><td><code>EXPLAIN ANALYZE SELECT ...;</code> (MySQL 8.0.18+)</td></tr>
+  <tr><td>查看慢查询</td><td><code>SHOW VARIABLES LIKE 'slow_query%';</code></td></tr>
+</table>
+</div>
+
+<div class="cheat-section">
+<h3>六、常见误区</h3>
+
+<div class="bad"><strong>误区 1：索引越多越好</strong><br>
+每个索引都要维护一棵 B+Tree。INSERT/UPDATE 时，所有索引都要更新。通常一张表 3-6 个索引就足够，超过 10 个要反思。</div>
+
+<div class="bad"><strong>误区 2：给 status 单独建索引</strong><br>
+只有 3-5 个值的字段单独建索引，扫描范围太大，MySQL 可能直接全表扫描。放在联合索引的第二列才有意义。</div>
+
+<div class="bad"><strong>误区 3：WHERE 所有列都塞进一个联合索引</strong><br>
+索引列越多，更新开销越大。只把最有区分度的条件放进索引，其余让索引缩小范围后再过滤。</div>
+
+<div class="good"><strong>正确做法：</strong><br>建索引 → EXPLAIN 验证 → 上线 → 查慢查询日志 → 迭代调整。索引不是一次设计完的，是长出来的。</div>
+
+</div>
+
+<div class="cheat-section">
+<h3>七、task 表推荐索引方案（参考）</h3>
+<pre class="code-block">
+<span class="cmt">-- 1. 看板查询: WHERE project_id + status, ORDER BY priority</span>
+<span class="kw">CREATE INDEX</span> idx_proj_status_pri
+    <span class="kw">ON</span> task (project_id, status, priority);
+
+<span class="cmt">-- 2. 我的任务: WHERE assignee_id + status</span>
+<span class="kw">CREATE INDEX</span> idx_assignee_status
+    <span class="kw">ON</span> task (assignee_id, status);
+
+<span class="cmt">-- 3. 我创建的: WHERE creator_id, ORDER BY created_at</span>
+<span class="kw">CREATE INDEX</span> idx_creator_time
+    <span class="kw">ON</span> task (creator_id, created_at);
+
+<span class="cmt">-- 共 3 个联合索引，覆盖全部核心查询</span></pre>
+</div>
+
+</div>
+
+</body>
+</html>

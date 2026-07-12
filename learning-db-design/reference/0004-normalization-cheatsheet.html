@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>速查表：范式与反范式</title>
+<link rel="stylesheet" href="../../assets/style.css">
+</head>
+<body>
+
+<div class="lesson-header">
+  <div class="lesson-number">速查表</div>
+  <h1 class="lesson-title">范式与反范式</h1>
+  <div class="lesson-meta"><span>对应第 4 课</span></div>
+</div>
+
+<h2>三种范式一图胜千言</h2>
+
+<pre><code>┌─────────────────────────────────────┐
+│ 1NF：字段不可再分                    │
+│ 每个字段只存一个原子值               │
+│ ❌ tags: "Java,Spring,DB"           │
+│ ✅ 每个 tag 独立一行或独立字段       │
+├─────────────────────────────────────┤
+│ 2NF：消除部分依赖                    │
+│ 联合主键时，非主键字段依赖整个主键    │
+│ ❌ order_detail: product_name 只依赖 │
+│    product_id，不依赖 order_id       │
+│ ✅ 拆出独立的 product 表             │
+├─────────────────────────────────────┤
+│ 3NF：消除传递依赖                    │
+│ 非主键字段不依赖其他非主键字段        │
+│ ❌ task: creator_name 依赖 creator_id│
+│    creator_id 又依赖 id → 传递依赖   │
+│ ✅ task 只存 creator_id，JOIN 查名字 │
+└─────────────────────────────────────┘</code></pre>
+
+<h2>反范式决策矩阵</h2>
+
+<table>
+  <thead><tr><th>因素</th><th>范式</th><th>反范式</th></tr></thead>
+  <tbody>
+    <tr><td>读写比</td><td>写多读少</td><td>读多写少</td></tr>
+    <tr><td>变更频率</td><td>频繁变更</td><td>几乎不变</td></tr>
+    <tr><td>一致性</td><td>强一致</td><td>最终一致</td></tr>
+    <tr><td>JOIN 成本</td><td>低</td><td>高（大表/跨库）</td></tr>
+    <tr><td>历史快照</td><td>不需要</td><td>需要</td></tr>
+  </tbody>
+</table>
+
+<h2>常见反范式案例</h2>
+
+<table>
+  <thead><tr><th>场景</th><th>冗余字段</th><th>理由</th></tr></thead>
+  <tbody>
+    <tr><td>任务列表展示创建人</td><td>creator_name</td><td>避免高频 JOIN，保留历史快照</td></tr>
+    <tr><td>订单快照商品信息</td><td>product_name, product_price</td><td>法律凭证，记录下单时快照</td></tr>
+    <tr><td>文章评论数</td><td>comment_count</td><td>避免每次 COUNT，读多写少</td></tr>
+    <tr><td>用户表存部门名</td><td>department_name</td><td>避免 JOIN，部门名很少改</td></tr>
+  </tbody>
+</table>
+
+<h2>设计原则</h2>
+
+<pre><code>默认 3NF → 发现瓶颈 → 分析读写比 → 针对性反范式
+                                    ↓
+                          先问自己三个问题：
+                          1. 冗余字段会频繁变更吗？
+                          2. 不一致的后果能接受吗？
+                          3. 省掉的 JOIN 成本值得吗？</code></pre>
+
+<div class="lesson-footer">
+  <p>← <a href="../../lessons/0004-normalization-denormalization.html">返回第 4 课</a></p>
+</div>
+
+</body>
+</html>

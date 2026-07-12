@@ -1,0 +1,660 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>第 7 课：复杂场景设计</title>
+<link rel="stylesheet" href="../assets/style.css">
+<style>
+.callout { border-left: 4px solid #e2b93b; background: #fff8e6; padding: 12px 16px; margin: 16px 0; border-radius: 4px; }
+.callout strong { color: #b68a00; }
+.bad { border-left: 4px solid #e74c3c; background: #fff0ef; padding: 12px 16px; margin: 16px 0; border-radius: 4px; }
+.good { border-left: 4px solid #27ae60; background: #eafaf1; padding: 12px 16px; margin: 16px 0; border-radius: 4px; }
+.compare { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 16px 0; }
+.diagram { background: #1a1a2e; color: #e0e0e0; padding: 20px; border-radius: 8px; margin: 16px 0; font-family: 'SF Mono', monospace; font-size: 13px; line-height: 1.8; overflow-x: auto; }
+.diagram .hl { color: #f0c040; }
+.diagram .dim { color: #888; }
+.diagram .warn { color: #e74c3c; }
+.diagram .good { color: #27ae60; }
+table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 14px; }
+th { background: #f0f4f8; text-align: left; padding: 8px 12px; border: 1px solid #ddd; }
+td { padding: 8px 12px; border: 1px solid #ddd; }
+tr:nth-child(even) { background: #fafbfc; }
+pre.sql { background: #1a1a2e; color: #e0e0e0; padding: 16px; border-radius: 6px; overflow-x: auto; font-size: 13px; line-height: 1.7; }
+pre.sql .kw { color: #66d9ef; }
+pre.sql .fn { color: #a6e22e; }
+pre.sql .str { color: #e6db74; }
+pre.sql .num { color: #ae81ff; }
+pre.sql .cmt { color: #888; }
+.step-number { display: inline-block; width: 28px; height: 28px; background: #3498db; color: #fff; text-align: center; line-height: 28px; border-radius: 50%; margin-right: 8px; font-weight: bold; font-size: 14px; }
+</style>
+</head>
+<body>
+
+<div class="lesson-container">
+
+<h1>第 7 课：复杂场景设计</h1>
+
+<div class="meta">
+  <span>⏱️ 预计 45 分钟</span>
+  <span>📊 难度：高级</span>
+  <span>🔗 前置：第 1-6 课</span>
+</div>
+
+<hr>
+
+<h2>开篇</h2>
+
+<p>前 6 课你学会了建单表、建关系、建索引——这些都是"常规操作"。但实际业务中，你会不断遇到四种"看起来简单、做起来踩坑"的场景：</p>
+
+<ol>
+  <li><strong>树形结构</strong> — 部门有子部门，分类有子分类，评论有回复</li>
+  <li><strong>状态机</strong> — 订单从待支付→已支付→已发货→已完成，中间不能乱跳</li>
+  <li><strong>软删除</strong> — 用户点了"删除"，数据还在，只是标记了一下</li>
+  <li><strong>多租户</strong> — 一套系统，多家公司用，数据不能串</li>
+</ol>
+
+<p>这节课的目标不是穷举所有方案，而是让你面对这四个场景时，能做出<strong>有理由的设计决策</strong>。</p>
+
+<hr>
+
+<!-- ============================================================ -->
+<!-- SECTION 1: 树形结构 -->
+<!-- ============================================================ -->
+<h2>一、树形结构：部门有子部门怎么办</h2>
+
+<h3>场景切入</h3>
+
+<p>你的任务系统第 5 课设计了 department 表：</p>
+
+<pre class="sql"><span class="kw">CREATE TABLE</span> department (
+    id <span class="kw">BIGINT NOT NULL</span>,
+    name <span class="kw">VARCHAR</span>(<span class="num">50</span>),
+    manager_id <span class="kw">BIGINT</span>,
+    ...
+);</pre>
+
+<p>产品经理来了：<strong>"技术部下面还要分前端组、后端组、基础架构组，基础架构组下面还有 DevOps 小组。"</strong></p>
+
+<p>这是什么问题？——<strong>同一张表的记录之间存在父子关系。</strong></p>
+
+<h3>四种方案对比</h3>
+
+<table>
+  <tr><th>方案</th><th>思路</th><th>查子节点</th><th>查祖先</th><th>移动节点</th><th>适用场景</th></tr>
+  <tr>
+    <td><strong>邻接表</strong></td>
+    <td>每行存 parent_id</td>
+    <td>一层</td>
+    <td>一层</td>
+    <td>🟢 简单</td>
+    <td>层级不深、只需父子查询</td>
+  </tr>
+  <tr>
+    <td><strong>路径枚举</strong></td>
+    <td>每行存完整路径</td>
+    <td>🟢 LIKE 查询</td>
+    <td>🟢 字符串处理</td>
+    <td>🟡 要更新子树</td>
+    <td>需要快速查所有子节点</td>
+  </tr>
+  <tr>
+    <td><strong>嵌套集</strong></td>
+    <td>每行存左右值</td>
+    <td>🟢 一条 SQL</td>
+    <td>🟢 一条 SQL</td>
+    <td>🔴 几乎全部重算</td>
+    <td>只读不动的树</td>
+  </tr>
+  <tr>
+    <td><strong>闭包表</strong></td>
+    <td>单独一张表存所有祖先-后代关系</td>
+    <td>🟢 JOIN</td>
+    <td>🟢 JOIN</td>
+    <td>🟢 增删几行</td>
+    <td>频繁变动的层级、需要任意深度查询</td>
+  </tr>
+</table>
+
+<div class="callout">
+  <strong>一条铁律：</strong> 没有"最佳方案"，只有"最适合当前业务的方案"。选择取决于：层级有多深？查询多还是修改多？
+</div>
+
+<h3>方案 1：邻接表（最常用）</h3>
+
+<p>90% 的场景用这个就够了。</p>
+
+<pre class="sql"><span class="kw">ALTER TABLE</span> department
+  <span class="kw">ADD COLUMN</span> parent_id <span class="kw">BIGINT DEFAULT NULL</span>,
+  <span class="kw">ADD KEY</span> idx_parent_id (parent_id);
+
+<span class="cmt">-- 查某部门的一级子部门</span>
+<span class="kw">SELECT</span> * <span class="kw">FROM</span> department <span class="kw">WHERE</span> parent_id = <span class="num">1</span>;
+
+<span class="cmt">-- 查某部门的父部门</span>
+<span class="kw">SELECT</span> d2.*
+<span class="kw">FROM</span> department d1
+<span class="kw">JOIN</span> department d2 <span class="kw">ON</span> d1.parent_id = d2.id
+<span class="kw">WHERE</span> d1.id = <span class="num">5</span>;</pre>
+
+<p>局限性：查"某个部门的所有子孙部门（含孙子、曾孙）"需要递归 CTE（MySQL 8.0+ 支持）：</p>
+
+<pre class="sql"><span class="kw">WITH RECURSIVE</span> dept_tree <span class="kw">AS</span> (
+    <span class="cmt">-- 起点</span>
+    <span class="kw">SELECT</span> id, name, parent_id <span class="kw">FROM</span> department <span class="kw">WHERE</span> id = <span class="num">1</span>
+    <span class="kw">UNION ALL</span>
+    <span class="cmt">-- 递归：找子节点</span>
+    <span class="kw">SELECT</span> d.id, d.name, d.parent_id
+    <span class="kw">FROM</span> department d
+    <span class="kw">JOIN</span> dept_tree dt <span class="kw">ON</span> d.parent_id = dt.id
+)
+<span class="kw">SELECT</span> * <span class="kw">FROM</span> dept_tree;</pre>
+
+<div class="good">
+  <strong>邻接表适用场景：</strong> 层级 ≤ 3 层、大部分查询只需要父子关系、树结构偶尔变动。你的部门树大概率就是这种。
+</div>
+
+<h3>方案 2：路径枚举（Materialized Path）</h3>
+
+<p>在每行存储从根到当前节点的完整路径。</p>
+
+<pre class="sql"><span class="kw">ALTER TABLE</span> department
+  <span class="kw">ADD COLUMN</span> path <span class="kw">VARCHAR</span>(<span class="num">500</span>) <span class="kw">DEFAULT NULL</span>,
+  <span class="kw">ADD KEY</span> idx_path (path);</pre>
+
+<div class="diagram">
+  id=1  name=<span class="hl">技术部</span>     path=<span class="str">"/1/"</span><br>
+  id=2  name=<span class="hl">前端组</span>     path=<span class="str">"/1/2/"</span><br>
+  id=3  name=<span class="hl">后端组</span>     path=<span class="str">"/1/3/"</span><br>
+  id=4  name=<span class="hl">DevOps</span>     path=<span class="str">"/1/3/4/"</span>
+</div>
+
+<pre class="sql"><span class="cmt">-- 查技术部所有子孙部门（一条 SQL！）</span>
+<span class="kw">SELECT</span> * <span class="kw">FROM</span> department <span class="kw">WHERE</span> path <span class="kw">LIKE</span> <span class="str">'/1/%'</span>;
+
+<span class="cmt">-- 查 DevOps 的所有祖先</span>
+<span class="kw">SELECT</span> * <span class="kw">FROM</span> department
+<span class="kw">WHERE</span> <span class="kw">INSTR</span>(<span class="str">'/1/3/4/'</span>, <span class="kw">CONCAT</span>(<span class="str">'/'</span>, id, <span class="str">'/'</span>)) > <span class="num">0</span>
+<span class="kw">ORDER BY</span> path;</pre>
+
+<div class="bad">
+  <strong>坑：</strong> 移动节点时，要批量更新该节点及其所有子孙的 path 字段。比如把"后端组"移到产品部下，id=3 和 id=4 的 path 都要改。500 个子孙 = 500 条 UPDATE。
+</div>
+
+<h3>方案 3：闭包表（Closure Table）</h3>
+
+<p>把"谁是谁的祖先"单独存一张表。这是<strong>最灵活、最干净</strong>的方案。</p>
+
+<pre class="sql"><span class="kw">CREATE TABLE</span> department_tree (
+    ancestor_id <span class="kw">BIGINT NOT NULL</span>,    <span class="cmt">-- 祖先</span>
+    descendant_id <span class="kw">BIGINT NOT NULL</span>,   <span class="cmt">-- 后代</span>
+    depth <span class="kw">INT NOT NULL DEFAULT</span> <span class="num">0</span>,       <span class="cmt">-- 相隔几层</span>
+    <span class="kw">PRIMARY KEY</span> (ancestor_id, descendant_id),
+    <span class="kw">KEY</span> idx_descendant (descendant_id)
+);</pre>
+
+<div class="diagram">
+  <span class="dim">技术部(id=1) 有子部门 前端组(2)、后端组(3)，后端组有子部门 DevOps(4)</span><br>
+  <br>
+  ancestor=1  descendant=1  depth=0   <span class="dim">← 自己就是自己的祖先</span><br>
+  ancestor=1  descendant=2  depth=1   <span class="dim">← 技术部是前端组的直接父节点</span><br>
+  ancestor=1  descendant=3  depth=1   <span class="dim">← 技术部是后端组的直接父节点</span><br>
+  ancestor=1  descendant=4  depth=2   <span class="dim">← 技术部是DevOps的祖父（隔2层）</span><br>
+  ancestor=3  descendant=4  depth=1   <span class="dim">← 后端组是DevOps的直接父节点</span><br>
+  ... 每个节点对自己的记录（depth=0）...
+</div>
+
+<pre class="sql"><span class="cmt">-- 查技术部的所有子孙（任意深度）</span>
+<span class="kw">SELECT</span> d.* <span class="kw">FROM</span> department d
+<span class="kw">JOIN</span> department_tree dt <span class="kw">ON</span> d.id = dt.descendant_id
+<span class="kw">WHERE</span> dt.ancestor_id = <span class="num">1</span> <span class="kw">AND</span> dt.depth > <span class="num">0</span>;
+
+<span class="cmt">-- 查 DevOps 的所有祖先</span>
+<span class="kw">SELECT</span> d.* <span class="kw">FROM</span> department d
+<span class="kw">JOIN</span> department_tree dt <span class="kw">ON</span> d.id = dt.ancestor_id
+<span class="kw">WHERE</span> dt.descendant_id = <span class="num">4</span> <span class="kw">AND</span> dt.depth > <span class="num">0</span>;
+
+<span class="cmt">-- 移动子树：先删旧关系，再插入新关系</span>
+<span class="kw">DELETE FROM</span> department_tree
+<span class="kw">WHERE</span> descendant_id <span class="kw">IN</span> (<span class="kw">SELECT</span> descendant_id <span class="kw">FROM</span> department_tree <span class="kw">WHERE</span> ancestor_id = <span class="num">3</span>)
+  <span class="kw">AND</span> ancestor_id <span class="kw">NOT IN</span> (<span class="kw">SELECT</span> descendant_id <span class="kw">FROM</span> department_tree <span class="kw">WHERE</span> ancestor_id = <span class="num">3</span>);
+<span class="cmt">-- 然后插入 (新父节点的所有祖先 × 移动节点及其所有子孙) 的笛卡尔积</span></pre>
+
+<div class="good">
+  <strong>闭包表适用：</strong> 层级很深（>5 层）、频繁查询子树/祖先、频繁移动节点。
+  <br>
+  <strong>代价：</strong> 数据量是 O(n²)，100 个部门可能有几千条关系记录。但这点存储量对 MySQL 来说不值一提。
+</div>
+
+<h3>树的方案选择决策树</h3>
+
+<div class="diagram">
+  你的树有多深？<br>
+  ├─ ≤ 3 层 → <span class="good">邻接表</span>（简单够用）<br>
+  └─ > 3 层 → 需要频繁查子树/祖先吗？<br>
+  &nbsp;&nbsp;&nbsp;&nbsp;├─ 不用 → <span class="good">邻接表 + 递归 CTE</span><br>
+  &nbsp;&nbsp;&nbsp;&nbsp;└─ 需要 → 节点经常移动吗？<br>
+  &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;├─ 不常移动 → <span class="good">路径枚举</span><br>
+  &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;└─ 经常移动或对灵活性要求极高 → <span class="good">闭包表</span>
+</div>
+
+<hr>
+
+<!-- ============================================================ -->
+<!-- SECTION 2: 状态机 -->
+<!-- ============================================================ -->
+<h2>二、状态机：任务状态不能乱跳</h2>
+
+<h3>场景切入</h3>
+
+<p>你第 5 课的 task 表有个 status 字段：</p>
+
+<pre class="sql">status <span class="kw">TINYINT NOT NULL DEFAULT</span> <span class="num">1</span></pre>
+
+<p>问题是：任何人都可以把 status 改成任意值。有人把"已完成"的任务改回"待办"，有人从"待办"直接跳到"已关闭"。</p>
+
+<p>你需要一个<strong>状态机</strong>——定义合法的状态转移路径。</p>
+
+<h3>方案 1：代码层状态机（最常用）</h3>
+
+<p>状态转移规则写在应用代码里，数据库只负责存储。</p>
+
+<div class="diagram">
+  <span class="hl">任务状态转移图（看板工作流）：</span><br>
+  <br>
+  <span class="str">1-待办</span> ──→ <span class="str">2-进行中</span> ──→ <span class="str">3-已完成</span><br>
+  &nbsp;&nbsp;│&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;│<br>
+  &nbsp;&nbsp;└────→ <span class="str">4-已关闭</span> ←─────────┘<br>
+  <br>
+  <span class="dim">合法转移：1→2, 1→4, 2→3, 2→4, 3→4</span><br>
+  <span class="warn">非法转移：2→1, 3→1, 4→1, 4→2</span>
+</div>
+
+<pre class="sql"><span class="cmt">-- 数据库只存当前状态</span>
+<span class="kw">ALTER TABLE</span> task <span class="kw">MODIFY COLUMN</span> status <span class="kw">TINYINT NOT NULL DEFAULT</span> <span class="num">1</span> <span class="kw">COMMENT</span> <span class="str">'1-待办 2-进行中 3-已完成 4-已关闭'</span>;
+</pre>
+
+<p>Java/SpringBoot 代码示例（概念）：</p>
+
+<pre class="sql"><span class="cmt">// 状态转移白名单</span>
+<span class="kw">Map&lt;Integer, Set&lt;Integer&gt;&gt;</span> allowTransitions = <span class="kw">Map</span>.of(
+    <span class="num">1</span>, <span class="kw">Set</span>.of(<span class="num">2</span>, <span class="num">4</span>),  <span class="cmt">// 待办 → 进行中、关闭</span>
+    <span class="num">2</span>, <span class="kw">Set</span>.of(<span class="num">3</span>, <span class="num">4</span>),  <span class="cmt">// 进行中 → 已完成、关闭</span>
+    <span class="num">3</span>, <span class="kw">Set</span>.of(<span class="num">4</span>)       <span class="cmt">// 已完成 → 关闭</span>
+);
+
+<span class="cmt">// 转移校验</span>
+<span class="kw">if</span> (!allowTransitions.get(currentStatus).contains(newStatus)) {
+    <span class="kw">throw</span> <span class="kw">new</span> IllegalStateException(<span class="str">"非法状态转移"</span>);
+}</pre>
+
+<div class="good">
+  <strong>适用：</strong> 90% 的场景。规则写在代码里，清晰、可测试、可版本控制。
+</div>
+
+<h3>方案 2：数据库驱动状态机</h3>
+
+<p>状态转移规则存到数据库表，可以动态配置。</p>
+
+<pre class="sql"><span class="kw">CREATE TABLE</span> status_transition (
+    id <span class="kw">BIGINT NOT NULL AUTO_INCREMENT</span>,
+    from_status <span class="kw">TINYINT NOT NULL COMMENT</span> <span class="str">'源状态'</span>,
+    to_status <span class="kw">TINYINT NOT NULL COMMENT</span> <span class="str">'目标状态'</span>,
+    <span class="kw">PRIMARY KEY</span> (id),
+    <span class="kw">UNIQUE KEY</span> uk_transition (from_status, to_status)
+);
+
+<span class="kw">INSERT INTO</span> status_transition (from_status, to_status) <span class="kw">VALUES</span>
+(<span class="num">1</span>,<span class="num">2</span>), (<span class="num">1</span>,<span class="num">4</span>), (<span class="num">2</span>,<span class="num">3</span>), (<span class="num">2</span>,<span class="num">4</span>), (<span class="num">3</span>,<span class="num">4</span>);
+
+<span class="cmt">-- 校验转移合法性</span>
+<span class="kw">SELECT</span> <span class="kw">COUNT</span>(*) > <span class="num">0</span> <span class="kw">AS</span> allow
+<span class="kw">FROM</span> status_transition
+<span class="kw">WHERE</span> from_status = <span class="num">2</span> <span class="kw">AND</span> to_status = <span class="num">1</span>;  <span class="cmt">-- 返回 false，不允许</span></pre>
+
+<div class="good">
+  <strong>适用：</strong> 状态流转规则需要运营/产品动态配置，不用发版。缺点是规则改数据库可能引入非法配置。
+</div>
+
+<h3>关键设计：状态变更必须记日志</h3>
+
+<p>不管你用哪种状态机，<strong>每次状态变更都记在 task_log 里</strong>。你就是这么设计的，这是正确的：</p>
+
+<pre class="sql"><span class="cmt">-- 你第 5 课的 task_log 表，天然适合记录状态变更</span>
+<span class="kw">INSERT INTO</span> task_log (operator_id, task_id, task_start_status, task_end_status, created_at)
+<span class="kw">VALUES</span> (?, ?, <span class="num">2</span>, <span class="num">3</span>, <span class="kw">NOW</span>());
+
+<span class="cmt">-- 随时可以追溯：谁在什么时候把任务从什么状态改成了什么状态</span></pre>
+
+<div class="callout">
+  <strong>教训：</strong> 状态字段是数据库中"最容易被随意修改"的字段。没有日志，出了问题根本不会知道是谁在什么时候改的。
+</div>
+
+<hr>
+
+<!-- ============================================================ -->
+<!-- SECTION 3: 软删除 -->
+<!-- ============================================================ -->
+<h2>三、软删除：删了但没完全删</h2>
+
+<h3>场景切入</h3>
+
+<p>用户说："我不小心把任务删了，能找回吗？"</p>
+
+<p>如果你执行的是 <code>DELETE FROM task WHERE id = 42</code>——对不起，没了。</p>
+
+<p>软删除的核心思想：<strong>用 UPDATE 代替 DELETE。</strong> 加一个字段标记"是否已删除"。</p>
+
+<h3>方案 1：is_deleted 标记位（最常用）</h3>
+
+<pre class="sql"><span class="kw">ALTER TABLE</span> task
+  <span class="kw">ADD COLUMN</span> is_deleted <span class="kw">TINYINT NOT NULL DEFAULT</span> <span class="num">0</span> <span class="kw">COMMENT</span> <span class="str">'0-未删除 1-已删除'</span>,
+  <span class="kw">ADD KEY</span> idx_is_deleted (is_deleted);
+
+<span class="cmt">-- "删除"变成更新</span>
+<span class="kw">UPDATE</span> task <span class="kw">SET</span> is_deleted = <span class="num">1</span> <span class="kw">WHERE</span> id = <span class="num">42</span>;
+
+<span class="cmt">-- 所有查询都要加 is_deleted=0</span>
+<span class="kw">SELECT</span> * <span class="kw">FROM</span> task <span class="kw">WHERE</span> project_id = <span class="num">3</span> <span class="kw">AND</span> is_deleted = <span class="num">0</span>;</pre>
+
+<div class="bad">
+  <strong>最大坑：忘记加 is_deleted = 0。</strong> 你回顾一下，你的系统有几百条 SQL？每一条 WHERE 都要加。漏一条，"已删除"的数据就会漏出来。
+</div>
+
+<h3>方案 2：deleted_at 时间戳（推荐）</h3>
+
+<pre class="sql"><span class="kw">ALTER TABLE</span> task
+  <span class="kw">ADD COLUMN</span> deleted_at <span class="kw">DATETIME DEFAULT NULL COMMENT</span> <span class="str">'删除时间，NULL表示未删除'</span>;
+
+<span class="cmt">-- "删除"</span>
+<span class="kw">UPDATE</span> task <span class="kw">SET</span> deleted_at = <span class="kw">NOW</span>() <span class="kw">WHERE</span> id = <span class="num">42</span>;
+
+<span class="cmt">-- 查询未删除的</span>
+<span class="kw">SELECT</span> * <span class="kw">FROM</span> task <span class="kw">WHERE</span> deleted_at <span class="kw">IS NULL</span>;
+
+<span class="cmt">-- 恢复：把 deleted_at 设回 NULL</span>
+<span class="kw">UPDATE</span> task <span class="kw">SET</span> deleted_at = <span class="kw">NULL</span> <span class="kw">WHERE</span> id = <span class="num">42</span>;</pre>
+
+<div class="good">
+  <strong>deleted_at 的优势：</strong>
+  <ol>
+    <li>知道<strong>什么时候删的</strong>（运营说"帮我恢复上周误删的那批任务"）</li>
+    <li>NULL 代表未删除，语义比 0/1 更明确</li>
+    <li>配合索引，查"未删除"和"已删除"都高效</li>
+  </ol>
+</div>
+
+<h3>索引怎么建？</h3>
+
+<p>大部分查询要过滤 deleted_at，所以 <strong>deleted_at 应该出现在联合索引的第一列</strong>：</p>
+
+<pre class="sql"><span class="cmt">-- ❌ 错误：把 deleted_at 放最后</span>
+<span class="kw">KEY</span> idx_project_status (project_id, status, deleted_at);
+<span class="cmt">-- WHERE project_id=3 AND is_deleted=0 → 索引不覆盖 is_deleted 过滤</span>
+
+<span class="cmt">-- ✅ 正确：deleted_at 放第一列</span>
+<span class="kw">KEY</span> idx_del_project_status (deleted_at, project_id, status);
+<span class="cmt">-- WHERE deleted_at IS NULL AND project_id=3 → 完美命中</span></pre>
+
+<div class="callout">
+  <strong>为什么 deleted_at 要放第一列？</strong> 因为 99% 的查询都要过滤"未删除"的记录。deleted_at 是第一道筛子，能迅速把已删除数据排除。查 NULL 走的是 ref（等值），效率很高。
+</div>
+
+<h3>软删除的隐藏复杂度</h3>
+
+<table>
+  <tr><th>问题</th><th>说明</th><th>对策</th></tr>
+  <tr>
+    <td>唯一约束失效</td>
+    <td>软删了用户 A，新建同名用户 A —— 唯一索引 uk_username 冲突</td>
+    <td>联合唯一索引含 deleted_at: <code>uk_username_del (username, deleted_at)</code></td>
+  </tr>
+  <tr>
+    <td>外键关联</td>
+    <td>项目被软删了，项目下的任务怎么办？</td>
+    <td>级联软删：项目删了，所属任务也标记 deleted_at</td>
+  </tr>
+  <tr>
+    <td>数据无限膨胀</td>
+    <td>三年的软删除数据堆了几百万行</td>
+    <td>定时任务把 deleted_at > 90 天的数据迁移到归档表</td>
+  </tr>
+</table>
+
+<h3>什么时候不用软删除？</h3>
+
+<ul>
+  <li>日志类数据（task_log）—— 本身就是追加的，不存在"恢复"</li>
+  <li>中间表关联（task_tag）—— 删了就删了，重建就是</li>
+  <li>数据量极大且删除比例高的表（比如浏览记录）—— 软删除会严重影响查询性能</li>
+</ul>
+
+<hr>
+
+<!-- ============================================================ -->
+<!-- SECTION 4: 多租户 -->
+<!-- ============================================================ -->
+<h2>四、多租户：一套系统服务多家公司</h2>
+
+<h3>场景切入</h3>
+
+<p>你的任务管理系统火了。A 公司、B 公司、C 公司都想用。但是——</p>
+
+<ul>
+  <li>A 公司的员工只能看到 A 公司的项目和任务</li>
+  <li>不能给 B 公司的人看到 A 公司的数据</li>
+</ul>
+
+<p>这就是<strong>多租户（Multi-tenancy）</strong>。</p>
+
+<h3>三种隔离方案</h3>
+
+<table>
+  <tr><th>方案</th><th>思路</th><th>隔离级别</th><th>成本</th><th>适用</th></tr>
+  <tr>
+    <td><strong>独立数据库</strong></td>
+    <td>每个租户一个 Database</td>
+    <td>🟢 物理隔离</td>
+    <td>🔴 运维成本最高</td>
+    <td>金融、医疗等强合规要求</td>
+  </tr>
+  <tr>
+    <td><strong>独立 Schema</strong></td>
+    <td>每个租户一个 Schema（同名表）</td>
+    <td>🟡 逻辑隔离</td>
+    <td>🟡 中等</td>
+    <td>中等规模的 SaaS</td>
+  </tr>
+  <tr>
+    <td><strong>共享表 + tenant_id</strong></td>
+    <td>所有租户用同一套表，tenant_id 区分</td>
+    <td>🟡 逻辑隔离</td>
+    <td>🟢 开发成本最低</td>
+    <td>绝大多数 SaaS 产品</td>
+  </tr>
+</table>
+
+<div class="callout">
+  <strong>90% 的 SaaS 产品选方案 3（共享表 + tenant_id）。</strong> 开发成本低、运维简单。唯一风险是"SQL 忘加 tenant_id"导致数据泄露——但这个问题方案 1 和 2 也可能发生在应用层。
+</div>
+
+<h3>方案 3 详解：tenant_id 贯穿所有表</h3>
+
+<p>你需要改造你的任务系统：</p>
+
+<pre class="sql"><span class="cmt">-- 新增 tenant 表</span>
+<span class="kw">CREATE TABLE</span> tenant (
+    id <span class="kw">BIGINT NOT NULL AUTO_INCREMENT</span>,
+    name <span class="kw">VARCHAR</span>(<span class="num">100</span>) <span class="kw">NOT NULL COMMENT</span> <span class="str">'租户名称（公司名）'</span>,
+    <span class="kw">PRIMARY KEY</span> (id)
+);
+
+<span class="cmt">-- 所有业务表加 tenant_id</span>
+<span class="kw">ALTER TABLE</span> user <span class="kw">ADD COLUMN</span> tenant_id <span class="kw">BIGINT NOT NULL AFTER</span> id;
+<span class="kw">ALTER TABLE</span> department <span class="kw">ADD COLUMN</span> tenant_id <span class="kw">BIGINT NOT NULL AFTER</span> id;
+<span class="kw">ALTER TABLE</span> project <span class="kw">ADD COLUMN</span> tenant_id <span class="kw">BIGINT NOT NULL AFTER</span> id;
+<span class="kw">ALTER TABLE</span> task <span class="kw">ADD COLUMN</span> tenant_id <span class="kw">BIGINT NOT NULL AFTER</span> id;
+<span class="cmt">-- ... 所有业务表都加</span></pre>
+
+<h3>索引改造：tenant_id 必须放第一列</h3>
+
+<pre class="sql"><span class="cmt">-- ❌ 旧索引：无 tenant 隔离</span>
+<span class="kw">KEY</span> idx_project_id (project_id);
+
+<span class="cmt">-- ✅ 新索引：tenant 隔离在前</span>
+<span class="kw">KEY</span> idx_tenant_project (tenant_id, project_id);
+
+<span class="cmt">-- ❌ 旧唯一索引</span>
+<span class="kw">UNIQUE KEY</span> uk_username (username);
+
+<span class="cmt">-- ✅ 新唯一索引：租户内唯一即可</span>
+<span class="kw">UNIQUE KEY</span> uk_tenant_username (tenant_id, username);
+</pre>
+
+<div class="good">
+  <strong>原则：</strong> 所有索引的<strong>第一列</strong>必须是 tenant_id。因为每条查询都带 tenant_id 过滤，这能确保索引的"最左匹配"始终生效。
+</div>
+
+<h3>多租户 + 软删除 = 索引第一列放谁？</h3>
+
+<p>两个都要放第一列，只能选一个。这时候看<strong>谁的选择性更高</strong>：</p>
+
+<pre class="sql"><span class="cmt">-- 推荐：tenant_id 在前（一个租户内已删除的远少于未删除的）</span>
+<span class="kw">KEY</span> idx_tenant_del_project (tenant_id, deleted_at, project_id);
+
+<span class="cmt">-- 如果租户很少但每个租户数据量极大，也可以</span>
+<span class="kw">KEY</span> idx_del_tenant_project (deleted_at, tenant_id, project_id);
+</pre>
+
+<h3>多租户的数据安全底线</h3>
+
+<div class="bad">
+  <strong>绝对不要做：</strong> 在应用层手动拼接 tenant_id 到每一条 SQL。
+  <br>
+  正确做法：用一个 <strong>拦截器/中间件</strong> 自动注入。比如 MyBatis 拦截器、JPA Filter。确保没有 SQL 能绕过 tenant 过滤。
+</div>
+
+<p>SpringBoot 示例概念：</p>
+
+<pre class="sql"><span class="cmt">// MyBatis 拦截器：自动给每条 SQL 追加 tenant_id = ?</span>
+<span class="kw">@Component</span>
+<span class="kw">public class</span> TenantInterceptor <span class="kw">implements</span> Interceptor {
+    <span class="kw">public</span> Object intercept(Invocation inv) {
+        <span class="cmt">// 从当前登录用户上下文读取 tenant_id</span>
+        <span class="kw">Long</span> tenantId = TenantContext.get();
+        <span class="cmt">// 检查 SQL 里是否已有 tenant_id 条件</span>
+        <span class="cmt">// 如果没有，自动注入</span>
+    }
+}</pre>
+
+<hr>
+
+<!-- ============================================================ -->
+<!-- SUMMARY -->
+<!-- ============================================================ -->
+<h2>四种场景总结</h2>
+
+<table>
+  <tr><th>场景</th><th>核心决策</th><th>最常见的坑</th></tr>
+  <tr>
+    <td>树形结构</td>
+    <td>层级 ≤3 选邻接表，更深选闭包表</td>
+    <td>选了嵌套集结果树经常变</td>
+  </tr>
+  <tr>
+    <td>状态机</td>
+    <td>规则少写代码，规则多/要动态配置放数据库</td>
+    <td>改了状态不记日志，出了问题无法追溯</td>
+  </tr>
+  <tr>
+    <td>软删除</td>
+    <td>用 deleted_at，唯一索引包含 deleted_at</td>
+    <td>某条 SQL 忘记 WHERE deleted_at IS NULL</td>
+  </tr>
+  <tr>
+    <td>多租户</td>
+    <td>共享表 + tenant_id，用拦截器自动注入</td>
+    <td>手动拼 tenant_id，总有一天会漏</td>
+  </tr>
+</table>
+
+<hr>
+
+<!-- ============================================================ -->
+<!-- EXERCISES -->
+<!-- ============================================================ -->
+<h2>练习</h2>
+
+<div class="callout">
+  <strong>说明：</strong> 以下练习基于你第 5 课的任务管理系统。所有设计用 SQL DDL 语句表达。
+</div>
+
+<h3>练习 1：设计文档评论的树形结构</h3>
+
+<p>产品要求：任务下的评论支持<strong>回复</strong>，回复还可以被回复（嵌套）。类似 Reddit/掘金的评论楼。</p>
+
+<p>你第 5 课已有 <code>task_comment</code> 表：</p>
+
+<pre class="sql"><span class="kw">CREATE TABLE</span> task_comment (
+    id <span class="kw">BIGINT NOT NULL AUTO_INCREMENT</span>,
+    content <span class="kw">TEXT</span>,
+    user_id <span class="kw">BIGINT NOT NULL</span>,
+    task_id <span class="kw">BIGINT NOT NULL</span>,
+    ...
+);</pre>
+
+<p><strong>需求：</strong></p>
+<ul>
+  <li>评论支持多层级回复（无限嵌套）</li>
+  <li>查询某个任务时，展示评论列表，每个评论下面带子回复（最多显示两层，更多点"展开"）</li>
+  <li>不会频繁移动评论在树中的位置</li>
+</ul>
+
+<p><strong>任务：</strong></p>
+<ol>
+  <li>选择树形方案（邻接表/路径枚举/闭包表）</li>
+  <li>写出 ALTER TABLE 语句（加什么字段/索引）</li>
+  <li>写出"查询某个任务下所有一级评论及其子回复"的 SQL</li>
+</ol>
+
+<hr>
+
+<h3>练习 2：设计项目的生命周期状态机</h3>
+
+<p>你第 5 课的 project 表有 status 字段：1-进行中、2-已完成、3-已归档。</p>
+
+<p>现在产品定义了完整的状态流转规则：</p>
+
+<div class="diagram">
+  <span class="str">1-规划中</span> → <span class="str">2-进行中</span> → <span class="str">3-已暂停</span><br>
+  &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;↓&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;↓<br>
+  &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<span class="str">4-已完成</span>&nbsp;&nbsp;<span class="str">2-进行中</span>（暂停后可恢复）<br>
+  &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;↓<br>
+  &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<span class="str">5-已关闭</span>
+</div>
+
+<p><strong>任务：</strong></p>
+<ol>
+  <li>修改 project 表的 status 字段（COMMENT 改为完整的 5 种状态）</li>
+  <li>判断应该用"代码层状态机"还是"数据库驱动状态机"，并说明理由</li>
+  <li>写出关键的状态转移校验逻辑</li>
+</ol>
+
+<hr>
+
+<h3>练习 3：给 task 表加软删除和多租户</h3>
+
+<p>假设你的任务系统要 SaaS 化，同时需要软删除功能。</p>
+
+<p><strong>任务：</strong></p>
+<ol>
+  <li>写出改造 task 表的完整 DDL（加 tenant_id、deleted_at）</li>
+  <li>写出新的索引设计（覆盖原有 4 个查询：项目看板、我的任务、我创建的、跨项目搜索）</li>
+  <li>tenant_id 和 deleted_at 在索引中的顺序是什么？解释你的理由</li>
+  <li>username 的唯一约束怎么调整（不同租户可以有同名用户）</li>
+</ol>
+
+</div>
+
+</body>
+</html>
