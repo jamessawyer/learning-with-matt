@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>第 1 课 · Spring Security 全景图</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    /* Lesson-specific: flow diagram with CSS */
+    .flow-chain {
+      display: flex;
+      align-items: center;
+      gap: 0;
+      flex-wrap: wrap;
+      justify-content: center;
+      margin: 1.5em 0;
+    }
+    .flow-node {
+      font-family: var(--font-sans);
+      font-size: 0.82rem;
+      padding: 0.5rem 0.9rem;
+      border-radius: 6px;
+      white-space: nowrap;
+      text-align: center;
+      line-height: 1.3;
+    }
+    .flow-arrow {
+      font-size: 1.2rem;
+      color: var(--color-text-secondary);
+      padding: 0 0.15rem;
+      flex-shrink: 0;
+    }
+    .flow-request { background: #dbeafe; border: 1px solid #93c5fd; color: #1e40af; }
+    .flow-filter   { background: #fef3c7; border: 1px solid #fcd34d; color: #92400e; }
+    .flow-core     { background: #d1fae5; border: 1px solid #6ee7b7; color: #065f46; }
+    .flow-target   { background: #ede9fe; border: 1px solid #c4b5fd; color: #5b21b6; }
+
+    .component-card {
+      background: #fff;
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      padding: 1.25rem;
+      margin: 1em 0;
+    }
+    .component-card h4 {
+      font-family: var(--font-mono);
+      font-size: 0.95rem;
+      color: var(--color-accent);
+      margin: 0 0 0.5em 0;
+    }
+    .component-card p {
+      font-size: 0.92rem;
+      margin-bottom: 0.5em;
+    }
+
+    .quiz-container {
+      background: #f8fafc;
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      padding: 1.25rem;
+      margin: 1.5em 0;
+    }
+    .quiz-container h4 {
+      font-family: var(--font-sans);
+      margin-top: 0;
+    }
+    .quiz-option {
+      display: block;
+      padding: 0.6rem 1rem;
+      margin: 0.4rem 0;
+      background: #fff;
+      border: 1px solid var(--color-border);
+      border-radius: 6px;
+      cursor: pointer;
+      font-family: var(--font-sans);
+      font-size: 0.9rem;
+      transition: all 0.15s;
+    }
+    .quiz-option:hover { border-color: var(--color-accent); background: var(--color-accent-light); }
+    .quiz-option.correct { background: var(--color-success); border-color: var(--color-success-border); }
+    .quiz-option.wrong { background: #fee2e2; border-color: #ef4444; }
+    .quiz-feedback {
+      margin-top: 0.75rem;
+      font-family: var(--font-sans);
+      font-size: 0.88rem;
+      display: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="prose">
+
+    <div class="lesson-meta">
+      <span class="lesson-number">Lesson 01</span> · Spring Security 全景图 · 约 30 分钟
+    </div>
+
+    <h1>一次请求的安全之旅</h1>
+
+    <p>想象你写了一个 Vue 前端的路由守卫：用户访问 <code>/admin</code> 页面时，<code>beforeEach</code> 检查 localStorage 里有没有 token，没有就跳转到登录页。这个守卫拦截了每一次路由变化，在用户到达页面前完成身份检查。</p>
+
+    <p>Spring Security 做的事情完全一样——只不过它拦截的不是前端路由，而是 HTTP 请求。它在你写的 Controller 之前，布下了一条由十几个「守卫」组成的防线。每个请求必须先过完这条防线，才能到达你的业务代码。</p>
+
+    <div class="analogy-box">
+      <p><strong>前端类比：</strong>Spring Security 的 FilterChain ≈ Express 的中间件链 + Vue Router 的全局守卫。每个 Filter 就是一个中间件，按顺序执行，可以放行、拦截、或修改请求。SecurityContext ≈ localStorage 里的用户信息，整个应用都能读到「当前登录的是谁」。</p>
+    </div>
+
+    <h2>全景：请求经过了什么</h2>
+
+    <p>当一个 HTTP 请求到达你的 Spring Boot 应用，它实际经历的旅程是这样的：</p>
+
+    <div class="diagram">
+      <div class="flow-chain">
+        <div class="flow-node flow-request">HTTP Request</div>
+        <span class="flow-arrow">→</span>
+        <div class="flow-node flow-filter">DelegatingFilterProxy</div>
+        <span class="flow-arrow">→</span>
+        <div class="flow-node flow-filter">FilterChainProxy</div>
+        <span class="flow-arrow">→</span>
+        <div class="flow-node flow-filter">SecurityFilterChain</div>
+        <span class="flow-arrow">→</span>
+        <div class="flow-node flow-core">你的 Controller</div>
+        <span class="flow-arrow">→</span>
+        <div class="flow-node flow-target">Response</div>
+      </div>
+      <div class="diagram-caption">图 1：一次请求的完整链路。SecurityFilterChain 内部还有十几个 Filter，第 3 课逐个拆解。</div>
+    </div>
+
+    <p>这里面有几个关键角色，我们一个一个认识。</p>
+
+    <h2>四个核心组件</h2>
+
+    <div class="component-card">
+      <h4>SecurityFilterChain</h4>
+      <p>一条由多个 <code>Filter</code> 组成的链条。每个 Filter 负责一项具体的安全检查：有的解析 token，有的检查权限，有的防 CSRF。它们是 Spring Security 的「执行层」。</p>
+      <p>前端类比：就像 Express 的 <code>app.use()</code> 注册的中间件数组，每个中间件按顺序执行。</p>
+    </div>
+
+    <div class="component-card">
+      <h4>SecurityContext</h4>
+      <p>存放「当前请求的用户是谁、有什么权限」的容器。整个请求生命周期内，任何地方都可以通过 <code>SecurityContextHolder.getContext()</code> 拿到当前用户信息。</p>
+      <p>前端类比：相当于一个全局 store（比如 Pinia），登录后把用户信息存进去，任何组件都能读取。</p>
+    </div>
+
+    <div class="component-card">
+      <h4>AuthenticationManager</h4>
+      <p>负责「认证」的入口——验证用户名密码是否正确、token 是否有效。它本身是一个接口，具体验证逻辑由你配置的 <code>UserDetailsService</code> 和 <code>PasswordEncoder</code> 提供。</p>
+      <p>前端类比：相当于登录 API 里调用的 <code>validateLogin()</code> 函数——拿到用户输入，去数据库比对，返回成功或失败。</p>
+    </div>
+
+    <div class="component-card">
+      <h4>AuthorizationManager</h4>
+      <p>负责「鉴权」——已认证的用户是否有权限访问某个资源。它在 FilterChain 的 <code>AuthorizationFilter</code> 中被调用，检查当前用户的角色/权限是否满足要求。</p>
+      <p>前端类比：相当于路由守卫里检查 <code>user.role === 'admin'</code> 的那段逻辑。</p>
+    </div>
+
+    <div class="callout callout-tip">
+      <div class="callout-title">记住这个区分</div>
+      <p><strong>Authentication（认证）</strong>= 你是谁？→ 验证身份（登录）<br>
+      <strong>Authorization（授权）</strong>= 你能干什么？→ 检查权限（鉴权）<br>
+      这两个词长得很像，但完全是两件事。面试高频考点。</p>
+    </div>
+
+    <h2>SecurityFilterChain 内部长什么样</h2>
+
+    <p>上面图 1 中的 <code>SecurityFilterChain</code> 展开后，大致是这样的：</p>
+
+    <div class="diagram">
+      <div class="flow-chain">
+        <div class="flow-node flow-filter">DisableEncodeUrlFilter</div>
+        <span class="flow-arrow">→</span>
+        <div class="flow-node flow-filter">WebAsyncManagerIntegrationFilter</div>
+        <span class="flow-arrow">→</span>
+        <div class="flow-node flow-filter">SecurityContextHolderFilter</div>
+        <span class="flow-arrow">→</span>
+        <div class="flow-node flow-filter">HeaderWriterFilter</div>
+        <span class="flow-arrow">→</span>
+        <div class="flow-node flow-filter">CsrfFilter</div>
+      </div>
+      <div class="flow-chain" style="margin-top: 0.5rem;">
+        <div class="flow-node flow-filter">LogoutFilter</div>
+        <span class="flow-arrow">→</span>
+        <div class="flow-node flow-core" style="background:#fce7f3;border-color:#f9a8d4;color:#9d174d;">UsernamePasswordAuthenticationFilter</div>
+        <span class="flow-arrow">→</span>
+        <div class="flow-node flow-filter">DefaultLoginPageGeneratingFilter</div>
+        <span class="flow-arrow">→</span>
+        <div class="flow-node flow-filter">RequestCacheAwareFilter</div>
+      </div>
+      <div class="flow-chain" style="margin-top: 0.5rem;">
+        <div class="flow-node flow-filter">SecurityContextPersistenceFilter</div>
+        <span class="flow-arrow">→</span>
+        <div class="flow-node flow-filter">ServletApiProtectionFilter</div>
+        <span class="flow-arrow">→</span>
+        <div class="flow-node flow-filter">RememberMeAuthenticationFilter</div>
+        <span class="flow-arrow">→</span>
+        <div class="flow-node flow-filter">AnonymousAuthenticationFilter</div>
+        <span class="flow-arrow">→</span>
+        <div class="flow-node flow-core" style="background:#fce7f3;border-color:#f9a8d4;color:#9d174d;">SessionManagementFilter</div>
+        <span class="flow-arrow">→</span>
+        <div class="flow-node flow-core" style="background:#fce7f3;border-color:#f9a8d4;color:#9d174d;">ExceptionTranslationFilter</div>
+        <span class="flow-arrow">→</span>
+        <div class="flow-node flow-core" style="background:#fce7f3;border-color:#f9a8d4;color:#9d174d;">AuthorizationFilter</div>
+      </div>
+      <div class="diagram-caption">图 2：SecurityFilterChain 的默认 Filter 列表（简化版）。粉色高亮的是我们课程重点讲解的 Filter。</div>
+    </div>
+
+    <p>不需要现在记住每一个 Filter 的名字。你只需要知道：<strong>请求从左边进入，依次经过每个 Filter 的检查，任何一个 Filter 不满意都可以直接拒绝请求</strong>。只有全部通过，才能到达你的 Controller。</p>
+
+    <div class="sidenote">
+      <span class="sidenote-label">深入阅读</span>
+      一个登录请求实际跑了 11 个 Filter。<a href="https://m.toutiao.com/article/7656980639429706276/">这篇文章</a>逐步拆解了每个 Filter 的行为，第 3 课我们会详细展开。
+    </div>
+
+    <h2>配置长什么样</h2>
+
+    <p>在 Spring Security 6 中，你通过一个 <code>@Configuration</code> 类来定义安全规则：</p>
+
+    <pre><code>@Configuration
+@EnableWebSecurity
+public class SecurityConfig {
+
+    @Bean
+    public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
+        http
+            // 关闭 CSRF（前后端分离项目通常关闭）
+            .csrf(csrf -> csrf.disable())
+            // 定义哪些路径需要什么权限
+            .authorizeHttpRequests(auth -> auth
+                .requestMatchers("/api/login", "/api/register").permitAll()
+                .requestMatchers("/api/admin/**").hasRole("ADMIN")
+                .anyRequest().authenticated()
+            )
+            // 禁用默认表单登录，我们用自定义的 JWT 登录
+            .formLogin(form -> form.disable())
+            // 禁用默认 Session（我们用无状态 JWT）
+            .sessionManagement(session ->
+                session.sessionCreationPolicy(SessionCreationPolicy.STATELESS)
+            );
+
+        return http.build();
+    }
+}</code></pre>
+
+    <p>这段代码现在看不懂没关系。你只需要看到三件事：</p>
+
+    <p>第一，<code>.authorizeHttpRequests()</code> 定义了权限规则——哪些 URL 公开、哪些需要登录、哪些需要特定角色。这相当于 Vue Router 里给路由加 <code>meta: { requiresAuth: true }</code>。</p>
+
+    <p>第二，<code>.sessionManagement()</code> 设置了无状态模式。因为我们打算用 JWT 而不是 Session 来管理登录状态——token 存在前端，不依赖服务端的 Session。</p>
+
+    <p>第三，整个配置是声明式的。你告诉 Spring Security「我要什么」，而不是「怎么做」。框架在背后帮你组装 FilterChain。</p>
+
+    <h2>课程路线图</h2>
+
+    <p>接下来 12 课，我们会从零搭建一个完整的 RBAC 权限系统。每课 30 分钟，循序渐进：</p>
+
+    <ol class="roadmap">
+      <li class="current">
+        <div class="lesson-title">Spring Security 全景图</div>
+        <div class="lesson-desc">建立全局心智模型，理解核心组件和请求链路</div>
+      </li>
+      <li>
+        <div class="lesson-title">第一个安全配置</div>
+        <div class="lesson-desc">创建 security-lab 项目，加上 Spring Security 依赖，观察默认行为（所有接口被保护、自动生成密码）</div>
+      </li>
+      <li>
+        <div class="lesson-title">FilterChain 深入拆解</div>
+        <div class="lesson-desc">跟踪一个 POST /api/login 请求，逐个拆解经过的 Filter，理解 DelegatingFilterProxy → FilterChainProxy 的委托关系</div>
+      </li>
+      <li>
+        <div class="lesson-title">Authentication 认证流程</div>
+        <div class="lesson-desc">AuthenticationManager → ProviderManager → DaoAuthenticationProvider 的调用链，自定义 UserDetailsService 从数据库加载用户</div>
+      </li>
+      <li>
+        <div class="lesson-title">SecurityContext 与请求传递</div>
+        <div class="lesson-desc">SecurityContextHolder 的三种策略（MODE_THREADLOCAL）、认证信息如何在请求链路中传递、如何在业务代码中获取当前用户</div>
+      </li>
+      <li>
+        <div class="lesson-title">自定义登录接口 + JWT 签发</div>
+        <div class="lesson-desc">实现 /api/login 接口，验证用户名密码后签发 JWT，理解 Session vs Stateless 的取舍</div>
+      </li>
+      <li>
+        <div class="lesson-title">JWT 认证 Filter</div>
+        <div class="lesson-desc">编写 OncePerRequestFilter 解析 JWT，将用户信息写入 SecurityContext，实现无状态认证闭环</div>
+      </li>
+      <li>
+        <div class="lesson-title">RBAC 数据库设计</div>
+        <div class="lesson-desc">设计 sys_user / sys_role / sys_permission 五张表，用 MyBatis-Plus 实现数据访问层</div>
+      </li>
+      <li>
+        <div class="lesson-title">Authorization 授权机制</div>
+        <div class="lesson-desc">AuthorizationFilter 的工作原理，.hasRole() vs .hasAuthority() 的区别，自定义权限表达式</div>
+      </li>
+      <li>
+        <div class="lesson-title">@PreAuthorize 方法级鉴权</div>
+        <div class="lesson-desc">从 URL 级鉴权到方法级鉴权，@PreAuthorize 的 SpEL 表达式，权限注解的最佳实践</div>
+      </li>
+      <li>
+        <div class="lesson-title">全局异常处理</div>
+        <div class="lesson-desc">AuthenticationEntryPoint 处理 401、AccessDeniedHandler 处理 403，统一 JSON 错误响应格式</div>
+      </li>
+      <li>
+        <div class="lesson-title">完整登录鉴权流程串联</div>
+        <div class="lesson-desc">从注册 → 登录 → 获取 JWT → 携带 JWT 访问接口 → 权限校验，端到端走通整个流程</div>
+      </li>
+      <li>
+        <div class="lesson-title">安全加固与常见问题</div>
+        <div class="lesson-desc">密码加密（BCrypt）、CORS 配置、XSS/CSRF 防护、401/403 排查清单</div>
+      </li>
+      <li>
+        <div class="lesson-title">回顾与进阶路线图</div>
+        <div class="lesson-desc">梳理知识体系，回顾每课核心概念，规划 OAuth2 / 微服务安全的后续学习路径</div>
+      </li>
+    </ol>
+
+    <h2>动手挑战</h2>
+
+    <p>这节课没有写代码，但你已经完成了一件重要的事：建立了 Spring Security 的全局心智模型。现在试试这个思考题：</p>
+
+    <div class="quiz-container">
+      <h4>自检题：以下哪个说法是正确的？</h4>
+      <div class="quiz-option" data-correct="false" onclick="checkAnswer(this)">
+        A. Spring Security 的认证和授权是同一个组件负责的
+      </div>
+      <div class="quiz-option" data-correct="false" onclick="checkAnswer(this)">
+        B. SecurityContext 只在登录时创建，之后不再更新
+      </div>
+      <div class="quiz-option" data-correct="true" onclick="checkAnswer(this)">
+        C. 一个 HTTP 请求到达 Controller 之前，会经过 SecurityFilterChain 中的多个 Filter
+      </div>
+      <div class="quiz-option" data-correct="false" onclick="checkAnswer(this)">
+        D. 使用 JWT 无状态认证时，Spring Security 仍然依赖 HttpSession 存储用户信息
+      </div>
+      <div class="quiz-feedback" id="quiz-feedback"></div>
+    </div>
+
+    <div class="callout callout-info">
+      <div class="callout-title">推荐阅读</div>
+      <p>本课的primary source：<a href="https://docs.spring.io/spring-security/reference/servlet/authentication/index.html">Spring Security 官方文档 - Authentication 章节</a>。重点看 Architecture 部分，不需要通读，跳读即可。配合本课的图 1 和图 2 来理解。</p>
+    </div>
+
+    <div class="followup-reminder">
+      <strong>有疑问？随时追问</strong>
+      我是你的老师，任何不清楚的地方都可以直接问我。比如：「FilterChainProxy 和 SecurityFilterChain 有什么区别？」「SecurityContext 是线程安全的吗？」——没有蠢问题。
+    </div>
+
+    <div class="lesson-footer">
+      <span>Spring Security 系统学习</span>
+      <a href="0002-first-security-config.html" class="next-lesson">下一课：第一个安全配置 →</a>
+    </div>
+
+  </div>
+
+  <script>
+    function checkAnswer(el) {
+      const container = el.closest('.quiz-container');
+      const options = container.querySelectorAll('.quiz-option');
+      const feedback = container.querySelector('.quiz-feedback');
+
+      // Prevent re-answering
+      if (container.dataset.answered) return;
+      container.dataset.answered = 'true';
+
+      const isCorrect = el.dataset.correct === 'true';
+
+      // Mark all options
+      options.forEach(opt => {
+        if (opt.dataset.correct === 'true') {
+          opt.classList.add('correct');
+        } else if (opt === el && !isCorrect) {
+          opt.classList.add('wrong');
+        }
+        opt.style.pointerEvents = 'none';
+      });
+
+      // Show feedback
+      feedback.style.display = 'block';
+      if (isCorrect) {
+        feedback.innerHTML = '✅ <strong>正确！</strong>请求确实要经过 SecurityFilterChain 中的一系列 Filter 才能到达 Controller。这就是 Spring Security 的核心机制——拦截式安全检查。';
+        feedback.style.color = '#065f46';
+      } else {
+        feedback.innerHTML = '❌ <strong>再想想。</strong>正确答案是 C。A 错在认证（Authentication）和授权（Authorization）是两个独立的组件；B 错在 SecurityContext 每个请求都会重新创建；D 错在无状态认证不使用 HttpSession。';
+        feedback.style.color = '#991b1b';
+      }
+    }
+  </script>
+</body>
+</html>

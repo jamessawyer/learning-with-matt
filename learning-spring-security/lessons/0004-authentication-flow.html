@@ -1,0 +1,721 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>第 4 课 · Authentication 认证流程</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    .terminal {
+      background: #1e1e2e;
+      color: #cdd6f4;
+      border-radius: 8px;
+      padding: 0;
+      margin: 1.5em 0;
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+      line-height: 1.6;
+      overflow: hidden;
+    }
+    .terminal-header {
+      background: #313244;
+      padding: 0.5rem 1rem;
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+    }
+    .terminal-dot { width: 10px; height: 10px; border-radius: 50%; }
+    .terminal-dot.red { background: #f38ba8; }
+    .terminal-dot.yellow { background: #f9e2af; }
+    .terminal-dot.green { background: #a6e3a1; }
+    .terminal-body { padding: 1rem 1.25rem; overflow-x: auto; }
+    .terminal .prompt { color: #a6e3a1; }
+    .terminal .comment { color: #6c7086; }
+    .terminal .highlight { color: #f9e2af; }
+    .terminal .error { color: #f38ba8; }
+    .terminal .info { color: #89b4fa; }
+
+    /* Sequence diagram */
+    .seq-diagram {
+      margin: 1.5em 0;
+      overflow-x: auto;
+    }
+    .seq-row {
+      display: flex;
+      align-items: stretch;
+      min-height: 2.8rem;
+    }
+    .seq-actor {
+      width: 140px;
+      flex-shrink: 0;
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 0.3rem 0.5rem;
+      border-radius: 6px;
+      line-height: 1.3;
+    }
+    .seq-arrow {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      padding: 0 0.8rem;
+      font-size: 0.82rem;
+      color: var(--color-text-secondary);
+      position: relative;
+    }
+    .seq-arrow .arrow-line {
+      flex: 1;
+      height: 2px;
+      background: var(--color-border);
+      position: relative;
+    }
+    .seq-arrow .arrow-line::after {
+      content: '▸';
+      position: absolute;
+      right: -0.3rem;
+      top: -0.6rem;
+      font-size: 1rem;
+      color: var(--color-text-secondary);
+    }
+    .seq-arrow .arrow-label {
+      position: absolute;
+      top: -1.1rem;
+      left: 50%;
+      transform: translateX(-50%);
+      white-space: nowrap;
+      font-size: 0.78rem;
+      color: var(--color-text);
+      background: #fff;
+      padding: 0 0.4rem;
+    }
+    .seq-actor-a { background: #dbeafe; border: 1px solid #93c5fd; color: #1e40af; }
+    .seq-actor-b { background: #fef3c7; border: 1px solid #fcd34d; color: #92400e; }
+    .seq-actor-c { background: #d1fae5; border: 1px solid #6ee7b7; color: #065f46; }
+    .seq-actor-d { background: #fce7f3; border: 1px solid #f9a8d4; color: #9d174d; }
+    .seq-actor-e { background: #ede9fe; border: 1px solid #c4b5fd; color: #5b21b6; }
+
+    /* Component deep-dive card */
+    .deep-dive {
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      margin: 1.5em 0;
+      overflow: hidden;
+    }
+    .dd-header {
+      padding: 0.8rem 1.2rem;
+      font-family: var(--font-mono);
+      font-weight: 700;
+      font-size: 0.95rem;
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+    }
+    .dd-header .dd-badge {
+      font-size: 0.7rem;
+      padding: 0.15rem 0.5rem;
+      border-radius: 10px;
+      background: var(--color-accent);
+      color: #fff;
+    }
+    .dd-body {
+      padding: 0 1.2rem 1rem;
+      font-size: 0.92rem;
+    }
+    .dd-body p { margin-bottom: 0.6em; }
+    .dd-blue   { background: #eff6ff; }
+    .dd-blue .dd-header { color: #1e40af; }
+    .dd-green  { background: #f0fdf4; }
+    .dd-green .dd-header { color: #065f46; }
+    .dd-pink   { background: #fdf2f8; }
+    .dd-pink .dd-header { color: #9d174d; }
+    .dd-purple { background: #faf5ff; }
+    .dd-purple .dd-header { color: #5b21b6; }
+
+    /* Authentication object anatomy */
+    .auth-anatomy {
+      background: #f8fafc;
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      padding: 1.25rem;
+      margin: 1.5em 0;
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+      line-height: 1.8;
+    }
+    .auth-anatomy .field {
+      display: flex;
+      gap: 0.8rem;
+      align-items: baseline;
+    }
+    .auth-anatomy .field-name {
+      font-weight: 700;
+      min-width: 120px;
+      color: var(--color-accent);
+    }
+    .auth-anatomy .field-desc {
+      font-family: var(--font-sans);
+      font-size: 0.88rem;
+      color: var(--color-text-secondary);
+    }
+    .auth-anatomy .phase-label {
+      display: inline-block;
+      font-size: 0.72rem;
+      font-weight: 700;
+      padding: 0.1rem 0.5rem;
+      border-radius: 4px;
+      margin-bottom: 0.5rem;
+      margin-top: 0.8rem;
+    }
+    .phase-before { background: #fef3c7; color: #92400e; }
+    .phase-after  { background: #d1fae5; color: #065f46; }
+
+    /* Quiz */
+    .quiz-container {
+      background: #f8fafc;
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      padding: 1.25rem;
+      margin: 1.5em 0;
+    }
+    .quiz-container h4 { font-family: var(--font-sans); margin-top: 0; }
+    .quiz-option {
+      display: block;
+      padding: 0.6rem 1rem;
+      margin: 0.4rem 0;
+      background: #fff;
+      border: 1px solid var(--color-border);
+      border-radius: 6px;
+      cursor: pointer;
+      font-family: var(--font-sans);
+      font-size: 0.9rem;
+      transition: all 0.15s;
+    }
+    .quiz-option:hover { border-color: var(--color-accent); background: var(--color-accent-light); }
+    .quiz-option.correct { background: var(--color-success); border-color: var(--color-success-border); }
+    .quiz-option.wrong { background: #fee2e2; border-color: #ef4444; }
+    .quiz-feedback { margin-top: 0.75rem; font-family: var(--font-sans); font-size: 0.88rem; display: none; }
+
+    /* Step counter */
+    .step-number {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 1.6rem; height: 1.6rem;
+      background: var(--color-accent);
+      color: #fff;
+      border-radius: 50%;
+      font-family: var(--font-sans);
+      font-size: 0.8rem;
+      font-weight: 700;
+      margin-right: 0.5rem;
+      flex-shrink: 0;
+    }
+    .step-header {
+      display: flex;
+      align-items: center;
+      margin-top: 1.8em;
+    }
+    .step-header + p { margin-top: 0.5em; }
+  </style>
+</head>
+<body>
+  <div class="prose">
+
+    <div class="lesson-meta">
+      <span class="lesson-number">Lesson 04</span> · Authentication 认证流程 · 约 30 分钟
+    </div>
+
+    <h1>用户名密码是怎么被验证的</h1>
+
+    <p>前两课我们看到了结果：带上用户名密码，请求通过；不带，返回 401。第三课拆解了 FilterChain，知道是 BasicAuthenticationFilter 解析了凭据。但那个 Filter 拿到用户名密码之后做了什么？这节课我们追踪到底。</p>
+
+    <div class="analogy-box">
+      <p><strong>前端类比：</strong>你写过登录页面吧？用户提交表单后，前端调用 <code>POST /api/login</code>，后端拿到用户名密码，去数据库查用户，比对密码，返回 token。Spring Security 的认证流程做的事情完全一样——只是它把「查用户」「比对密码」「生成认证结果」拆成了三个独立的组件，每个都可以替换。这节课我们逐个认识它们。</p>
+    </div>
+
+    <h2>先认识主角：Authentication 对象</h2>
+
+    <p>在开始追踪之前，你需要知道一个贯穿整个认证流程的核心对象——<code>Authentication</code>。它是 Spring Security 对「认证信息」的抽象，整个认证流程就是围绕它的创建和填充展开的。</p>
+
+    <div class="auth-anatomy">
+      <div class="phase-label phase-before">认证前（用户刚提交凭据）</div>
+      <div class="field">
+        <span class="field-name">principal</span>
+        <span class="field-desc">用户名（字符串），比如 "admin"</span>
+      </div>
+      <div class="field">
+        <span class="field-name">credentials</span>
+        <span class="field-desc">密码（字符串），比如 "123456"</span>
+      </div>
+      <div class="field">
+        <span class="field-name">authorities</span>
+        <span class="field-desc">空集合（还没验证，不知道有什么权限）</span>
+      </div>
+      <div class="field">
+        <span class="field-name">authenticated</span>
+        <span class="field-desc">false（还没认证）</span>
+      </div>
+
+      <div class="phase-label phase-after">认证后（验证通过）</div>
+      <div class="field">
+        <span class="field-name">principal</span>
+        <span class="field-desc">UserDetails 对象（从数据库加载的完整用户信息）</span>
+      </div>
+      <div class="field">
+        <span class="field-name">credentials</span>
+        <span class="field-desc">null（出于安全考虑，认证后清除密码）</span>
+      </div>
+      <div class="field">
+        <span class="field-name">authorities</span>
+        <span class="field-desc">[ROLE_ADMIN, ...]（用户的权限集合）</span>
+      </div>
+      <div class="field">
+        <span class="field-name">authenticated</span>
+        <span class="field-desc">true</span>
+      </div>
+    </div>
+
+    <p>认证的本质就是：拿一个「未认证的 Authentication」，换一个「已认证的 Authentication」。中间的过程，就是验证凭据、加载权限。</p>
+
+    <h2>认证的四层委托</h2>
+
+    <p>第三课我们学了 FilterChain 的三层委托。认证流程也有自己的委托链，从 Filter 到你的数据库，一共四层：</p>
+
+    <div class="deep-dive dd-blue">
+      <div class="dd-header">
+        <span class="dd-badge">第 1 层</span>
+        AuthenticationFilter（认证入口 Filter）
+      </div>
+      <div class="dd-body">
+        <p>负责从请求中提取凭据（用户名密码、JWT 等），创建一个「未认证的 Authentication」对象，然后调用 AuthenticationManager。</p>
+        <p>在 HttpBasic 模式下是 <code>BasicAuthenticationFilter</code>；在表单登录模式下是 <code>UsernamePasswordAuthenticationFilter</code>；后续我们用 JWT 时，会自己写一个 Filter 来替代它们。</p>
+      </div>
+    </div>
+
+    <div class="deep-dive dd-green">
+      <div class="dd-header">
+        <span class="dd-badge">第 2 层</span>
+        AuthenticationManager（认证管理器）
+      </div>
+      <div class="dd-body">
+        <p>认证流程的「调度中心」。它是一个接口，只有一个方法：</p>
+        <pre><code>public interface AuthenticationManager {
+    Authentication authenticate(Authentication authentication)
+        throws AuthenticationException;
+}</code></pre>
+        <p>默认实现是 <code>ProviderManager</code>。它自己不验证，而是把 Authentication 转交给下一层。</p>
+        <p>前端类比：相当于一个 Router 中间件的入口函数，接收请求后分发给具体的处理逻辑。</p>
+      </div>
+    </div>
+
+    <div class="deep-dive dd-pink">
+      <div class="dd-header">
+        <span class="dd-badge">第 3 层</span>
+        AuthenticationProvider（认证执行者）
+      </div>
+      <div class="dd-body">
+        <p>真正干活的角色。ProviderManager 内部维护了一个 Provider 列表，逐个尝试：</p>
+        <pre><code>public interface AuthenticationProvider {
+    Authentication authenticate(Authentication authentication)
+        throws AuthenticationException;
+    boolean supports(Class&lt;?&gt; authentication);
+}</code></pre>
+        <p><code>supports()</code> 方法决定这个 Provider 能不能处理当前类型的 Authentication。<code>authenticate()</code> 执行实际验证。</p>
+        <p>最常用的实现是 <code>DaoAuthenticationProvider</code>——它从数据库加载用户，用 PasswordEncoder 比对密码。这就是我们课程的主线。</p>
+      </div>
+    </div>
+
+    <div class="deep-dive dd-purple">
+      <div class="dd-header">
+        <span class="dd-badge">第 4 层</span>
+        UserDetailsService + PasswordEncoder
+      </div>
+      <div class="dd-body">
+        <p>DaoAuthenticationProvider 内部的两个工具：</p>
+        <p><code>UserDetailsService</code>：根据用户名从数据库加载用户信息，返回 <code>UserDetails</code> 对象。</p>
+        <p><code>PasswordEncoder</code>：比对用户输入的密码和数据库中存储的密码哈希是否匹配。默认用 BCrypt。</p>
+        <p>前端类比：UserDetailsService 相当于 <code>db.users.findOne({ username })</code>；PasswordEncoder 相当于 <code>bcrypt.compare(inputPassword, storedHash)</code>。</p>
+      </div>
+    </div>
+
+    <h2>完整流程：一次认证的旅程</h2>
+
+    <p>现在我们把四层串起来，跟踪一个完整的认证过程。假设用户带着 <code>admin / 123456</code> 访问系统：</p>
+
+    <div class="diagram">
+      <div style="font-family:var(--font-mono);font-size:0.8rem;line-height:1.7;text-align:left;white-space:pre;display:inline-block;background:#fafafa;padding:1.25rem 1.5rem;border-radius:6px;border:1px solid var(--color-border);overflow-x:auto;"><span style="color:#1e40af;font-weight:700;">BasicAuthenticationFilter</span>（第 1 层）
+  │  解析 Authorization 头 → 提取 username="admin", password="123456"
+  │  创建 UsernamePasswordAuthenticationToken（未认证）
+  │
+  ▼  调用 authenticationManager.authenticate(token)
+<span style="color:#065f46;font-weight:700;">ProviderManager</span>（第 2 层）
+  │  遍历内部的 Provider 列表
+  │  问每个 Provider：你支持这种 Authentication 吗？
+  │  DaoAuthenticationProvider.supports() → true
+  │
+  ▼  委托给 DaoAuthenticationProvider
+<span style="color:#9d174d;font-weight:700;">DaoAuthenticationProvider</span>（第 3 层）
+  │
+  ├─ 调用 <span style="color:#5b21b6;">userDetailsService.loadUserByUsername("admin")</span>（第 4 层）
+  │   → 查数据库 → 找到用户 → 返回 UserDetails（含密码哈希、权限）
+  │
+  ├─ 调用 <span style="color:#5b21b6;">passwordEncoder.matches("123456", userDetails.getPassword())</span>
+  │   → BCrypt 比对 → 匹配！
+  │
+  └─ 构建一个新的 Authentication 对象：
+      principal = UserDetails（完整用户信息）
+      credentials = null（清除密码）
+      authorities = UserDetails 中的权限集合
+      authenticated = true
+  │
+  ▼  返回已认证的 Authentication
+<span style="color:#1e40af;font-weight:700;">BasicAuthenticationFilter</span>（回到第 1 层）
+  │  将已认证的 Authentication 写入 SecurityContext
+  │  SecurityContextHolder.getContext().setAuthentication(auth)
+  │
+  ▼  请求继续经过后续 Filter → AuthorizationFilter 检查权限 → Controller</div>
+      <div class="diagram-caption">图 1：一次完整认证的调用链。四层委托，每层各司其职。</div>
+    </div>
+
+    <div class="callout callout-warning">
+      <div class="callout-title">为什么分这么多层？</div>
+      <p>你可能会想：一个 <code>if (password.equals(db.password))</code> 就能搞定的事，为什么要拆成四层？答案是<strong>可扩展性</strong>。ProviderManager 可以持有多个 Provider——用户名密码用 DaoAuthenticationProvider，JWT 用 JwtAuthenticationProvider，LDAP 用 LdapAuthenticationProvider。每种认证方式是一个独立的 Provider，互不干扰。你想加一种新的认证方式？实现一个 Provider 就行，其他代码不用改。</p>
+    </div>
+
+    <h2>深入 DaoAuthenticationProvider</h2>
+
+    <p>DaoAuthenticationProvider 是认证流程的核心。它的 <code>authenticate()</code> 方法做了三件事，我们逐行拆解：</p>
+
+    <pre><code>// DaoAuthenticationProvider 的核心逻辑（简化版）
+public Authentication authenticate(Authentication authentication)
+        throws AuthenticationException {
+
+    // ① 从 Authentication 中提取用户名
+    String username = authentication.getName();
+
+    // ② 调用 UserDetailsService 从数据库加载用户
+    UserDetails userDetails = userDetailsService.loadUserByUsername(username);
+    //    如果用户名不存在 → 抛出 UsernameNotFoundException
+
+    // ③ 用 PasswordEncoder 比对密码
+    if (!passwordEncoder.matches(presentedPassword, userDetails.getPassword())) {
+        throw new BadCredentialsException("密码错误");
+    }
+
+    // ④ 构建已认证的 Authentication 并返回
+    return createSuccessAuthentication(userDetails, userDetails, userDetails.getAuthorities());
+}</code></pre>
+
+    <p>注意第 ② 步：如果用户名不存在，抛的是 <code>UsernameNotFoundException</code>。如果密码错误，抛的是 <code>BadCredentialsException</code>。这两个异常最终都会被 ExceptionTranslationFilter 捕获，转换为 401 响应。</p>
+
+    <div class="sidenote">
+      <span class="sidenote-label">安全细节</span>
+      实际上 Spring Security 会把「用户名不存在」也包装成 <code>BadCredentialsException</code>，对外统一返回「用户名或密码错误」——不给攻击者任何线索。这是防御「用户名枚举攻击」的标准做法。
+    </div>
+
+    <h2>动手：自定义 UserDetailsService</h2>
+
+    <p>理论够了，来写代码。第二课结束时我们知道：自定义 SecurityFilterChain 后，自动配置退出，默认用户消失。这节课我们要把用户信息接回来——从数据库加载。</p>
+
+    <div class="step-header">
+      <span class="step-number">1</span>
+      <h2 style="margin-top:0; border:none; padding:0;">准备数据库表</h2>
+    </div>
+
+    <p>先在 MySQL 中创建用户表。暂时用简单的结构，后续 RBAC 课程会扩展：</p>
+
+    <pre><code>CREATE TABLE sys_user (
+    id          BIGINT PRIMARY KEY AUTO_INCREMENT,
+    username    VARCHAR(50) NOT NULL UNIQUE,
+    password    VARCHAR(200) NOT NULL,   -- 存 BCrypt 哈希
+    enabled     BOOLEAN DEFAULT TRUE,
+    create_time DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 插入测试用户（密码是 BCrypt 加密后的 "123456"）
+INSERT INTO sys_user (username, password) VALUES
+('admin', '$2a$10$EqKcp1WFKs6ILVF4MBOyXOVDNJKyHEvMlMzQboGOXJzUOZqLn7w9e');</code></pre>
+
+    <div class="callout callout-tip">
+      <div class="callout-title">BCrypt 密码怎么来的？</div>
+      <p>你可以在项目中写一个临时的 main 方法来生成：</p>
+      <pre><code>BCryptPasswordEncoder encoder = new BCryptPasswordEncoder();
+String hashed = encoder.encode("123456");
+System.out.println(hashed);</code></pre>
+      <p>每次生成的哈希不同（因为 salt 随机），但都能被 <code>matches()</code> 正确验证。</p>
+    </div>
+
+    <div class="step-header">
+      <span class="step-number">2</span>
+      <h2 style="margin-top:0; border:none; padding:0;">MyBatis-Plus 实体和 Mapper</h2>
+    </div>
+
+    <pre><code>// 实体类
+@Data
+@TableName("sys_user")
+public class SysUser {
+    private Long id;
+    private String username;
+    private String password;
+    private Boolean enabled;
+    private LocalDateTime createTime;
+}
+
+// Mapper
+@Mapper
+public interface SysUserMapper extends BaseMapper&lt;SysUser&gt; {
+}</code></pre>
+
+    <div class="step-header">
+      <span class="step-number">3</span>
+      <h2 style="margin-top:0; border:none; padding:0;">实现 UserDetailsService</h2>
+    </div>
+
+    <p>这是本课的核心代码。我们需要告诉 Spring Security 怎么从数据库加载用户：</p>
+
+    <pre><code>@Service
+public class CustomUserDetailsService implements UserDetailsService {
+
+    @Autowired
+    private SysUserMapper userMapper;
+
+    @Override
+    public UserDetails loadUserByUsername(String username)
+            throws UsernameNotFoundException {
+
+        // ① 从数据库查询用户
+        SysUser sysUser = userMapper.selectOne(
+            new LambdaQueryWrapper&lt;SysUser&gt;()
+                .eq(SysUser::getUsername, username)
+        );
+
+        if (sysUser == null) {
+            throw new UsernameNotFoundException("用户不存在: " + username);
+        }
+
+        // ② 转换为 Spring Security 的 UserDetails
+        return User.builder()
+            .username(sysUser.getUsername())
+            .password(sysUser.getPassword())      // BCrypt 哈希
+            .disabled(!sysUser.getEnabled())
+            .authorities("ROLE_USER")              // 暂时给默认角色
+            .build();
+    }
+}</code></pre>
+
+    <p>就这么简单。你只需要实现一个方法：<code>loadUserByUsername</code>。Spring Security 的 DaoAuthenticationProvider 会在认证时自动调用它。</p>
+
+    <div class="analogy-box">
+      <p><strong>前端类比：</strong>这就像你在 Express 中写了一个 <code>getUserFromDB(username)</code> 函数，然后告诉框架：「每次需要验证用户时，调用这个函数去拿用户信息。」框架负责调用时机和异常处理，你只负责「怎么查」和「返回什么」。</p>
+    </div>
+
+    <div class="step-header">
+      <span class="step-number">4</span>
+      <h2 style="margin-top:0; border:none; padding:0;">配置 SecurityFilterChain</h2>
+    </div>
+
+    <p>现在把 UserDetailsService 和 PasswordEncoder 注册到 SecurityConfig 中：</p>
+
+    <pre><code>@Configuration
+@EnableWebSecurity
+public class SecurityConfig {
+
+    @Bean
+    public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
+        http
+            .csrf(csrf -> csrf.disable())
+            .authorizeHttpRequests(auth -> auth
+                .requestMatchers("/api/hello").permitAll()
+                .anyRequest().authenticated()
+            )
+            .httpBasic(Customizer.withDefaults());  // 暂时用 Basic Auth 测试
+
+        return http.build();
+    }
+
+    // 注册 PasswordEncoder
+    @Bean
+    public PasswordEncoder passwordEncoder() {
+        return new BCryptPasswordEncoder();
+    }
+}</code></pre>
+
+    <p>注意：你不需要手动注册 <code>UserDetailsService</code>——因为 <code>CustomUserDetailsService</code> 上有 <code>@Service</code> 注解，Spring 会自动发现它。DaoAuthenticationProvider 会自动从容器中获取 UserDetailsService 和 PasswordEncoder。</p>
+
+    <div class="sidenote">
+      <span class="sidenote-label">自动注入的魔法</span>
+      Spring Security 的自动配置会检查容器中是否有 <code>UserDetailsService</code> 和 <code>PasswordEncoder</code> 的 Bean。如果有，就自动把它们注入到 DaoAuthenticationProvider 中。这就是为什么你只需要实现接口，不需要手动组装——Spring 帮你完成了依赖注入。
+    </div>
+
+    <div class="step-header">
+      <span class="step-number">5</span>
+      <h2 style="margin-top:0; border:none; padding:0;">测试</h2>
+    </div>
+
+    <p>启动项目，用 curl 测试：</p>
+
+    <div class="terminal">
+      <div class="terminal-header">
+        <span class="terminal-dot red"></span>
+        <span class="terminal-dot yellow"></span>
+        <span class="terminal-dot green"></span>
+      </div>
+      <div class="terminal-body">
+<span class="comment"># 不携带凭据 → 401</span>
+<span class="prompt">$</span> curl -i http://localhost:8080/api/hello
+
+<span class="error">HTTP/1.1 401</span>
+
+<span class="comment"># 错误的密码 → 401</span>
+<span class="prompt">$</span> curl -i -u admin:wrongpassword http://localhost:8080/api/hello
+
+<span class="error">HTTP/1.1 401</span>
+
+<span class="comment"># 正确的用户名密码 → 200</span>
+<span class="prompt">$</span> curl -i -u admin:123456 http://localhost:8080/api/hello
+
+<span class="info">HTTP/1.1 200</span>
+Hello, Security!
+      </div>
+    </div>
+
+    <p>现在用户信息来自你的数据库了，不再是内存中的默认用户。</p>
+
+    <h2>PasswordEncoder：密码是怎么比对的</h2>
+
+    <p>你可能注意到了，数据库中存的不是明文密码，而是 <code>$2a$10$EqK...</code> 这样的字符串。这是 BCrypt 哈希。</p>
+
+    <p>PasswordEncoder 有两个核心方法：</p>
+
+    <pre><code>public interface PasswordEncoder {
+    // 编码（注册时用）：明文 → 哈希
+    String encode(CharSequence rawPassword);
+
+    // 比对（登录时用）：明文 vs 哈希 → boolean
+    boolean matches(CharSequence rawPassword, String encodedPassword);
+}</code></pre>
+
+    <p>BCrypt 的特点是每次 encode 结果不同（因为随机 salt），但 matches 能正确判断。所以你不能直接用 <code>encode("123456").equals(db.password)</code> 来比对——必须用 <code>matches()</code>。</p>
+
+    <div class="callout callout-warning">
+      <div class="callout-title">永远不要存明文密码</div>
+      <p>这是一个工程底线。BCrypt 是目前推荐的密码哈希算法——它内置了 salt（防彩虹表）和可调节的 cost factor（防暴力破解）。Spring Security 默认提供 BCryptPasswordEncoder，生产环境直接用就好。</p>
+    </div>
+
+    <h2>总结：认证流程的关键路径</h2>
+
+    <p>让我们用一张图总结这节课学到的所有内容：</p>
+
+    <div class="diagram">
+      <div style="font-family:var(--font-mono);font-size:0.78rem;line-height:1.7;text-align:left;white-space:pre;display:inline-block;background:#fafafa;padding:1.25rem 1.5rem;border-radius:6px;border:1px solid var(--color-border);overflow-x:auto;">请求（携带用户名密码）
+  │
+  ▼
+<span style="color:#1e40af;">BasicAuthenticationFilter</span> ── 提取凭据，创建未认证 Authentication
+  │
+  ▼
+<span style="color:#065f46;">ProviderManager</span> ── 找到合适的 Provider
+  │
+  ▼
+<span style="color:#9d174d;">DaoAuthenticationProvider</span> ── 协调认证逻辑
+  │
+  ├──── <span style="color:#5b21b6;">UserDetailsService</span> ── 从数据库加载用户
+  │         └─ MyBatis-Plus → SELECT * FROM sys_user WHERE username = ?
+  │
+  ├──── <span style="color:#5b21b6;">PasswordEncoder</span> ── 比对密码
+  │         └─ BCrypt.matches(inputPassword, storedHash)
+  │
+  └──── 成功 → 创建已认证 Authentication（含 authorities）
+  │
+  ▼
+<span style="color:#1e40af;">BasicAuthenticationFilter</span> ── 写入 SecurityContext
+  │
+  ▼
+请求继续 → AuthorizationFilter → Controller</div>
+      <div class="diagram-caption">图 2：认证流程全景。四个组件各司其职，每层都可以独立替换。</div>
+    </div>
+
+    <p>下节课我们会把这个流程从 HttpBasic 切换到自定义登录接口 + JWT 签发。但认证的核心链路不会变——变的只是第 1 层的 Filter（从 BasicAuthenticationFilter 换成我们自己的 JWT Filter）和第 4 层的数据来源。</p>
+
+    <h2>动手挑战</h2>
+
+    <div class="quiz-container">
+      <h4>自检题：在 DaoAuthenticationProvider 的认证过程中，如果用户名不存在，会发生什么？</h4>
+      <div class="quiz-option" data-correct="false" onclick="checkAnswer(this)">
+        A. 返回 null，由调用方判断
+      </div>
+      <div class="quiz-option" data-correct="false" onclick="checkAnswer(this)">
+        B. 抛出 AuthenticationException，直接返回 403
+      </div>
+      <div class="quiz-option" data-correct="true" onclick="checkAnswer(this)">
+        C. UserDetailsService 抛出 UsernameNotFoundException，最终被转为 401
+      </div>
+      <div class="quiz-option" data-correct="false" onclick="checkAnswer(this)">
+        D. DaoAuthenticationProvider 返回一个匿名用户 Authentication
+      </div>
+      <div class="quiz-feedback" id="quiz-feedback"></div>
+    </div>
+
+    <div class="callout callout-info">
+      <div class="callout-title">动手任务</div>
+      <p>在你的 security-lab 项目中完成以下练习：</p>
+      <p>1. 创建 sys_user 表，插入两条测试用户（admin 和 user），密码都用 BCrypt 加密</p>
+      <p>2. 实现 CustomUserDetailsService，从数据库加载用户</p>
+      <p>3. 注册 PasswordEncoder Bean，启动项目</p>
+      <p>4. 用 curl 测试：正确密码（200）、错误密码（401）、不存在的用户（401）</p>
+      <p>5. 思考题：如果我把 <code>loadUserByUsername</code> 中的 <code>authorities("ROLE_USER")</code> 改成从数据库的角色字段读取，需要怎么改？（下节课会用到）</p>
+    </div>
+
+    <div class="callout callout-info">
+      <div class="callout-title">推荐阅读</div>
+      <p><a href="https://docs.spring.io/spring-security/reference/servlet/authentication/architecture.html">Spring Security 官方文档 - Authentication Architecture</a>，重点看 ProviderManager 和 DaoAuthenticationProvider 两节。另外推荐 <a href="https://www.baeldung.com/spring-security-authentication-provider">Baeldung - Authentication Provider in Spring Security</a>，有完整的代码示例。</p>
+    </div>
+
+    <div class="followup-reminder">
+      <strong>有疑问？随时追问</strong>
+      比如：「ProviderManager 可以有多个 Provider，那它怎么决定用哪个？」「UserDetails 接口有哪些方法？」「为什么认证后要清除 credentials？」——都可以问我。
+    </div>
+
+    <div class="lesson-footer">
+      <a href="0003-filterchain-deep-dive.html" class="prev-lesson">← 上一课：FilterChain 深入拆解</a>
+      <a href="0005-security-context.html" class="next-lesson">下一课：SecurityContext 与请求传递 →</a>
+    </div>
+
+  </div>
+
+  <script>
+    function checkAnswer(el) {
+      const container = el.closest('.quiz-container');
+      const options = container.querySelectorAll('.quiz-option');
+      const feedback = container.querySelector('#quiz-feedback');
+
+      if (container.dataset.answered) return;
+      container.dataset.answered = 'true';
+
+      const isCorrect = el.dataset.correct === 'true';
+
+      options.forEach(opt => {
+        if (opt.dataset.correct === 'true') {
+          opt.classList.add('correct');
+        } else if (opt === el && !isCorrect) {
+          opt.classList.add('wrong');
+        }
+        opt.style.pointerEvents = 'none';
+      });
+
+      feedback.style.display = 'block';
+      if (isCorrect) {
+        feedback.innerHTML = '✅ <strong>正确！</strong>UserDetailsService.loadUserByUsername() 找不到用户时抛出 UsernameNotFoundException。DaoAuthenticationProvider 捕获后，将其包装为 BadCredentialsException（统一返回「用户名或密码错误」，防止用户名枚举攻击）。最终 ExceptionTranslationFilter 将其转为 401 响应。';
+        feedback.style.color = '#065f46';
+      } else {
+        feedback.innerHTML = '❌ <strong>再想想。</strong>正确答案是 C。A 错在 UserDetailsService 不会返回 null，而是抛异常；B 错在返回的是 401 不是 403（403 是授权问题）；D 错在匿名用户是 AnonymousAuthenticationFilter 设置的，不是认证失败时的行为。关键：用户名不存在和密码错误走的是同一条路径——最终都返回 401。';
+        feedback.style.color = '#991b1b';
+      }
+    }
+  </script>
+</body>
+</html>

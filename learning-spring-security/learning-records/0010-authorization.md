@@ -1,0 +1,3 @@
+# Authorization 授权机制：URL 级鉴权实战
+
+通过第 9 课，用户掌握了 URL 级权限控制的实现。核心认知：401（未认证）和 403（未授权）是两个不同的状态码，分别由 AuthenticationEntryPoint 和 AccessDeniedHandler 处理。authorizeHttpRequests() DSL 用 requestMatchers 匹配 URL 模式 + 访问条件（permitAll/authenticated/hasRole/hasAuthority）声明规则。规则按书写顺序匹配，先匹配的优先，anyRequest() 永远放最后。hasRole("ADMIN") 自动加 ROLE_ 前缀，hasAuthority("user:read") 精确匹配——这是常见陷阱。requestMatchers 支持 HTTP 方法区分，同一 URL 路径的 GET 和 DELETE 可以有不同权限要求。AuthorizationFilter 内部流程：获取 Authentication → 遍历规则匹配 → 调用 AuthorizationManager 决策 → 放行或抛 AccessDeniedException → ExceptionTranslationFilter 根据 Authentication 是否存在区分 401/403。URL 鉴权的局限性：粒度不够细（无法区分「自己的数据」和「别人的数据」）、规则散落难维护、无法表达复杂 OR 逻辑——这些是方法级鉴权（@PreAuthorize）要解决的问题。

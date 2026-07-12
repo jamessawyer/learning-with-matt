@@ -1,0 +1,685 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>第 14 课 · 课程回顾与路线图</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    .terminal {
+      background: #1e1e2e;
+      color: #cdd6f4;
+      border-radius: 8px;
+      padding: 0;
+      margin: 1.5em 0;
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+      line-height: 1.6;
+      overflow: hidden;
+    }
+    .terminal-header {
+      background: #313244;
+      padding: 0.5rem 1rem;
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+    }
+    .terminal-dot { width: 10px; height: 10px; border-radius: 50%; }
+    .terminal-dot.red { background: #f38ba8; }
+    .terminal-dot.yellow { background: #f9e2af; }
+    .terminal-dot.green { background: #a6e3a1; }
+    .terminal-body { padding: 1rem 1.25rem; overflow-x: auto; }
+    .terminal .prompt { color: #a6e3a1; }
+    .terminal .comment { color: #6c7086; }
+    .terminal .highlight { color: #f9e2af; }
+    .terminal .error { color: #f38ba8; }
+    .terminal .info { color: #89b4fa; }
+
+    /* Phase timeline */
+    .phase-timeline {
+      position: relative;
+      margin: 2em 0;
+      padding-left: 2rem;
+    }
+    .phase-timeline::before {
+      content: '';
+      position: absolute;
+      left: 0.5rem;
+      top: 0;
+      bottom: 0;
+      width: 2px;
+      background: var(--color-border);
+    }
+    .phase-item {
+      position: relative;
+      margin-bottom: 1.5rem;
+      padding: 0.8rem 1.2rem;
+      background: #fafafa;
+      border-radius: 0 8px 8px 0;
+      border: 1px solid var(--color-border);
+    }
+    .phase-item::before {
+      content: '';
+      position: absolute;
+      left: -1.65rem;
+      top: 1.1rem;
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      border: 2px solid var(--color-accent);
+      background: white;
+    }
+    .phase-item.phase-done::before {
+      background: var(--color-accent);
+    }
+    .phase-label {
+      font-family: var(--font-sans);
+      font-size: 0.7rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--color-accent);
+      margin-bottom: 0.2rem;
+    }
+    .phase-title {
+      font-family: var(--font-sans);
+      font-size: 1rem;
+      font-weight: 600;
+      margin-bottom: 0.3rem;
+    }
+    .phase-lessons {
+      font-size: 0.85rem;
+      color: var(--color-text-secondary);
+      line-height: 1.5;
+    }
+
+    /* Knowledge map */
+    .knowledge-map {
+      background: #fafafa;
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      padding: 1.5rem;
+      margin: 1.5em 0;
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      line-height: 1.8;
+      overflow-x: auto;
+      white-space: pre;
+    }
+
+    /* Concept bridge table */
+    .bridge-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 1.5em 0;
+      font-size: 0.88rem;
+    }
+    .bridge-table th {
+      font-family: var(--font-sans);
+      font-size: 0.78rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      color: var(--color-text-secondary);
+      text-align: left;
+      padding: 0.6rem 0.8rem;
+      border-bottom: 2px solid var(--color-border);
+    }
+    .bridge-table td {
+      padding: 0.6rem 0.8rem;
+      border-bottom: 1px solid #f1f5f9;
+      vertical-align: top;
+    }
+    .bridge-table tr:last-child td { border-bottom: none; }
+    .bridge-table .fe-col { color: var(--color-accent); font-weight: 500; }
+    .bridge-table .arrow-col { color: var(--color-text-secondary); text-align: center; }
+    .bridge-table .be-col { font-weight: 500; }
+
+    /* Lesson card grid */
+    .lesson-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 0.8rem;
+      margin: 1.5em 0;
+    }
+    .lesson-card {
+      border: 1px solid var(--color-border);
+      border-radius: 6px;
+      padding: 0.8rem 1rem;
+      font-size: 0.85rem;
+    }
+    .lesson-card .lc-num {
+      font-family: var(--font-mono);
+      font-size: 0.7rem;
+      color: var(--color-accent);
+      font-weight: 700;
+    }
+    .lesson-card .lc-title {
+      font-family: var(--font-sans);
+      font-weight: 600;
+      font-size: 0.88rem;
+      margin: 0.15rem 0 0.3rem 0;
+    }
+    .lesson-card .lc-insight {
+      color: var(--color-text-secondary);
+      font-size: 0.82rem;
+      line-height: 1.5;
+    }
+
+    /* Roadmap path */
+    .roadmap-path {
+      border: 2px solid var(--color-accent);
+      border-radius: 8px;
+      padding: 1.25rem 1.5rem;
+      margin: 1.5em 0;
+      background: linear-gradient(135deg, #eff6ff 0%, #f8fafc 100%);
+    }
+    .roadmap-path h4 {
+      font-family: var(--font-sans);
+      font-size: 1rem;
+      color: var(--color-accent);
+      margin: 0 0 0.5rem 0;
+      border: none;
+      padding: 0;
+    }
+    .roadmap-step {
+      display: flex;
+      align-items: baseline;
+      gap: 0.8rem;
+      margin: 0.5rem 0;
+      font-size: 0.9rem;
+    }
+    .roadmap-num {
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      font-weight: 700;
+      color: var(--color-accent);
+      min-width: 1.5rem;
+    }
+
+    /* Final quiz - comprehensive */
+    .quiz-container {
+      background: #f8fafc;
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      padding: 1.25rem;
+      margin: 1.5em 0;
+    }
+    .quiz-container h4 {
+      font-size: 0.95rem;
+      margin-bottom: 0.8rem;
+    }
+    .quiz-option {
+      padding: 0.6rem 1rem;
+      margin: 0.3rem 0;
+      border: 1px solid var(--color-border);
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 0.88rem;
+      transition: all 0.15s;
+    }
+    .quiz-option:hover { background: #f1f5f9; }
+    .quiz-option.correct { background: #dcfce7; border-color: #86efac; }
+    .quiz-option.wrong { background: #fee2e2; border-color: #fca5a5; }
+    .quiz-feedback {
+      display: none;
+      margin-top: 0.8rem;
+      padding: 0.8rem 1rem;
+      border-radius: 6px;
+      font-size: 0.88rem;
+      line-height: 1.6;
+    }
+
+    /* Achievement banner */
+    .achievement-banner {
+      text-align: center;
+      padding: 2rem 1.5rem;
+      margin: 2em 0;
+      background: linear-gradient(135deg, #1e40af 0%, #7c3aed 100%);
+      border-radius: 12px;
+      color: white;
+    }
+    .achievement-banner h3 {
+      color: white;
+      font-size: 1.5rem;
+      margin: 0 0 0.5rem 0;
+      border: none;
+    }
+    .achievement-banner p {
+      color: rgba(255,255,255,0.85);
+      font-size: 0.95rem;
+      margin: 0;
+    }
+  </style>
+</head>
+<body>
+  <div class="prose">
+
+    <div class="lesson-meta">
+      <span class="lesson-number">Lesson 14</span> · 课程回顾与路线图 · 约 30 分钟
+    </div>
+
+    <h1>从 FilterChain 到安全架构师</h1>
+
+    <p>14 节课前，我们从「Spring Security 是什么」开始。现在你知道了远不止这些——你理解了请求从进入 Servlet 容器到抵达 Controller 之前经过的每一道安全关卡，你能手写 JWT 认证和 RBAC 鉴权，你知道异常处理有两个战场，你甚至搞清楚了 SecurityContext 在线程间传递的底层机制。</p>
+
+    <p>这节课不写新代码。我们做三件事：回顾整条知识链路，把散落的知识点连成一张网；把你已经掌握的前端概念做一次完整的后端映射；然后画一张路线图——接下来学什么，怎么学，和你已有的微服务学习计划怎么衔接。</p>
+
+    <h2>知识全景：你走过的路</h2>
+
+    <p>让我们用一条时间线回顾这 14 课。五个阶段，从全景到细节，从机制到实战，从实战到进阶。</p>
+
+    <div class="phase-timeline">
+      <div class="phase-item phase-done">
+        <div class="phase-label">Phase 1 · 建立全局视图</div>
+        <div class="phase-title">安全的世界长什么样</div>
+        <div class="phase-lessons">
+          第 1 课 全景图 — Spring Security 是什么、FilterChain 的核心地位<br>
+          第 2 课 第一个安全配置 — SecurityFilterChain Bean、HttpSecurity DSL<br>
+          第 3 课 FilterChain 深入 — DelegatingFilterProxy → FilterChainProxy → SecurityFilterChain
+        </div>
+      </div>
+      <div class="phase-item phase-done">
+        <div class="phase-label">Phase 2 · 认证机制</div>
+        <div class="phase-title">验证「你是谁」</div>
+        <div class="phase-lessons">
+          第 4 课 认证流程 — AuthenticationManager → Provider → UserDetailsService 全链路<br>
+          第 5 课 SecurityContext — ThreadLocal 存储、生命周期、异步丢失问题<br>
+          第 6 课 自定义登录与 JWT — 无状态认证、token 签发
+        </div>
+      </div>
+      <div class="phase-item phase-done">
+        <div class="phase-label">Phase 3 · 授权机制</div>
+        <div class="phase-title">验证「你能干什么」</div>
+        <div class="phase-lessons">
+          第 7 课 JWT Filter — 每次请求验证 token、设置 SecurityContext<br>
+          第 8 课 RBAC 数据库 — 用户-角色-权限三实体、MyBatis-Plus 查询<br>
+          第 9 课 URL 鉴权 — authorizeHttpRequests()、requestMatchers() 规则链<br>
+          第 10 课 方法级鉴权 — @PreAuthorize、SpEL、@EnableMethodSecurity
+        </div>
+      </div>
+      <div class="phase-item phase-done">
+        <div class="phase-label">Phase 4 · 实战整合</div>
+        <div class="phase-title">把零件装上车</div>
+        <div class="phase-lessons">
+          第 11 课 全局异常处理 — 两个战场（FilterChain 层 vs Controller 层）<br>
+          第 12 课 安全工具类 — SecurityUtils、CustomUserDetails、CORS、安全响应头
+        </div>
+      </div>
+      <div class="phase-item phase-done">
+        <div class="phase-label">Phase 5 · 进阶</div>
+        <div class="phase-title">知其所以然</div>
+        <div class="phase-lessons">
+          第 13 课 SecurityContext 进阶 — 三种策略、异步传递方案、@Scheduled、虚拟线程<br>
+          第 14 课 课程回顾与路线图 — 你在这里
+        </div>
+      </div>
+    </div>
+
+    <h2>知识地图：概念之间的连线</h2>
+
+    <p>孤立的知识点不构成能力。真正的理解在于知道 A 和 B 之间的关系。下面是这 13 个核心概念的关系图——不是线性列表，而是一张网。</p>
+
+    <div class="knowledge-map"><span style="color:#1e40af;font-weight:700;">FilterChain</span>（第1-3课）── 安全的中枢神经系统
+     │
+     ├── <span style="color:#065f46;font-weight:700;">认证链路</span>（第4-6课）
+     │    SecurityContextPersistenceFilter
+     │      → 恢复/持久化 <span style="color:#065f46;font-weight:700;">SecurityContext</span>
+     │    UsernamePasswordAuthenticationFilter / JWT Filter
+     │      → 提取凭据 → <span style="color:#065f46;font-weight:700;">AuthenticationManager</span>
+     │        → <span style="color:#065f46;font-weight:700;">AuthenticationProvider</span>
+     │          → <span style="color:#065f46;font-weight:700;">UserDetailsService</span>（数据库）
+     │          → <span style="color:#065f46;font-weight:700;">PasswordEncoder</span>（密码比对）
+     │        → 认证成功 → 写入 SecurityContext
+     │
+     ├── <span style="color:#9d174d;font-weight:700;">授权链路</span>（第7-10课）
+     │    JWT Filter（每次请求）
+     │      → 解析 token → 写入 SecurityContext
+     │    AuthorizationFilter（URL 级）
+     │      → 读取 <span style="color:#9d174d;font-weight:700;">RBAC</span> 权限 → <span style="color:#9d174d;font-weight:700;">GrantedAuthority</span>
+     │    <span style="color:#9d174d;font-weight:700;">@PreAuthorize</span>（方法级）
+     │      → SpEL 表达式 → SecurityContext 中的权限
+     │
+     ├── <span style="color:#92400e;font-weight:700;">异常处理</span>（第11课）
+     │    FilterChain 层 → ExceptionTranslationFilter
+     │      → <span style="color:#92400e;font-weight:700;">AuthenticationEntryPoint</span>（401）
+     │      → <span style="color:#92400e;font-weight:700;">AccessDeniedHandler</span>（403）
+     │    Controller 层 → <span style="color:#92400e;font-weight:700;">@RestControllerAdvice</span>
+     │
+     └── <span style="color:#5b21b6;font-weight:700;">基础设施</span>（第12-13课）
+          <span style="color:#5b21b6;font-weight:700;">SecurityUtils</span> → 封装 SecurityContext 操作
+          <span style="color:#5b21b6;font-weight:700;">CustomUserDetails</span> → 扩展 principal 携带业务字段
+          SecurityContext 线程传递 → DelegatingSecurityContext*</div>
+    <div class="diagram-caption">图 1：14 课知识地图。四条链路围绕 FilterChain 展开，SecurityContext 是贯穿认证和授权的数据纽带。</div>
+
+    <p>这张图的核心洞察：<strong>SecurityContext 是认证和授权之间的数据纽带</strong>。JWT Filter 把认证结果写入 SecurityContext，AuthorizationFilter 和 @PreAuthorize 从 SecurityContext 读取权限做决策。理解了 SecurityContext 的生命周期，就理解了整个安全框架的运转逻辑。</p>
+
+    <h2>每课一句话：13 个核心收获</h2>
+
+    <div class="lesson-grid">
+      <div class="lesson-card">
+        <span class="lc-num">Lesson 01</span>
+        <div class="lc-title">全景图</div>
+        <div class="lc-insight">Spring Security 的本质是一条 Filter 链，所有请求都必须经过它。就像前端的路由守卫，但作用在服务器端。</div>
+      </div>
+      <div class="lesson-card">
+        <span class="lc-num">Lesson 02</span>
+        <div class="lc-title">安全配置</div>
+        <div class="lc-insight">HttpSecurity 是 DSL 构建器——每个配置方法都在增删 FilterChain 中的 Filter。声明式配置取代了 XML 时代。</div>
+      </div>
+      <div class="lesson-card">
+        <span class="lc-num">Lesson 03</span>
+        <div class="lc-title">FilterChain 深入</div>
+        <div class="lc-insight">三层代理结构：DelegatingFilterProxy（Servlet→Spring）→ FilterChainProxy（管理多条 Chain）→ SecurityFilterChain（具体 Filter 序列）。</div>
+      </div>
+      <div class="lesson-card">
+        <span class="lc-num">Lesson 04</span>
+        <div class="lc-title">认证流程</div>
+        <div class="lc-insight">AuthenticationManager → Provider → UserDetailsService → PasswordEncoder。ProviderManager 支持多种认证方式共存。</div>
+      </div>
+      <div class="lesson-card">
+        <span class="lc-num">Lesson 05</span>
+        <div class="lc-title">SecurityContext</div>
+        <div class="lc-insight">ThreadLocal 存储认证信息，每个请求独立。跨线程会丢失——这是后续所有异步安全问题的根源。</div>
+      </div>
+      <div class="lesson-card">
+        <span class="lc-num">Lesson 06</span>
+        <div class="lc-title">JWT 认证</div>
+        <div class="lc-insight">无状态认证：服务端不存 Session，token 自包含用户信息。前端 localStorage 存 token 的类比完美成立。</div>
+      </div>
+      <div class="lesson-card">
+        <span class="lc-num">Lesson 07</span>
+        <div class="lc-title">JWT Filter</div>
+        <div class="lc-insight">每次请求都经过的「海关」：解析 token → 验证签名 → 写入 SecurityContext。用 addFilterBefore 插入 FilterChain。</div>
+      </div>
+      <div class="lesson-card">
+        <span class="lc-num">Lesson 08</span>
+        <div class="lc-title">RBAC 数据库</div>
+        <div class="lc-insight">三实体两关系：用户-角色-权限，通过 MyBatis-Plus 联表查询。权限加载为 GrantedAuthority 集合。</div>
+      </div>
+      <div class="lesson-card">
+        <span class="lc-num">Lesson 09</span>
+        <div class="lc-title">URL 鉴权</div>
+        <div class="lc-insight">authorizeHttpRequests() 声明规则链，按书写顺序匹配。requestMatchers 匹配 URL + HTTP 方法，hasRole/hasAuthority 判断权限。</div>
+      </div>
+      <div class="lesson-card">
+        <span class="lc-num">Lesson 10</span>
+        <div class="lc-title">方法级鉴权</div>
+        <div class="lc-insight">@PreAuthorize 用 SpEL 表达式做到参数级鉴权——「用户只能操作自己的数据」。这是 URL 级鉴权做不到的精细度。</div>
+      </div>
+      <div class="lesson-card">
+        <span class="lc-num">Lesson 11</span>
+        <div class="lc-title">全局异常处理</div>
+        <div class="lc-insight">两个战场：FilterChain 层用 EntryPoint/Handler，Controller 层用 @RestControllerAdvice。返回格式必须统一。</div>
+      </div>
+      <div class="lesson-card">
+        <span class="lc-num">Lesson 12</span>
+        <div class="lc-title">安全工具类</div>
+        <div class="lc-insight">SecurityUtils 解耦业务代码和安全框架，CustomUserDetails 携带业务字段。CORS 必须在 Security 中配置。</div>
+      </div>
+      <div class="lesson-card">
+        <span class="lc-num">Lesson 13</span>
+        <div class="lc-title">SecurityContext 进阶</div>
+        <div class="lc-insight">异步场景的三种方案：参数传递（推荐）、Delegating 包装器（自动）、手动传递（精细控制）。定时任务没有「当前用户」。</div>
+      </div>
+    </div>
+
+    <h2>前端 → 后端：概念完整映射</h2>
+
+    <p>这 14 课中，我们用前端概念做了大量类比。现在做一次完整的对照，把映射关系固化下来。这些对应关系不只是学习辅助——在实际项目中，你会发现前后端的这些概念确实是一一对应的。</p>
+
+    <table class="bridge-table">
+      <thead>
+        <tr>
+          <th>前端概念</th>
+          <th></th>
+          <th>后端对应</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="fe-col">Router Guard（路由守卫）</td>
+          <td class="arrow-col">→</td>
+          <td class="be-col">FilterChain + AuthorizationFilter</td>
+        </tr>
+        <tr>
+          <td class="fe-col">localStorage 存 token</td>
+          <td class="arrow-col">→</td>
+          <td class="be-col">JWT 无状态认证</td>
+        </tr>
+        <tr>
+          <td class="fe-col">axios 拦截器附加 Authorization 头</td>
+          <td class="arrow-col">→</td>
+          <td class="be-col">JWT Filter 解析 Authorization 头</td>
+        </tr>
+        <tr>
+          <td class="fe-col">Pinia store 存用户信息</td>
+          <td class="arrow-col">→</td>
+          <td class="be-col">SecurityContext（ThreadLocal）</td>
+        </tr>
+        <tr>
+          <td class="fe-col">provide/inject 组件上下文</td>
+          <td class="arrow-col">→</td>
+          <td class="be-col">SecurityContextHolder.getContext()</td>
+        </tr>
+        <tr>
+          <td class="fe-col">app.config.errorHandler</td>
+          <td class="arrow-col">→</td>
+          <td class="be-col">@RestControllerAdvice + @ExceptionHandler</td>
+        </tr>
+        <tr>
+          <td class="fe-col">.env 环境变量</td>
+          <td class="arrow-col">→</td>
+          <td class="be-col">application.yml + Spring Profiles</td>
+        </tr>
+        <tr>
+          <td class="fe-col">npm scripts / package.json</td>
+          <td class="arrow-col">→</td>
+          <td class="be-col">Maven pom.xml / Gradle build.gradle</td>
+        </tr>
+        <tr>
+          <td class="fe-col">TypeScript 类型系统</td>
+          <td class="arrow-col">→</td>
+          <td class="be-col">Java 类型系统 + 泛型</td>
+        </tr>
+        <tr>
+          <td class="fe-col">Vue Router 动态路由（按角色生成）</td>
+          <td class="arrow-col">→</td>
+          <td class="be-col">RBAC 模型 + authorizeHttpRequests()</td>
+        </tr>
+        <tr>
+          <td class="fe-col">组件权限指令 v-permission</td>
+          <td class="arrow-col">→</td>
+          <td class="be-col">@PreAuthorize 方法级鉴权</td>
+        </tr>
+        <tr>
+          <td class="fe-col">setTimeout 中拿不到组件上下文</td>
+          <td class="arrow-col">→</td>
+          <td class="be-col">@Async 中拿不到 SecurityContext</td>
+        </tr>
+        <tr>
+          <td class="fe-col">CORS（前端代理配置 proxy）</td>
+          <td class="arrow-col">→</td>
+          <td class="be-col">Spring Security CORS 配置</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>这张表的价值在于：当你以后在项目中遇到安全问题，可以快速定位到对应的前端经验，降低排查的认知成本。</p>
+
+    <h2>核心认知：五个必须带走的理解</h2>
+
+    <p>14 课下来，信息量很大。如果只记住五件事，应该是这五条：</p>
+
+    <p><strong>一、FilterChain 是安全的中枢。</strong>所有请求都经过它，认证和授权都是链上的 Filter 完成的。遇到安全问题，先想「哪个 Filter 在处理这个请求」。这就像前端遇到路由问题先想 Router——思路的起点。</p>
+
+    <p><strong>二、SecurityContext 是数据纽带。</strong>认证的结果写入 SecurityContext，授权的决策从 SecurityContext 读取。它的生命周期（请求开始创建、请求结束清除、跨线程丢失）决定了安全框架的行为模式。</p>
+
+    <p><strong>三、认证和授权是两个独立的阶段。</strong>Authentication 回答「你是谁」，Authorization 回答「你能干什么」。JWT Filter 负责前者，AuthorizationFilter 和 @PreAuthorize 负责后者。两者通过 SecurityContext 中的 Authentication 对象连接。</p>
+
+    <p><strong>四、异常处理有两个战场。</strong>FilterChain 层的异常不走 Controller，所以 @RestControllerAdvice 捕获不到。必须分别在两个层面配置处理器，返回统一格式的响应。这是前后端分离项目最容易踩的坑。</p>
+
+    <p><strong>五、安全是一个增量工程。</strong>从最简单的 HttpBasic 开始，逐步叠加 JWT、RBAC、方法级鉴权、异常处理。每一步都是在 FilterChain 上添加或替换 Filter。理解了这个模型，你就能按需组合，而不是复制粘贴配置。</p>
+
+    <h2>综合自测</h2>
+
+    <p>最后一道自测题，综合考察 14 课的知识。不是刁难你，而是帮你检验知识网络是否完整。</p>
+
+    <div class="quiz-container">
+      <h4>一个请求的完整旅程：用户携带 JWT 访问 GET /api/users/42，该用户角色为 ROLE_USER，URL 规则允许 ROLE_USER 访问。但 Controller 方法上有 @PreAuthorize("#id == authentication.principal.id")，而 token 中的 userId 是 99。以下哪个描述正确？</h4>
+      <div class="quiz-option" data-correct="false" onclick="checkAnswer(this)">
+        A. 请求在 FilterChain 层被 AuthorizationFilter 拦截，返回 403
+      </div>
+      <div class="quiz-option" data-correct="false" onclick="checkAnswer(this)">
+        B. 请求在 FilterChain 层被 JWT Filter 拦截，因为 userId 不匹配返回 401
+      </div>
+      <div class="quiz-option" data-correct="true" onclick="checkAnswer(this)">
+        C. 请求通过 FilterChain 到达 Controller，@PreAuthorize 鉴权失败，抛出 AccessDeniedException，被 @RestControllerAdvice 捕获返回 403
+      </div>
+      <div class="quiz-option" data-correct="false" onclick="checkAnswer(this)">
+        D. 请求通过 FilterChain 到达 Controller，@PreAuthorize 鉴权失败，被 ExceptionTranslationFilter 捕获返回 403
+      </div>
+      <div class="quiz-feedback" id="quiz-feedback"></div>
+    </div>
+
+    <h2>你的路线图：从这里到哪里去</h2>
+
+    <p>Spring Security 的 14 课结束了，但安全能力的建设远没有结束。更重要的是，你的全栈目标需要把 Security 和微服务组件连接起来。下面是为你量身定制的三条路径。</p>
+
+    <div class="roadmap-path">
+      <h4>路径一：微服务安全整合（最优先）</h4>
+      <p>这是你已有学习计划的直接延伸。你已经学过 Nacos、Gateway、RocketMQ 的理论，现在把 Security 接进去。</p>
+      <div class="roadmap-step">
+        <span class="roadmap-num">1.</span>
+        <span><strong>Gateway + Security</strong> — 把 JWT Filter 放在 Gateway 层，网关统一认证，下游服务信任网关传递的用户信息。类比：前端的 Nginx 反向代理 + 全局路由守卫。</span>
+      </div>
+      <div class="roadmap-step">
+        <span class="roadmap-num">2.</span>
+        <span><strong>Token 中继</strong> — Gateway 验证 JWT 后，把 userId 和权限放入 HTTP Header（X-User-Id, X-User-Roles），下游服务读取 Header 构建 SecurityContext。不再需要每个服务都解析 JWT。</span>
+      </div>
+      <div class="roadmap-step">
+        <span class="roadmap-num">3.</span>
+        <span><strong>Nacos + 安全配置</strong> — JWT Secret、CORS 白名单等安全配置放入 Nacos 配置中心，按环境（dev/staging/prod）管理。类比：前端的 .env.production 集中管理。</span>
+      </div>
+    </div>
+
+    <div class="roadmap-path">
+      <h4>路径二：Spring Security 深度进阶</h4>
+      <p>如果你想继续在安全领域深挖，以下是进阶主题。</p>
+      <div class="roadmap-step">
+        <span class="roadmap-num">1.</span>
+        <span><strong>OAuth 2.0 / OIDC</strong> — 第三方登录（GitHub、微信）的标准协议。理解 Authorization Code Flow、Refresh Token、Scope。Spring Security 有完整的 OAuth2 Client 和 Resource Server 支持。</span>
+      </div>
+      <div class="roadmap-step">
+        <span class="roadmap-num">2.</span>
+        <span><strong>Reactive Security</strong> — 如果你转向 WebFlux，SecurityContext 的载体从 ThreadLocal 变为 Reactor Context，整套模型需要重新理解。这是最大的认知跳跃。</span>
+      </div>
+      <div class="roadmap-step">
+        <span class="roadmap-num">3.</span>
+        <span><strong>安全审计与日志</strong> — 记录谁在什么时间做了什么操作。结合 Spring Event 发布安全事件，异步记录。这是企业级应用的合规要求。</span>
+      </div>
+      <div class="roadmap-step">
+        <span class="roadmap-num">4.</span>
+        <span><strong>Refresh Token 机制</strong> — Access Token 短命 + Refresh Token 长命的双 token 方案。Refresh Token 存 httpOnly Cookie，需要 CSRF 保护。</span>
+      </div>
+    </div>
+
+    <div class="roadmap-path">
+      <h4>路径三：全栈项目实战</h4>
+      <p>把 Security 融入一个完整的全栈项目，打通前后端。</p>
+      <div class="roadmap-step">
+        <span class="roadmap-num">1.</span>
+        <span><strong>前端登录流程</strong> — Vue/React 登录页 → 调用 /api/login → 存储 JWT → axios 拦截器附加 token → 路由守卫检查登录状态。</span>
+      </div>
+      <div class="roadmap-step">
+        <span class="roadmap-num">2.</span>
+        <span><strong>动态权限菜单</strong> — 后端返回用户权限列表，前端根据权限动态生成路由和菜单。v-permission 指令控制按钮级权限。</span>
+      </div>
+      <div class="roadmap-step">
+        <span class="roadmap-num">3.</span>
+        <span><strong>完整 RBAC 管理界面</strong> — 用户管理、角色管理、权限分配。这是后台管理系统的标配，也是检验你 RBAC 理解的最好方式。</span>
+      </div>
+    </div>
+
+    <h2>学习建议</h2>
+
+    <p>最后，基于你这 14 课的学习节奏和风格，给几条持续学习的建议。</p>
+
+    <p><strong>保持「先全景后细节」的习惯。</strong>这是你从第一课就建立的学习方式。每接触一个新的中间件或框架，先画全景图，理解它在架构中的位置和职责，再深入 API 细节。这比直接看文档高效得多。</p>
+
+    <p><strong>用前端经验加速后端学习。</strong>你已经证明了这条路是可行的——Router Guard → FilterChain、localStorage → JWT、Pinia → SecurityContext，这些类比不只是教学工具，它们反映了前后端架构的深层对称性。遇到新的后端概念时，先问自己「这在前端有没有类似的东西？」</p>
+
+    <p><strong>代码量比阅读量重要。</strong>每课都有动手挑战，但更重要的是在自己的项目中使用。找一个真实的场景（比如给你的微服务项目加上认证），比做十个 demo 都有用。</p>
+
+    <p><strong>不要急于学 Reactive。</strong>WebFlux 的 Reactive Security 模型和 Servlet 模型差异很大——SecurityContext 从 ThreadLocal 变为 Reactor Context，整个心智模型需要重建。建议先把 Servlet 模型吃透，再考虑 Reactive。你已经有了坚实的基础，到时候迁移会快很多。</p>
+
+    <h2>核心收获</h2>
+
+    <p>14 课，你从零建立了完整的 Spring Security 心智模型。你知道了请求从进入 Tomcat 到抵达 Controller 之间发生了什么，你能设计和实现 JWT 认证 + RBAC 鉴权的安全方案，你理解了安全框架的设计哲学——FilterChain 模式、SecurityContext 线程隔离、声明式配置。</p>
+
+    <p>这些知识不会过时。Spring Security 的具体 API 可能变化（事实上从 5.x 到 6.x 就改了很多），但 FilterChain、SecurityContext、Authentication/Authorization 分离这些核心设计思想是稳定的。就像前端从 jQuery 到 Vue 到 React，但组件化、单向数据流、关注点分离的思想没变。</p>
+
+    <div class="achievement-banner">
+      <h3>Spring Security 14 课 · 完成</h3>
+      <p>从 FilterChain 到安全架构，你走过了一条完整的学习路径。</p>
+    </div>
+
+    <div class="callout callout-info">
+      <div class="callout-title">最终动手任务</div>
+      <p>1. 回顾你的 security-lab 项目，画一张完整的 FilterChain 图——列出所有 Filter 的顺序和职责</p>
+      <p>2. 用 Postman 测试完整流程：登录获取 token → 携带 token 访问受保护接口 → 不携带 token 验证 401 → 权限不足验证 403</p>
+      <p>3. 选择一个进阶方向（微服务安全整合 / OAuth2 / 全栈项目），开始下一步学习</p>
+      <p>4. 把这 14 课的术语表（GLOSSARY.md）作为速查手册保留，以后遇到问题时回来查</p>
+    </div>
+
+    <div class="callout callout-info">
+      <div class="callout-title">推荐资源</div>
+      <p><a href="https://docs.spring.io/spring-security/reference/">Spring Security 官方参考文档</a> — 最权威的参考，按 Servlet / Reactive / Testing 分册</p>
+      <p><a href="https://www.baeldung.com/spring-security">Baeldung Spring Security 系列</a> — 大量实战示例，覆盖各种认证和授权场景</p>
+      <p><a href="https://github.com/spring-projects/spring-security-samples">Spring Security Samples</a> — 官方示例项目，可以直接运行学习</p>
+    </div>
+
+    <div class="followup-reminder">
+      <strong>课程结束了，但学习没有。</strong>
+      接下来你可以：开始微服务安全整合的实战（Gateway + JWT 中继），学习 OAuth2 第三方登录，或者把 Security 接入你的全栈项目。有任何问题，随时回来问我。
+    </div>
+
+    <div class="lesson-footer">
+      <a href="0013-security-context-advanced.html" class="prev-lesson">← 上一课：SecurityContext 进阶</a>
+      <a href="0015-security-troubleshooting.html" class="next-lesson">下一课：常见安全问题排查 →</a>
+    </div>
+
+  </div>
+
+  <script>
+    function checkAnswer(el) {
+      const container = el.closest('.quiz-container');
+      const options = container.querySelectorAll('.quiz-option');
+      const feedback = container.querySelector('#quiz-feedback');
+
+      if (container.dataset.answered) return;
+      container.dataset.answered = 'true';
+
+      const isCorrect = el.dataset.correct === 'true';
+
+      options.forEach(opt => {
+        if (opt.dataset.correct === 'true') {
+          opt.classList.add('correct');
+        } else if (opt === el && !isCorrect) {
+          opt.classList.add('wrong');
+        }
+        opt.style.pointerEvents = 'none';
+      });
+
+      feedback.style.display = 'block';
+      if (isCorrect) {
+        feedback.innerHTML = '✅ <strong>正确！</strong>这道题综合了 5 个知识点：JWT Filter 只验证 token 有效性（不检查 userId 匹配，所以 B 错）；URL 规则允许 ROLE_USER 访问（AuthorizationFilter 放行，所以 A 错）；@PreAuthorize 在 Controller 层执行，鉴权失败抛 AccessDeniedException，被 @RestControllerAdvice 捕获（不是 ExceptionTranslationFilter，因为它只在 FilterChain 层工作，所以 D 错）。这就是「两个战场」的典型场景——FilterChain 层放行，Controller 层拦截。';
+        feedback.style.color = '#065f46';
+      } else {
+        feedback.innerHTML = '❌ <strong>再想想。</strong>正确答案是 C。让我们逐步分析：① JWT Filter 只验证 token 签名和有效期，不检查 userId 是否匹配 URL 中的 id，所以 token 有效就放行（B 错）。② URL 规则允许 ROLE_USER 访问 /api/users/**，AuthorizationFilter 放行（A 错）。③ 请求到达 Controller，@PreAuthorize 检查 #id(42) == authentication.principal.id(99)，条件不满足，抛 AccessDeniedException。④ 这个异常发生在 Controller 层，被 @RestControllerAdvice 捕获返回 403（C 对）。ExceptionTranslationFilter 只捕获 FilterChain 层的异常，Controller 层的异常它管不到（D 错）。';
+        feedback.style.color = '#991b1b';
+      }
+    }
+  </script>
+</body>
+</html>

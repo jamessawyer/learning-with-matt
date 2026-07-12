@@ -1,0 +1,516 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>第 13 课 · SecurityContext 进阶：线程传递</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    .terminal {
+      background: #1e1e2e;
+      color: #cdd6f4;
+      border-radius: 8px;
+      padding: 0;
+      margin: 1.5em 0;
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+      line-height: 1.6;
+      overflow: hidden;
+    }
+    .terminal-header {
+      background: #313244;
+      padding: 0.5rem 1rem;
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+    }
+    .terminal-dot { width: 10px; height: 10px; border-radius: 50%; }
+    .terminal-dot.red { background: #f38ba8; }
+    .terminal-dot.yellow { background: #f9e2af; }
+    .terminal-dot.green { background: #a6e3a1; }
+    .terminal-body { padding: 1rem 1.25rem; overflow-x: auto; }
+    .terminal .prompt { color: #a6e3a1; }
+    .terminal .comment { color: #6c7086; }
+    .terminal .highlight { color: #f9e2af; }
+    .terminal .error { color: #f38ba8; }
+    .terminal .info { color: #89b4fa; }
+
+    /* Strategy comparison */
+    .strategy-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr;
+      gap: 1rem;
+      margin: 1.5em 0;
+    }
+    .strategy-card {
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      padding: 1rem 1.25rem;
+    }
+    .strategy-card h4 {
+      margin: 0 0 0.5rem 0;
+      font-size: 0.88rem;
+      border: none;
+      padding: 0;
+    }
+    .strategy-card .tag {
+      display: inline-block;
+      font-size: 0.7rem;
+      font-family: var(--font-sans);
+      padding: 0.15rem 0.5rem;
+      border-radius: 3px;
+      font-weight: 600;
+      margin-bottom: 0.5rem;
+    }
+    .tag-default { background: #dcfce7; color: #166534; }
+    .tag-rare { background: #fef3c7; color: #92400e; }
+    .tag-avoid { background: #fee2e2; color: #991b1b; }
+    .strategy-card p {
+      font-size: 0.85rem;
+      margin: 0.3rem 0;
+      line-height: 1.5;
+    }
+
+    /* Scenario cards */
+    .scenario-card {
+      border-left: 3px solid var(--color-accent);
+      padding: 0.8rem 1.2rem;
+      margin: 1.2em 0;
+      background: #f8fafc;
+      border-radius: 0 6px 6px 0;
+    }
+    .scenario-card h4 {
+      margin: 0 0 0.3rem 0;
+      font-size: 0.9rem;
+      border: none;
+      padding: 0;
+    }
+    .scenario-card p {
+      font-size: 0.88rem;
+      margin: 0.2rem 0;
+    }
+    .scenario-card .verdict {
+      font-weight: 600;
+      margin-top: 0.5rem;
+    }
+    .verdict-ok { color: #065f46; }
+    .verdict-warn { color: #92400e; }
+    .verdict-fail { color: #991b1b; }
+
+    /* Thread propagation diagram */
+    .propagation-diagram {
+      background: #fafafa;
+      border: 1px solid var(--color-border);
+      border-radius: 6px;
+      padding: 1.25rem 1.5rem;
+      margin: 1.5em 0;
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      line-height: 1.7;
+      white-space: pre;
+      overflow-x: auto;
+    }
+  </style>
+</head>
+<body>
+  <div class="prose">
+
+    <div class="lesson-meta">
+      <span class="lesson-number">Lesson 13</span> · SecurityContext 进阶：线程传递 · 约 30 分钟
+    </div>
+
+    <h1>用户信息为什么在子线程里消失了</h1>
+
+    <p>第 5 课我们遇到了一个经典问题：在 <code>CompletableFuture.supplyAsync()</code> 中调用 <code>SecurityUtils.getCurrentUsername()</code>，返回 null。当时给了三个解决方案但没有深入解释。这节课我们把这个问题彻底搞清楚——不只是知道怎么修，而是理解<strong>为什么</strong>会这样，以及所有异步场景下 SecurityContext 的行为。</p>
+
+    <div class="analogy-box">
+      <p><strong>前端类比：</strong>想象你在 Vue 组件中用 <code>provide()</code> 注入了当前用户信息。在组件的模板和子组件中都能通过 <code>inject()</code> 获取到。但如果你在 <code>setTimeout()</code> 回调或 Web Worker 中尝试 inject——拿不到。因为 provide/inject 依赖组件树的上下文，脱离了这棵树就断了。SecurityContext 的 ThreadLocal 策略也是同样的道理——它绑定在当前线程上，换了线程就断了。</p>
+    </div>
+
+    <h2>SecurityContextHolder 的三种策略</h2>
+
+    <p>先回顾第 5 课提到的三种策略，这次我们深入理解每种策略的原理和适用场景。</p>
+
+    <div class="strategy-grid">
+      <div class="strategy-card">
+        <span class="tag tag-default">默认策略</span>
+        <h4>MODE_THREADLOCAL</h4>
+        <p>每个线程持有独立的 SecurityContext。</p>
+        <p>线程 A 的 SecurityContext 对线程 B 完全不可见。</p>
+        <p><strong>适用：</strong>所有 Servlet Web 应用（Tomcat 每个请求一个线程）。</p>
+      </div>
+      <div class="strategy-card">
+        <span class="tag tag-rare">少用</span>
+        <h4>MODE_INHERITABLETHREADLOCAL</h4>
+        <p>子线程创建时<strong>复制</strong>父线程的 SecurityContext。</p>
+        <p>注意：是创建时复制，不是实时同步。父线程后续修改不会影响子线程。</p>
+        <p><strong>适用：</strong>需要手动传递安全上下文的简单异步场景。</p>
+      </div>
+      <div class="strategy-card">
+        <span class="tag tag-avoid">避免</span>
+        <h4>MODE_GLOBAL</h4>
+        <p>整个应用共享一个 SecurityContext。</p>
+        <p>所有线程看到同一个用户——意味着同一时刻只有一个用户。</p>
+        <p><strong>适用：</strong>单用户桌面应用（Web 应用绝对不能用）。</p>
+      </div>
+    </div>
+
+    <p>为什么默认是 ThreadLocal？因为 Web 服务器（Tomcat）用线程池处理请求。同一个线程在不同时间处理不同请求，每个请求有自己的 SecurityContext。ThreadLocal 保证了隔离性——请求 A 的用户信息不会泄漏到请求 B。</p>
+
+    <div class="callout callout-warning">
+      <div class="callout-title">INHERITABLETHREADLOCAL 的陷阱</div>
+      <p>这个策略听起来能解决异步问题，但实际上很少用。原因：线程池中的线程是<strong>预先创建</strong>的，不是每次请求都新建线程。线程池中的线程在创建时就已经「继承」了当时的 SecurityContext，后续不会重新继承。所以 INHERITABLETHREADLOCAL 在线程池场景下同样失效。</p>
+    </div>
+
+    <h2>异步场景全景图</h2>
+
+    <p>让我们系统地看看各种异步场景下 SecurityContext 的行为。这是这节课的核心。</p>
+
+    <div class="scenario-card">
+      <h4>场景一：@Async 方法</h4>
+      <p>Controller 调用一个标注了 <code>@Async</code> 的 Service 方法。Service 在另一个线程中执行。</p>
+      <p class="verdict verdict-fail">SecurityContext 不可用 —— 新线程上没有 SecurityContext</p>
+    </div>
+
+    <div class="scenario-card">
+      <h4>场景二：CompletableFuture.supplyAsync()</h4>
+      <p>在 Controller 中用 CompletableFuture 开启异步任务，使用 ForkJoinPool 的线程。</p>
+      <p class="verdict verdict-fail">SecurityContext 不可用 —— ForkJoinPool 线程没有继承</p>
+    </div>
+
+    <div class="scenario-card">
+      <h4>场景三：自定义线程池</h4>
+      <p>创建 <code>ThreadPoolTaskExecutor</code>，提交任务到线程池。</p>
+      <p class="verdict verdict-fail">SecurityContext 不可用 —— 线程池中的线程没有 SecurityContext</p>
+    </div>
+
+    <div class="scenario-card">
+      <h4>场景四：@Scheduled 定时任务</h4>
+      <p>Spring 的定时任务在独立的调度线程中执行，没有 HTTP 请求上下文。</p>
+      <p class="verdict verdict-fail">SecurityContext 不可用 —— 定时任务没有「当前用户」的概念</p>
+    </div>
+
+    <div class="scenario-card">
+      <h4>场景五：Spring Event 事件监听</h4>
+      <p>Controller 发布事件，Listener 同步处理（默认）或异步处理（<code>@Async</code>）。</p>
+      <p class="verdict verdict-ok">同步监听：SecurityContext 可用 —— 同一线程</p>
+      <p class="verdict verdict-fail">异步监听：SecurityContext 不可用 —— 新线程</p>
+    </div>
+
+    <div class="scenario-card">
+      <h4>场景六：@Transactional 方法</h4>
+      <p>Service 方法标注了 <code>@Transactional</code>，Spring 创建代理处理事务。</p>
+      <p class="verdict verdict-ok">SecurityContext 可用 —— @Transactional 不切换线程，只是代理</p>
+    </div>
+
+    <p>规律很清晰：只要不切换线程，SecurityContext 就在；一旦切到新线程，就断了。</p>
+
+    <h2>解决方案详解</h2>
+
+    <p>针对不同的异步场景，有三种解决方案。</p>
+
+    <div class="step-header">
+      <span class="step-number">1</span>
+      <h2 style="margin-top:0; border:none; padding:0;">方案一：主线程捕获，参数传递（推荐）</h2>
+    </div>
+
+    <p>最朴素也最安全的方式：在切换到异步线程之前，先把需要的信息取出来，通过方法参数传进去。</p>
+
+    <pre><code>@RestController
+public class OrderController {
+
+    @Autowired private OrderService orderService;
+
+    @PostMapping("/api/orders")
+    public CompletableFuture&lt;Order&gt; createOrder(@RequestBody OrderDTO dto) {
+        // ① 在主线程（Tomcat 线程）中捕获用户信息
+        String username = SecurityUtils.getCurrentUsername();
+        Long userId = SecurityUtils.getCurrentUserId();
+
+        // ② 通过参数传递给异步任务
+        return CompletableFuture.supplyAsync(() -> {
+            // 这里拿不到 SecurityContext，但 username 和 userId 通过闭包传进来了
+            return orderService.createOrder(dto, userId, username);
+        });
+    }
+}</code></pre>
+
+    <p>前端类比：就像在 <code>setup()</code> 中先 <code>const user = inject('currentUser')</code>，然后传给 <code>setTimeout(() => doSomething(user), 1000)</code>。不依赖异步回调中的上下文，而是在进入异步之前就把数据拿好。</p>
+
+    <div class="callout callout-tip">
+      <div class="callout-title">为什么推荐方案一？</div>
+      <p>三个原因。第一，<strong>显式</strong>——代码意图清晰，一眼就能看出异步任务需要什么数据。第二，<strong>安全</strong>——不依赖框架的隐式传递机制，不会因为配置遗漏而出 bug。第三，<strong>最小权限</strong>——只传递异步任务真正需要的信息，而不是整个 SecurityContext（包含密码哈希等敏感数据）。</p>
+    </div>
+
+    <div class="step-header">
+      <span class="step-number">2</span>
+      <h2 style="margin-top:0; border:none; padding:0;">方案二：DelegatingSecurityContextExecutor（自动传递）</h2>
+    </div>
+
+    <p>如果异步任务中确实需要完整的 SecurityContext（比如要调用 <code>@PreAuthorize</code> 保护的方法），可以用 Spring 提供的包装器，自动把 SecurityContext 传递到子线程。</p>
+
+    <pre><code>// 配置线程池，用 DelegatingSecurityContextAsyncTaskExecutor 包装
+@Configuration
+@EnableAsync
+public class AsyncConfig {
+
+    @Bean
+    public TaskExecutor taskExecutor() {
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        executor.setCorePoolSize(4);
+        executor.setMaxPoolSize(8);
+        executor.setThreadNamePrefix("async-");
+
+        // 关键：用 DelegatingSecurityContextAsyncTaskExecutor 包装
+        // 它会在提交任务时捕获 SecurityContext，在子线程执行前恢复
+        return new DelegatingSecurityContextAsyncTaskExecutor(executor);
+    }
+}</code></pre>
+
+    <p>配置后，使用 <code>@Async</code> 的方法就能拿到 SecurityContext：</p>
+
+    <pre><code>@Service
+public class NotificationService {
+
+    @Async  // 在配置的线程池中执行，SecurityContext 自动可用
+    public void sendNotification(String message) {
+        // SecurityContext 已自动传递！
+        String username = SecurityUtils.getCurrentUsername();
+        // 发送通知...
+    }
+}</code></pre>
+
+    <p>它的工作原理：</p>
+
+    <div class="propagation-diagram"><span style="color:#1e40af;font-weight:700;">主线程（Tomcat）</span>
+  │  SecurityContext = admin
+  │
+  ├── 调用 notificationService.sendNotification("hello")
+  │
+  │  <span style="color:#065f46;font-weight:700;">DelegatingSecurityContextAsyncTaskExecutor</span>
+  │    │  ① 捕获当前 SecurityContext（SecurityContextHolder.getContext()）
+  │    │  ② 创建 Runnable 包装器：
+  │    │     wrappedRunnable = () -> {
+  │    │         SecurityContextHolder.setContext(capturedContext);  // 恢复
+  │    │         try {
+  │    │             originalRunnable.run();                          // 执行原任务
+  │    │         } finally {
+  │    │             SecurityContextHolder.clearContext();            // 清除
+  │    │         }
+  │    │     }
+  │    │  ③ 提交到线程池
+  │    │
+  │    ▼
+  │  <span style="color:#9d174d;font-weight:700;">async-1（线程池）</span>
+  │    │  SecurityContext = admin（已恢复）
+  │    │  执行 sendNotification()
+  │    │  执行完毕 → SecurityContext 清除（防止线程复用时泄漏）</div>
+
+    <div class="callout callout-warning">
+      <div class="callout-title">CompletableFuture 怎么用？</div>
+      <p><code>DelegatingSecurityContextAsyncTaskExecutor</code> 只对 <code>@Async</code> 生效。如果你用 <code>CompletableFuture.supplyAsync()</code>，需要用另一个包装器：</p>
+      <pre style="font-size:0.82rem;background:#f8fafc;padding:0.8rem 1rem;border-radius:4px;margin:0.5rem 0;"><code>// 用 DelegatingSecurityContextExecutor 包装 ForkJoinPool
+Executor executor = new DelegatingSecurityContextExecutor(
+    ForkJoinPool.commonPool()
+);
+
+CompletableFuture.supplyAsync(() -> {
+    // SecurityContext 可用！
+    return orderService.createOrder(dto, userId);
+}, executor);</code></pre>
+      <p>核心思路都一样：包装 Executor，在任务提交时捕获 SecurityContext，在任务执行时恢复。</p>
+    </div>
+
+    <div class="step-header">
+      <span class="step-number">3</span>
+      <h2 style="margin-top:0; border:none; padding:0;">方案三：SecurityContext 作为方法参数</h2>
+    </div>
+
+    <p>有时候你不想依赖全局的 SecurityContextHolder，而是想把 SecurityContext 显式传递。Spring 提供了 <code>SecurityContextRunnableTask</code> 和手动传递的方式：</p>
+
+    <pre><code>@Service
+public class ReportService {
+
+    // 接收 SecurityContext 作为参数
+    public CompletableFuture&lt;Report&gt; generateReportAsync(
+            ReportRequest request,
+            SecurityContext securityContext) {
+
+        return CompletableFuture.supplyAsync(() -> {
+            // 手动恢复 SecurityContext
+            SecurityContextHolder.setContext(securityContext);
+            try {
+                return doGenerateReport(request);
+            } finally {
+                SecurityContextHolder.clearContext();
+            }
+        });
+    }
+}
+
+// 调用方
+@GetMapping("/api/reports")
+public CompletableFuture&lt;Report&gt; generateReport() {
+    SecurityContext context = SecurityContextHolder.getContext();
+    return reportService.generateReportAsync(request, context);
+}</code></pre>
+
+    <p>这种方式最显式，但代码最啰嗦。适合需要精细控制 SecurityContext 生命周期的场景。</p>
+
+    <h2>@Scheduled 定时任务：没有「当前用户」</h2>
+
+    <p>定时任务是一个特殊的场景。它不由 HTTP 请求触发，所以根本没有「当前用户」的概念。</p>
+
+    <pre><code>@Scheduled(cron = "0 0 2 * * ?")  // 每天凌晨 2 点
+public void cleanExpiredTokens() {
+    // 这里没有 SecurityContext！
+    // SecurityUtils.getCurrentUsername() 返回 null
+
+    // 正确做法：定时任务以「系统身份」执行，不依赖用户上下文
+    tokenService.cleanExpired();
+}</code></pre>
+
+    <p>如果定时任务需要以某个特定用户的身份执行（比如以管理员身份调用受保护的方法），可以手动设置 SecurityContext：</p>
+
+    <pre><code>@Scheduled(cron = "0 0 3 * * ?")
+public void nightlyMaintenance() {
+    // 手动创建一个系统级 Authentication
+    Authentication systemAuth = new UsernamePasswordAuthenticationToken(
+        "system", null,
+        List.of(new SimpleGrantedAuthority("ROLE_ADMIN"))
+    );
+    SecurityContextHolder.getContext().setAuthentication(systemAuth);
+
+    try {
+        // 现在可以调用受保护的方法了
+        protectedService.doMaintenance();
+    } finally {
+        SecurityContextHolder.clearContext();
+    }
+}</code></pre>
+
+    <h2>虚拟线程（Java 21+）</h2>
+
+    <p>如果你用的是 Java 21 或更高版本，可能已经开启了虚拟线程（Virtual Threads）。虚拟线程改变了线程模型，但<strong>不影响 SecurityContext 的行为</strong>。</p>
+
+    <p>虚拟线程仍然是线程——每个虚拟线程有自己的 ThreadLocal。SecurityContext 仍然只在当前线程可用，跨线程仍然需要手动传递。唯一的区别是虚拟线程非常轻量，你可以创建百万个虚拟线程而不会有内存问题，但 SecurityContext 的传递规则没变。</p>
+
+    <pre><code># application.yml（Spring Boot 3.2+）
+spring:
+  threads:
+    virtual:
+      enabled: true</code></pre>
+
+    <p>开启虚拟线程后，Tomcat 用虚拟线程处理请求。SecurityContext 仍然绑定在当前虚拟线程上，异步场景的解决方案和之前完全一样。</p>
+
+    <h2>决策指南</h2>
+
+    <p>面对具体的异步场景，怎么选方案？</p>
+
+    <div class="diagram">
+      <div style="font-family:var(--font-mono);font-size:0.78rem;line-height:1.7;text-align:left;white-space:pre;display:inline-block;background:#fafafa;padding:1.25rem 1.5rem;border-radius:6px;border:1px solid var(--color-border);overflow-x:auto;">异步任务需要什么？
+  │
+  ├── 只需要用户名/userId → <span style="color:#065f46;font-weight:700;">方案一：主线程捕获，参数传递</span>
+  │   （大多数场景，推荐）
+  │
+  ├── 需要完整 SecurityContext
+  │   │
+  │   ├── 用 @Async → <span style="color:#1e40af;font-weight:700;">方案二：DelegatingSecurityContextAsyncTaskExecutor</span>
+  │   │
+  │   ├── 用 CompletableFuture → <span style="color:#1e40af;font-weight:700;">方案二：DelegatingSecurityContextExecutor</span>
+  │   │
+  │   └── 需要精细控制 → <span style="color:#9d174d;font-weight:700;">方案三：SecurityContext 作为参数</span>
+  │
+  └── 定时任务 → <span style="color:#92400e;font-weight:700;">不需要 SecurityContext，或手动创建系统级 Authentication</span></div>
+      <div class="diagram-caption">图 1：异步场景的决策树。大多数时候方案一就够了。</div>
+    </div>
+
+    <h2>核心收获</h2>
+
+    <p>这节课深入理解了 SecurityContext 的线程模型。核心认知：SecurityContext 默认用 ThreadLocal 存储，绑定在当前线程上。任何切换线程的操作（@Async、CompletableFuture、线程池）都会导致 SecurityContext 丢失。</p>
+
+    <p>三种解决方案各有适用场景：方案一（参数传递）最安全最显式，适合大多数场景；方案二（Delegating 包装器）适合需要完整 SecurityContext 的场景；方案三（手动传递）适合需要精细控制的场景。</p>
+
+    <p>定时任务没有「当前用户」的概念，不应该依赖 SecurityContext。如果必须以特定用户身份执行，手动创建系统级 Authentication。</p>
+
+    <p>虚拟线程改变了线程模型但不改变 SecurityContext 的规则——ThreadLocal 在虚拟线程上同样有效，跨线程传递同样需要手动处理。</p>
+
+    <h2>动手挑战</h2>
+
+    <div class="quiz-container">
+      <h4>自检题：以下哪种场景 SecurityContext 会丢失？</h4>
+      <div class="quiz-option" data-correct="false" onclick="checkAnswer(this)">
+        A. Controller 调用同一个类中标注了 @Transactional 的 Service 方法
+      </div>
+      <div class="quiz-option" data-correct="true" onclick="checkAnswer(this)">
+        B. Controller 调用标注了 @Async 的 Service 方法
+      </div>
+      <div class="quiz-option" data-correct="false" onclick="checkAnswer(this)">
+        C. Controller 调用同步的 Spring Event 监听器
+      </div>
+      <div class="quiz-option" data-correct="false" onclick="checkAnswer(this)">
+        D. Controller 调用另一个 Bean 的普通方法
+      </div>
+      <div class="quiz-feedback" id="quiz-feedback"></div>
+    </div>
+
+    <div class="callout callout-info">
+      <div class="callout-title">动手任务</div>
+      <p>在你的 security-lab 项目中完成以下练习：</p>
+      <p>1. 创建一个 <code>@Async</code> 方法，验证 SecurityContext 丢失</p>
+      <p>2. 用方案一（参数传递）修复</p>
+      <p>3. 配置 <code>DelegatingSecurityContextAsyncTaskExecutor</code>，用方案二修复</p>
+      <p>4. 创建一个 <code>@Scheduled</code> 定时任务，验证 SecurityContext 为空</p>
+      <p>5. 在定时任务中手动创建系统级 Authentication，调用受保护的方法</p>
+      <p>6. 思考题：如果 <code>DelegatingSecurityContextAsyncTaskExecutor</code> 的线程池中某个线程在执行任务时抛异常，SecurityContext 会被正确清除吗？</p>
+    </div>
+
+    <div class="callout callout-info">
+      <div class="callout-title">推荐阅读</div>
+      <p><a href="https://docs.spring.io/spring-security/reference/servlet/integrations/concurrency.html">Spring Security 官方文档 - Concurrency and Servlet Support</a>，详细说明了 SecurityContext 的线程传递机制。另外推荐 <a href="https://docs.spring.io/spring-framework/reference/integration/scheduling.html#scheduling-task-runner">Spring 官方文档 - Task Execution and Scheduling</a>，了解线程池和异步任务的配置。</p>
+    </div>
+
+    <div class="followup-reminder">
+      <strong>有疑问？随时追问</strong>
+      比如：「Reactive 应用中 SecurityContext 怎么传递？」「线程池满了之后任务排队，SecurityContext 会过期吗？」「@Async 方法中抛异常了，SecurityContext 怎么清理？」——都可以问我。
+    </div>
+
+    <div class="lesson-footer">
+      <a href="0012-security-utils.html" class="prev-lesson">← 上一课：安全工具类与最佳实践</a>
+      <a href="0014-course-review.html" class="next-lesson">下一课：课程回顾与路线图 →</a>
+    </div>
+
+  </div>
+
+  <script>
+    function checkAnswer(el) {
+      const container = el.closest('.quiz-container');
+      const options = container.querySelectorAll('.quiz-option');
+      const feedback = container.querySelector('#quiz-feedback');
+
+      if (container.dataset.answered) return;
+      container.dataset.answered = 'true';
+
+      const isCorrect = el.dataset.correct === 'true';
+
+      options.forEach(opt => {
+        if (opt.dataset.correct === 'true') {
+          opt.classList.add('correct');
+        } else if (opt === el && !isCorrect) {
+          opt.classList.add('wrong');
+        }
+        opt.style.pointerEvents = 'none';
+      });
+
+      feedback.style.display = 'block';
+      if (isCorrect) {
+        feedback.innerHTML = '✅ <strong>正确！</strong>@Async 方法在另一个线程中执行，该线程没有 SecurityContext。A 中 @Transactional 不切换线程（只是 AOP 代理），SecurityContext 仍在；C 中同步事件监听器在同一线程执行，SecurityContext 可用；D 中普通方法调用也在同一线程，SecurityContext 正常。记住规律：只要不切换线程，SecurityContext 就在。';
+        feedback.style.color = '#065f46';
+      } else {
+        feedback.innerHTML = '❌ <strong>再想想。</strong>正确答案是 B。@Async 方法在配置的线程池中执行，新线程上没有 SecurityContext。A 错在 @Transactional 不切换线程，只是代理增强；C 错在同步事件监听器在同一线程执行；D 错在普通方法调用不切换线程。核心规律：切换线程 = SecurityContext 丢失，不切换 = SecurityContext 在。';
+        feedback.style.color = '#991b1b';
+      }
+    }
+  </script>
+</body>
+</html>

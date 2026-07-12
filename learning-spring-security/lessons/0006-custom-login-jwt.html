@@ -1,0 +1,708 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>第 6 课 · 自定义登录接口 + JWT 签发</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    .terminal {
+      background: #1e1e2e;
+      color: #cdd6f4;
+      border-radius: 8px;
+      padding: 0;
+      margin: 1.5em 0;
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+      line-height: 1.6;
+      overflow: hidden;
+    }
+    .terminal-header {
+      background: #313244;
+      padding: 0.5rem 1rem;
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+    }
+    .terminal-dot { width: 10px; height: 10px; border-radius: 50%; }
+    .terminal-dot.red { background: #f38ba8; }
+    .terminal-dot.yellow { background: #f9e2af; }
+    .terminal-dot.green { background: #a6e3a1; }
+    .terminal-body { padding: 1rem 1.25rem; overflow-x: auto; }
+    .terminal .prompt { color: #a6e3a1; }
+    .terminal .comment { color: #6c7086; }
+    .terminal .highlight { color: #f9e2af; }
+    .terminal .error { color: #f38ba8; }
+    .terminal .info { color: #89b4fa; }
+
+    /* JWT anatomy */
+    .jwt-anatomy {
+      margin: 1.5em 0;
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .jwt-header-bar {
+      background: #1e1e2e;
+      color: #cdd6f4;
+      padding: 0.6rem 1rem;
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      word-break: break-all;
+      line-height: 1.6;
+    }
+    .jwt-header-bar .part-h { color: #f38ba8; }
+    .jwt-header-bar .part-p { color: #a6e3a1; }
+    .jwt-header-bar .part-s { color: #f9e2af; }
+    .jwt-header-bar .part-dot { color: #6c7086; }
+    .jwt-parts {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr;
+      border-top: 1px solid var(--color-border);
+    }
+    .jwt-part {
+      padding: 0.8rem 1rem;
+      font-size: 0.85rem;
+      border-right: 1px solid var(--color-border);
+    }
+    .jwt-part:last-child { border-right: none; }
+    .jwt-part h5 {
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      font-weight: 700;
+      margin: 0 0 0.4em 0;
+    }
+    .jwt-part p { margin: 0; font-size: 0.82rem; }
+    .jp-header { background: #fef2f2; }
+    .jp-header h5 { color: #991b1b; }
+    .jp-payload { background: #f0fdf4; }
+    .jp-payload h5 { color: #065f46; }
+    .jp-signature { background: #fefce8; }
+    .jp-signature h5 { color: #92400e; }
+    @media (max-width: 700px) { .jwt-parts { grid-template-columns: 1fr; } }
+
+    /* Step counter */
+    .step-number {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 1.6rem; height: 1.6rem;
+      background: var(--color-accent);
+      color: #fff;
+      border-radius: 50%;
+      font-family: var(--font-sans);
+      font-size: 0.8rem;
+      font-weight: 700;
+      margin-right: 0.5rem;
+      flex-shrink: 0;
+    }
+    .step-header {
+      display: flex;
+      align-items: center;
+      margin-top: 1.8em;
+    }
+    .step-header + p { margin-top: 0.5em; }
+
+    /* Flow comparison */
+    .flow-compare {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 1rem;
+      margin: 1.5em 0;
+    }
+    @media (max-width: 700px) { .flow-compare { grid-template-columns: 1fr; } }
+    .flow-panel {
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .flow-panel-label {
+      font-size: 0.75rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      padding: 0.4rem 0.8rem;
+      text-align: center;
+    }
+    .flow-panel-label.session { background: #fee2e2; color: #991b1b; }
+    .flow-panel-label.jwt { background: #d1fae5; color: #065f46; }
+    .flow-panel-body {
+      padding: 0.8rem;
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      line-height: 1.7;
+    }
+
+    /* Quiz */
+    .quiz-container {
+      background: #f8fafc;
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      padding: 1.25rem;
+      margin: 1.5em 0;
+    }
+    .quiz-container h4 { font-family: var(--font-sans); margin-top: 0; }
+    .quiz-option {
+      display: block;
+      padding: 0.6rem 1rem;
+      margin: 0.4rem 0;
+      background: #fff;
+      border: 1px solid var(--color-border);
+      border-radius: 6px;
+      cursor: pointer;
+      font-family: var(--font-sans);
+      font-size: 0.9rem;
+      transition: all 0.15s;
+    }
+    .quiz-option:hover { border-color: var(--color-accent); background: var(--color-accent-light); }
+    .quiz-option.correct { background: var(--color-success); border-color: var(--color-success-border); }
+    .quiz-option.wrong { background: #fee2e2; border-color: #ef4444; }
+    .quiz-feedback { margin-top: 0.75rem; font-family: var(--font-sans); font-size: 0.88rem; display: none; }
+  </style>
+</head>
+<body>
+  <div class="prose">
+
+    <div class="lesson-meta">
+      <span class="lesson-number">Lesson 06</span> · 自定义登录接口 + JWT 签发 · 约 30 分钟
+    </div>
+
+    <h1>从 Basic Auth 到真正的登录接口</h1>
+
+    <p>前五课我们一直在用 HTTP Basic 认证——每次请求在 Header 里带上 <code>base64(user:password)</code>。这适合开发和调试，但生产环境绝对不行：密码每次都传输，没有过期机制，没有刷新令牌的能力。这节课我们要切换到真正的生产方案：自定义登录接口 + JWT。</p>
+
+    <div class="analogy-box">
+      <p><strong>前端类比：</strong>你做过登录页面吧？前端调 <code>POST /api/login</code> 传用户名密码，后端验证通过后返回一个 JWT token，前端存到 localStorage，之后每次请求在 Header 里带上 <code>Authorization: Bearer &lt;token&gt;</code>。Spring Security 这边要做的就是：实现那个 <code>/api/login</code> 接口，验证密码后生成 JWT 返回给前端。区别在于，我们用 Spring Security 的 AuthenticationManager 来验证密码，而不是手写 SQL 比对。</p>
+    </div>
+
+    <h2>Session vs JWT：两种状态管理</h2>
+
+    <p>在动手之前，先搞清楚两种认证方案的本质区别：</p>
+
+    <div class="flow-compare">
+      <div class="flow-panel">
+        <div class="flow-panel-label session">Session 方案</div>
+        <div class="flow-panel-body">
+1. 登录成功 → 服务端创建 Session
+2. 返回 Set-Cookie: JSESSIONID=abc123
+3. 后续请求自动带 Cookie
+4. 服务端从 Session 中读用户信息
+5. 服务端需要存储所有 Session
+
+<span style="color:#991b1b;">问题：分布式部署时 Session 同步、跨域 Cookie、移动端不支持 Cookie</span>
+        </div>
+      </div>
+      <div class="flow-panel">
+        <div class="flow-panel-label jwt">JWT 方案</div>
+        <div class="flow-panel-body">
+1. 登录成功 → 服务端生成 JWT
+2. 返回 {"token": "eyJ..."}
+3. 前端存 localStorage，手动带 Header
+4. 服务端解析 JWT 获取用户信息
+5. 服务端不需要存储任何状态
+
+<span style="color:#065f46;">优势：无状态、跨域友好、移动端友好、天然支持分布式</span>
+        </div>
+      </div>
+    </div>
+
+    <p>JWT（JSON Web Token）的结构你应该很熟悉了：</p>
+
+    <div class="jwt-anatomy">
+      <div class="jwt-header-bar">
+        <span class="part-h">eyJhbGciOiJIUzI1NiJ9</span><span class="part-dot">.</span><span class="part-p">eyJzdWIiOiJhZG1pbiIsInJvbGUiOiJBRE1JTiIsImV4cCI6MTcxOTk5OTk5OX0</span><span class="part-dot">.</span><span class="part-s">SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c</span>
+      </div>
+      <div class="jwt-parts">
+        <div class="jwt-part jp-header">
+          <h5>Header</h5>
+          <p>算法类型：<code>{"alg":"HS256"}</code></p>
+        </div>
+        <div class="jwt-part jp-payload">
+          <h5>Payload</h5>
+          <p>用户数据：<code>{"sub":"admin","role":"ADMIN","exp":...}</code></p>
+        </div>
+        <div class="jwt-part jp-signature">
+          <h5>Signature</h5>
+          <p>HMAC-SHA256(Header + Payload, Secret)。防篡改。</p>
+        </div>
+      </div>
+    </div>
+
+    <p>前端同学对 JWT 应该很熟了。这节课的重点不是 JWT 本身，而是<strong>怎么在 Spring Security 的框架下签发它</strong>。</p>
+
+    <h2>整体架构：我们要做什么</h2>
+
+    <p>先画清楚这节课的改动范围。和前五课相比，我们要改三件事：</p>
+
+    <div class="diagram">
+      <div style="font-family:var(--font-mono);font-size:0.78rem;line-height:1.7;text-align:left;white-space:pre;display:inline-block;background:#fafafa;padding:1.25rem 1.5rem;border-radius:6px;border:1px solid var(--color-border);overflow-x:auto;">之前（第 2-5 课）：
+  客户端 ─── Basic Auth Header ──→ <span style="color:#1e40af;">BasicAuthenticationFilter</span> ──→ AuthenticationManager ──→ SecurityContext
+
+这节课的改动：
+  <span style="color:#065f46;font-weight:700;">① 新增 /api/login 接口</span>
+     客户端 ─── {username, password} ──→ <span style="color:#065f46;">LoginController</span>
+       ──→ AuthenticationManager.authenticate()  ← 复用第 4 课的认证链路
+       ──→ 成功 → <span style="color:#065f46;">JwtUtils.generateToken()</span> → 返回 JWT
+       ──→ 失败 → 返回 401
+
+  <span style="color:#92400e;font-weight:700;">② SecurityConfig 改为无状态模式</span>
+     .sessionManagement(s -> s.sessionCreationPolicy(STATELESS))
+     .formLogin(f -> f.disable())     ← 关闭默认表单登录
+     .httpBasic(b -> b.disable())     ← 关闭 Basic Auth
+
+  <span style="color:#5b21b6;font-weight:700;">③ 放行 /api/login 接口</span>
+     .requestMatchers("/api/login").permitAll()</div>
+      <div class="diagram-caption">图 1：这节课的改动范围。核心认证链路不变，只是入口从 Filter 变成了我们自己的 Controller。</div>
+    </div>
+
+    <div class="callout callout-tip">
+      <div class="callout-title">关键洞察</div>
+      <p>注意：我们不是「绕过」Spring Security 的认证机制，而是<strong>复用</strong>它。LoginController 内部调用的还是 AuthenticationManager → ProviderManager → DaoAuthenticationProvider → UserDetailsService + PasswordEncoder 这条完整的认证链路。变的只是触发方式——从 Filter 自动触发变成了 Controller 手动调用。</p>
+    </div>
+
+    <h2>动手实现</h2>
+
+    <div class="step-header">
+      <span class="step-number">1</span>
+      <h2 style="margin-top:0; border:none; padding:0;">添加 JWT 依赖</h2>
+    </div>
+
+    <p>在 <code>pom.xml</code> 中添加 jjwt 库：</p>
+
+    <pre><code>&lt;dependency&gt;
+    &lt;groupId&gt;io.jsonwebtoken&lt;/groupId&gt;
+    &lt;artifactId&gt;jjwt-api&lt;/artifactId&gt;
+    &lt;version&gt;0.12.6&lt;/version&gt;
+&lt;/dependency&gt;
+&lt;dependency&gt;
+    &lt;groupId&gt;io.jsonwebtoken&lt;/groupId&gt;
+    &lt;artifactId&gt;jjwt-impl&lt;/artifactId&gt;
+    &lt;version&gt;0.12.6&lt;/version&gt;
+    &lt;scope&gt;runtime&lt;/scope&gt;
+&lt;/dependency&gt;
+&lt;dependency&gt;
+    &lt;groupId&gt;io.jsonwebtoken&lt;/groupId&gt;
+    &lt;artifactId&gt;jjwt-jackson&lt;/artifactId&gt;
+    &lt;version&gt;0.12.6&lt;/version&gt;
+    &lt;scope&gt;runtime&lt;/scope&gt;
+&lt;/dependency&gt;</code></pre>
+
+    <div class="sidenote">
+      <span class="sidenote-label">为什么三个包？</span>
+      jjwt 从 0.12.x 开始拆成 API、实现、序列化三层。api 是编译依赖，impl 和 jackson 是运行时依赖。这是 Java 库常见的分层设计——接口和实现分离。
+    </div>
+
+    <div class="step-header">
+      <span class="step-number">2</span>
+      <h2 style="margin-top:0; border:none; padding:0;">创建 JwtUtils 工具类</h2>
+    </div>
+
+    <p>封装 JWT 的生成和解析逻辑：</p>
+
+    <pre><code>@Component
+public class JwtUtils {
+
+    // 密钥：生产环境应该从配置文件或环境变量读取，且足够长（至少 256 位）
+    private static final String SECRET = "your-256-bit-secret-key-change-in-production-please";
+    private static final long EXPIRATION = 24 * 60 * 60 * 1000; // 24 小时
+
+    private SecretKey getSigningKey() {
+        return Keys.hmacShaKeyFor(SECRET.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /**
+     * 生成 JWT
+     * @param username 用户名
+     * @param roles    角色集合（如 ["ROLE_ADMIN", "ROLE_USER"]）
+     */
+    public String generateToken(String username, Collection&lt;String&gt; roles) {
+        return Jwts.builder()
+            .subject(username)                          // 主题：用户名
+            .claim("roles", roles)                      // 自定义声明：角色
+            .issuedAt(new Date())                       // 签发时间
+            .expiration(new Date(System.currentTimeMillis() + EXPIRATION)) // 过期时间
+            .signWith(getSigningKey())                  // 签名
+            .compact();
+    }
+
+    /**
+     * 从 JWT 中解析用户名
+     */
+    public String parseUsername(String token) {
+        return Jwts.parser()
+            .verifyWith(getSigningKey())
+            .build()
+            .parseSignedClaims(token)
+            .getPayload()
+            .getSubject();
+    }
+
+    /**
+     * 验证 JWT 是否有效（未过期、签名正确）
+     */
+    public boolean validateToken(String token) {
+        try {
+            Jwts.parser()
+                .verifyWith(getSigningKey())
+                .build()
+                .parseSignedClaims(token);
+            return true;
+        } catch (JwtException | IllegalArgumentException e) {
+            return false;
+        }
+    }
+}</code></pre>
+
+    <div class="analogy-box">
+      <p><strong>前端类比：</strong>JwtUtils 就相当于你在 Node.js 里用的 <code>jsonwebtoken</code> 库：<code>jwt.sign(payload, secret)</code> 对应 <code>generateToken()</code>，<code>jwt.verify(token, secret)</code> 对应 <code>validateToken()</code>。逻辑完全一样，只是 API 不同。</p>
+    </div>
+
+    <div class="step-header">
+      <span class="step-number">3</span>
+      <h2 style="margin-top:0; border:none; padding:0;">创建登录接口</h2>
+    </div>
+
+    <p>这是本课的核心代码。我们注入 AuthenticationManager，手动调用它来验证凭据：</p>
+
+    <pre><code>@RestController
+@RequestMapping("/api")
+public class LoginController {
+
+    @Autowired
+    private AuthenticationManager authenticationManager;
+
+    @Autowired
+    private JwtUtils jwtUtils;
+
+    @PostMapping("/login")
+    public Map&lt;String, String&gt; login(@RequestBody LoginRequest request) {
+        // ① 构建未认证的 Authentication 对象
+        UsernamePasswordAuthenticationToken authToken =
+            new UsernamePasswordAuthenticationToken(
+                request.getUsername(),
+                request.getPassword()
+            );
+
+        // ② 调用 AuthenticationManager 验证（复用第 4 课的完整链路）
+        Authentication authenticated = authenticationManager.authenticate(authToken);
+        //    如果用户名或密码错误 → 抛出 BadCredentialsException → 401
+
+        // ③ 验证成功，从 Authentication 中提取用户信息
+        UserDetails userDetails = (UserDetails) authenticated.getPrincipal();
+        String username = userDetails.getUsername();
+        List&lt;String&gt; roles = userDetails.getAuthorities().stream()
+            .map(GrantedAuthority::getAuthority)
+            .toList();
+
+        // ④ 生成 JWT 并返回
+        String token = jwtUtils.generateToken(username, roles);
+
+        return Map.of(
+            "token", token,
+            "username", username
+        );
+    }
+}
+
+// 请求体 DTO
+@Data
+public class LoginRequest {
+    private String username;
+    private String password;
+}</code></pre>
+
+    <p>注意第 ② 步：我们直接注入了 <code>AuthenticationManager</code>。Spring Security 会自动将 <code>ProviderManager</code>（默认实现）注册为 Bean，它内部已经配好了 DaoAuthenticationProvider、UserDetailsService 和 PasswordEncoder。你不需要手动组装这些——Spring 帮你完成了。</p>
+
+    <div class="callout callout-warning">
+      <div class="callout-title">AuthenticationManager 怎么注入的？</div>
+      <p>在 Security 6 中，你需要在 SecurityConfig 中显式暴露 AuthenticationManager Bean：</p>
+      <pre><code>@Bean
+public AuthenticationManager authenticationManager(
+        UserDetailsService userDetailsService,
+        PasswordEncoder passwordEncoder) {
+    DaoAuthenticationProvider provider = new DaoAuthenticationProvider();
+    provider.setUserDetailsService(userDetailsService);
+    provider.setPasswordEncoder(passwordEncoder);
+    return new ProviderManager(provider);
+}</code></pre>
+      <p>或者更简洁的方式——用 <code>AuthenticationConfiguration</code>：</p>
+      <pre><code>@Bean
+public AuthenticationManager authenticationManager(
+        AuthenticationConfiguration config) throws Exception {
+    return config.getAuthenticationManager();
+}</code></pre>
+      <p>第二种方式直接从 Spring Security 已有的配置中获取，不需要手动组装 Provider。</p>
+    </div>
+
+    <div class="step-header">
+      <span class="step-number">4</span>
+      <h2 style="margin-top:0; border:none; padding:0;">更新 SecurityConfig</h2>
+    </div>
+
+    <p>关闭 Basic Auth 和表单登录，切换为无状态模式，放行登录接口：</p>
+
+    <pre><code>@Configuration
+@EnableWebSecurity
+public class SecurityConfig {
+
+    @Bean
+    public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
+        http
+            .csrf(csrf -> csrf.disable())
+            .authorizeHttpRequests(auth -> auth
+                .requestMatchers("/api/login", "/api/hello").permitAll()  // 放行
+                .anyRequest().authenticated()
+            )
+            .formLogin(form -> form.disable())        // 关闭默认表单登录
+            .httpBasic(basic -> basic.disable())      // 关闭 Basic Auth
+            .sessionManagement(session ->
+                session.sessionCreationPolicy(
+                    SessionCreationPolicy.STATELESS   // 无状态模式
+                )
+            );
+
+        return http.build();
+    }
+
+    @Bean
+    public PasswordEncoder passwordEncoder() {
+        return new BCryptPasswordEncoder();
+    }
+
+    @Bean
+    public AuthenticationManager authenticationManager(
+            AuthenticationConfiguration config) throws Exception {
+        return config.getAuthenticationManager();
+    }
+}</code></pre>
+
+    <p>三个关键改动：</p>
+
+    <p><code>.httpBasic(basic -> basic.disable())</code> — 关闭 Basic Auth。这意味着 FilterChain 中不再有 BasicAuthenticationFilter。后续请求不能再用 <code>-u user:pass</code> 方式认证。</p>
+
+    <p><code>.formLogin(form -> form.disable())</code> — 关闭默认表单登录。UsernamePasswordAuthenticationFilter 也不会出现在链中。</p>
+
+    <p><code>.sessionManagement(session -> session.sessionCreationPolicy(STATELESS))</code> — 告诉 Spring Security 不要创建 HttpSession，SecurityContext 用完即弃。SecurityContextPersistenceFilter 的持久化行为被跳过。</p>
+
+    <div class="sidenote">
+      <span class="sidenote-label">Filter 减少了</span>
+      关闭 httpBasic 和 formLogin 后，FilterChain 中少了 BasicAuthenticationFilter 和 UsernamePasswordAuthenticationFilter。认证不再由 Filter 自动触发，而是由我们的 LoginController 手动调用 AuthenticationManager。这是架构上的关键转变。
+    </div>
+
+    <div class="step-header">
+      <span class="step-number">5</span>
+      <h2 style="margin-top:0; border:none; padding:0;">测试登录流程</h2>
+    </div>
+
+    <div class="terminal">
+      <div class="terminal-header">
+        <span class="terminal-dot red"></span>
+        <span class="terminal-dot yellow"></span>
+        <span class="terminal-dot green"></span>
+      </div>
+      <div class="terminal-body">
+<span class="comment"># ① 登录：正确的用户名密码</span>
+<span class="prompt">$</span> curl -X POST http://localhost:8080/api/login \
+  -H "Content-Type: application/json" \
+  -d '{"username":"admin","password":"123456"}'
+
+<span class="info">HTTP/1.1 200</span>
+<span class="highlight">{"token":"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhZG1pbiIsInJvbGVzIjpbIlJPTEVfVVNFUiJdLCJpYXQiOjE3MjA1MDAwMDAsImV4cCI6MTcyMDU4NjQwMH0.xxxxx","username":"admin"}</span>
+
+<span class="comment"># ② 登录：错误的密码</span>
+<span class="prompt">$</span> curl -X POST http://localhost:8080/api/login \
+  -H "Content-Type: application/json" \
+  -d '{"username":"admin","password":"wrong"}'
+
+<span class="error">HTTP/1.1 500</span>  <span class="comment">← 需要全局异常处理，下节课解决</span>
+
+<span class="comment"># ③ 访问受保护接口（不带 token → 401）</span>
+<span class="prompt">$</span> curl -i http://localhost:8080/api/profile
+
+<span class="error">HTTP/1.1 401</span>
+
+<span class="comment"># ④ 访问公开接口（正常）</span>
+<span class="prompt">$</span> curl -i http://localhost:8080/api/hello
+
+<span class="info">HTTP/1.1 200</span>
+Hello, Security!
+      </div>
+    </div>
+
+    <div class="callout callout-warning">
+      <div class="callout-title">注意：JWT 还不能用来访问接口</div>
+      <p>你现在拿到了 JWT，但还不能用它访问 <code>/api/profile</code>——因为我们还没有写 JWT 解析 Filter。目前 FilterChain 中没有 BasicAuthenticationFilter（已关闭），也没有任何 Filter 负责从请求中解析 JWT 并写入 SecurityContext。所以所有需要认证的接口都返回 401。</p>
+      <p>这正是<strong>第 7 课</strong>的内容：编写 JWT Filter，实现无状态认证闭环。</p>
+    </div>
+
+    <h2>全局异常处理（初步）</h2>
+
+    <p>你可能注意到了，登录失败时返回的是 500 而不是 401。这是因为 <code>authenticationManager.authenticate()</code> 抛出 <code>BadCredentialsException</code> 后，没有被捕获，Spring 默认返回 500。我们来加一个简单的异常处理：</p>
+
+    <pre><code>@RestControllerAdvice
+public class GlobalExceptionHandler {
+
+    @ExceptionHandler(BadCredentialsException.class)
+    @ResponseStatus(HttpStatus.UNAUTHORIZED)
+    public Map&lt;String, String&gt; handleBadCredentials(BadCredentialsException e) {
+        return Map.of(
+            "error", "认证失败",
+            "message", "用户名或密码错误"
+        );
+    }
+
+    @ExceptionHandler(Exception.class)
+    @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
+    public Map&lt;String, String&gt; handleGeneral(Exception e) {
+        return Map.of(
+            "error", "服务器内部错误",
+            "message", e.getMessage() != null ? e.getMessage() : "未知错误"
+        );
+    }
+}</code></pre>
+
+    <p>加上之后，登录失败会返回规范的 401 JSON 响应：</p>
+
+    <div class="terminal">
+      <div class="terminal-header">
+        <span class="terminal-dot red"></span>
+        <span class="terminal-dot yellow"></span>
+        <span class="terminal-dot green"></span>
+      </div>
+      <div class="terminal-body">
+<span class="prompt">$</span> curl -X POST http://localhost:8080/api/login \
+  -H "Content-Type: application/json" \
+  -d '{"username":"admin","password":"wrong"}'
+
+<span class="error">HTTP/1.1 401</span>
+{"error":"认证失败","message":"用户名或密码错误"}
+      </div>
+    </div>
+
+    <div class="callout callout-tip">
+      <div class="callout-title">预告</div>
+      <p>这里只是处理了登录异常。第 11 课我们会做完整的全局异常处理，包括 AuthenticationEntryPoint（处理 401）和 AccessDeniedHandler（处理 403），统一所有安全异常的 JSON 响应格式。</p>
+    </div>
+
+    <h2>总结：这节课做了什么</h2>
+
+    <div class="diagram">
+      <div style="font-family:var(--font-mono);font-size:0.78rem;line-height:1.7;text-align:left;white-space:pre;display:inline-block;background:#fafafa;padding:1.25rem 1.5rem;border-radius:6px;border:1px solid var(--color-border);overflow-x:auto;">客户端                          服务端
+  │                              │
+  │  POST /api/login             │
+  │  {username, password}        │
+  │ ─────────────────────────→   │
+  │                              │
+  │                   <span style="color:#065f46;font-weight:700;">LoginController</span>
+  │                     │
+  │                     ▼
+  │              <span style="color:#1e40af;">AuthenticationManager</span>
+  │                     │
+  │                     ├──→ ProviderManager
+  │                     │       └──→ DaoAuthenticationProvider
+  │                     │               ├──→ UserDetailsService（查数据库）
+  │                     │               └──→ PasswordEncoder（比对密码）
+  │                     │
+  │                     ▼
+  │              认证成功 → <span style="color:#92400e;">JwtUtils.generateToken()</span>
+  │                              │
+  │  {"token": "eyJ..."}         │
+  │ ←─────────────────────────   │
+  │                              │
+  │  <span class="comment">（前端存 localStorage）</span>       │</div>
+      <div class="diagram-caption">图 2：完整的登录流程。认证链路和第 4 课完全一样，只是入口从 Filter 变成了 Controller。</div>
+    </div>
+
+    <p>回顾一下这节课的成果：</p>
+
+    <p>第一，添加了 jjwt 依赖，创建了 JwtUtils 工具类，能生成和解析 JWT。</p>
+
+    <p>第二，创建了 /api/login 接口，注入 AuthenticationManager 复用 Spring Security 的认证链路。</p>
+
+    <p>第三，SecurityConfig 切换为无状态模式：关闭 Basic Auth、关闭表单登录、设置 STATELESS。FilterChain 中不再有认证 Filter。</p>
+
+    <p>第四，加了初步的全局异常处理，登录失败返回规范的 401 JSON。</p>
+
+    <p>但有一个明显的缺口：JWT 签发后，没有 Filter 来解析它。客户端拿到 token 却没法用——这就是第 7 课的任务。</p>
+
+    <h2>动手挑战</h2>
+
+    <div class="quiz-container">
+      <h4>自检题：关闭 httpBasic 后，FilterChain 中发生了什么变化？</h4>
+      <div class="quiz-option" data-correct="false" onclick="checkAnswer(this)">
+        A. 所有 Filter 都被移除了，FilterChain 变成空的
+      </div>
+      <div class="quiz-option" data-correct="true" onclick="checkAnswer(this)">
+        B. BasicAuthenticationFilter 从 FilterChain 中移除，其他 Filter 不受影响
+      </div>
+      <div class="quiz-option" data-correct="false" onclick="checkAnswer(this)">
+        C. AuthorizationFilter 也被移除了，所有接口不再需要认证
+      </div>
+      <div class="quiz-option" data-correct="false" onclick="checkAnswer(this)">
+        D. FilterChain 自动替换为 JWT 认证 Filter
+      </div>
+      <div class="quiz-feedback" id="quiz-feedback"></div>
+    </div>
+
+    <div class="callout callout-info">
+      <div class="callout-title">动手任务</div>
+      <p>在你的 security-lab 项目中完成以下练习：</p>
+      <p>1. 添加 jjwt 依赖，创建 JwtUtils 工具类</p>
+      <p>2. 创建 LoginRequest DTO 和 LoginController</p>
+      <p>3. 在 SecurityConfig 中暴露 AuthenticationManager Bean</p>
+      <p>4. 关闭 httpBasic 和 formLogin，设置 STATELESS 模式</p>
+      <p>5. 放行 /api/login 接口</p>
+      <p>6. 添加全局异常处理，捕获 BadCredentialsException</p>
+      <p>7. 用 curl 测试：正确登录（拿到 token）、错误密码（401）、访问受保护接口（401）</p>
+      <p>8. 思考题：把生成的 JWT 粘贴到 <a href="https://jwt.io">jwt.io</a>，看看 Payload 里有什么</p>
+    </div>
+
+    <div class="callout callout-info">
+      <div class="callout-title">推荐阅读</div>
+      <p><a href="https://docs.spring.io/spring-security/reference/servlet/authentication/session-management.html">Spring Security 官方文档 - Session Management</a>，理解 STATELESS 模式的含义。另外推荐 <a href="https://www.baeldung.com/spring-security-session">Baeldung - Spring Security Session</a>，对比了 Session 和 JWT 方案的取舍。</p>
+    </div>
+
+    <div class="followup-reminder">
+      <strong>有疑问？随时追问</strong>
+      比如：「JWT 的 secret 应该怎么管理？」「token 过期了怎么办？」「为什么关闭 httpBasic 后 FilterChain 还有其他 Filter？」——都可以问我。
+    </div>
+
+    <div class="lesson-footer">
+      <a href="0005-security-context.html" class="prev-lesson">← 上一课：SecurityContext 与请求传递</a>
+      <a href="0007-jwt-filter.html" class="next-lesson">下一课：JWT 认证 Filter →</a>
+    </div>
+
+  </div>
+
+  <script>
+    function checkAnswer(el) {
+      const container = el.closest('.quiz-container');
+      const options = container.querySelectorAll('.quiz-option');
+      const feedback = container.querySelector('#quiz-feedback');
+
+      if (container.dataset.answered) return;
+      container.dataset.answered = 'true';
+
+      const isCorrect = el.dataset.correct === 'true';
+
+      options.forEach(opt => {
+        if (opt.dataset.correct === 'true') {
+          opt.classList.add('correct');
+        } else if (opt === el && !isCorrect) {
+          opt.classList.add('wrong');
+        }
+        opt.style.pointerEvents = 'none';
+      });
+
+      feedback.style.display = 'block';
+      if (isCorrect) {
+        feedback.innerHTML = '✅ <strong>正确！</strong>关闭 httpBasic 只是从 FilterChain 中移除了 BasicAuthenticationFilter。其他 Filter（SecurityContextHolderFilter、CsrfFilter、AuthorizationFilter 等）都不受影响。这就是 HttpSecurity DSL 的设计——每个配置方法独立控制一个或几个 Filter 的添加/移除。';
+        feedback.style.color = '#065f46';
+      } else {
+        feedback.innerHTML = '❌ <strong>再想想。</strong>正确答案是 B。A 错在只移除了 BasicAuthenticationFilter，其他 Filter 正常存在；C 错在 AuthorizationFilter 不受 httpBasic 配置影响，它由 .authorizeHttpRequests() 控制；D 错在 Spring Security 不会自动替换为 JWT Filter——JWT Filter 需要我们自己编写（第 7 课的内容）。';
+        feedback.style.color = '#991b1b';
+      }
+    }
+  </script>
+</body>
+</html>

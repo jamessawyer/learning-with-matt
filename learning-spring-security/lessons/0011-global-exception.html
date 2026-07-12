@@ -1,0 +1,656 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>第 11 课 · 全局安全异常处理</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    .terminal {
+      background: #1e1e2e;
+      color: #cdd6f4;
+      border-radius: 8px;
+      padding: 0;
+      margin: 1.5em 0;
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+      line-height: 1.6;
+      overflow: hidden;
+    }
+    .terminal-header {
+      background: #313244;
+      padding: 0.5rem 1rem;
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+    }
+    .terminal-dot { width: 10px; height: 10px; border-radius: 50%; }
+    .terminal-dot.red { background: #f38ba8; }
+    .terminal-dot.yellow { background: #f9e2af; }
+    .terminal-dot.green { background: #a6e3a1; }
+    .terminal-body { padding: 1rem 1.25rem; overflow-x: auto; }
+    .terminal .prompt { color: #a6e3a1; }
+    .terminal .comment { color: #6c7086; }
+    .terminal .highlight { color: #f9e2af; }
+    .terminal .error { color: #f38ba8; }
+    .terminal .info { color: #89b4fa; }
+
+    /* Exception zone diagram */
+    .zone-diagram {
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      overflow: hidden;
+      margin: 1.5em 0;
+    }
+    .zone-row {
+      display: flex;
+      border-bottom: 1px solid var(--color-border);
+    }
+    .zone-row:last-child { border-bottom: none; }
+    .zone-label {
+      width: 140px;
+      padding: 0.8rem 1rem;
+      font-family: var(--font-sans);
+      font-weight: 700;
+      font-size: 0.82rem;
+      display: flex;
+      align-items: center;
+      flex-shrink: 0;
+      border-right: 1px solid var(--color-border);
+    }
+    .zone-label.filter-zone { background: #dbeafe; color: #1e40af; }
+    .zone-label.controller-zone { background: #dcfce7; color: #166534; }
+    .zone-label.global-zone { background: #fef3c7; color: #92400e; }
+    .zone-content {
+      flex: 1;
+      padding: 0.8rem 1rem;
+      font-size: 0.88rem;
+      line-height: 1.6;
+    }
+    .zone-content code {
+      font-size: 0.82rem;
+    }
+
+    /* Response format card */
+    .response-card {
+      background: #f8fafc;
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      padding: 1.25rem 1.5rem;
+      margin: 1.5em 0;
+      font-family: var(--font-mono);
+      font-size: 0.85rem;
+      line-height: 1.7;
+    }
+    .response-card .field-name { color: #1e40af; font-weight: 700; }
+    .response-card .field-type { color: #065f46; }
+    .response-card .field-desc { color: #64748b; }
+
+    /* Exception hierarchy */
+    .exception-tree {
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+      line-height: 1.8;
+      background: #fafafa;
+      padding: 1.25rem 1.5rem;
+      border-radius: 6px;
+      border: 1px solid var(--color-border);
+      margin: 1.5em 0;
+      white-space: pre;
+      overflow-x: auto;
+    }
+
+    /* Handler comparison */
+    .handler-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 1rem;
+      margin: 1.5em 0;
+    }
+    .handler-card {
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      padding: 1rem 1.25rem;
+    }
+    .handler-card h4 {
+      margin: 0 0 0.5rem 0;
+      font-size: 0.9rem;
+      border: none;
+      padding: 0;
+    }
+    .handler-card p {
+      font-size: 0.88rem;
+      margin: 0.3rem 0;
+    }
+    .handler-card .handler-tag {
+      display: inline-block;
+      font-size: 0.72rem;
+      font-family: var(--font-sans);
+      padding: 0.15rem 0.5rem;
+      border-radius: 3px;
+      font-weight: 600;
+      margin-bottom: 0.5rem;
+    }
+    .handler-tag.tag-security { background: #dbeafe; color: #1e40af; }
+    .handler-tag.tag-spring { background: #dcfce7; color: #166534; }
+  </style>
+</head>
+<body>
+  <div class="prose">
+
+    <div class="lesson-meta">
+      <span class="lesson-number">Lesson 11</span> · 全局安全异常处理 · 约 30 分钟
+    </div>
+
+    <h1>所有安全错误都应该有统一的面孔</h1>
+
+    <p>前几课我们处理过几次异常：第 6 课在 LoginController 里捕获了 <code>BadCredentialsException</code>，第 9 课在 SecurityConfig 中用 lambda 写了 401 和 403 的 JSON 响应。但这些处理是零散的——登录一种写法、SecurityConfig 一种写法、JWT 过期又是另一种。如果项目继续长大，异常处理会变成到处贴创可贴的局面。</p>
+
+    <p>这节课我们把所有安全异常收拢到一个统一的体系里。</p>
+
+    <div class="analogy-box">
+      <p><strong>前端类比：</strong>你在前端项目里一定写过 axios 拦截器——所有响应统一经过 <code>response.interceptors</code>，401 自动跳登录页，403 弹权限不足提示，业务错误统一弹 Toast。你不需要在每个 <code>axios.get()</code> 里单独处理错误。Spring Security 的全局异常处理就是后端版的「axios 拦截器」：不管异常从哪个 Filter 或 Controller 抛出，最终都走到同一个处理逻辑，返回统一格式的 JSON。</p>
+    </div>
+
+    <h2>两个不同的异常战场</h2>
+
+    <p>在开始写代码之前，你需要理解一个关键的架构事实：安全异常发生在两个完全不同的地方，它们的捕获方式不同。</p>
+
+    <div class="zone-diagram">
+      <div class="zone-row">
+        <div class="zone-label filter-zone">FilterChain 层</div>
+        <div class="zone-content">
+          <strong>请求还没到 Controller。</strong>JWT 过期、没带 token、URL 权限不足——这些异常发生在 Filter 中。Spring MVC 的 <code>@ExceptionHandler</code> 抓不到它们，因为请求还没进入 DispatcherServlet。必须用 <code>AuthenticationEntryPoint</code> 和 <code>AccessDeniedHandler</code> 处理。
+        </div>
+      </div>
+      <div class="zone-row">
+        <div class="zone-label controller-zone">Controller 层</div>
+        <div class="zone-content">
+          <strong>请求已经到达 Controller。</strong><code>@PreAuthorize</code> 鉴权失败、业务代码抛出安全异常——这些发生在 Spring Bean 内部。可以用 <code>@RestControllerAdvice</code> 统一捕获。
+        </div>
+      </div>
+    </div>
+
+    <p>前端类比：FilterChain 层的异常相当于路由守卫（Router Guard）拦截——请求还没到页面组件就被拦住了。<code>@RestControllerAdvice</code> 相当于组件内的 ErrorBoundary——页面已经加载了，但渲染过程中出了错。</p>
+
+    <p>两个战场需要不同的武器。但我们可以让它们返回相同格式的响应。</p>
+
+    <h2>设计统一的响应格式</h2>
+
+    <p>先定义所有异常响应的 JSON 结构。不管 401 还是 403 还是业务异常，前端拿到的格式一致：</p>
+
+    <div class="response-card">
+<span class="field-name">{</span>
+  <span class="field-name">"code"</span>: <span class="field-type">401</span>,         <span class="field-desc">// HTTP 状态码，前端可直接判断</span>
+  <span class="field-name">"error"</span>: <span class="field-type">"Unauthorized"</span>,  <span class="field-desc">// 错误类型，机器可读</span>
+  <span class="field-name">"message"</span>: <span class="field-type">"请先登录"</span>,    <span class="field-desc">// 错误描述，人类可读</span>
+  <span class="field-name">"path"</span>: <span class="field-type">"/api/users"</span>      <span class="field-desc">// 请求路径，方便调试</span>
+<span class="field-name">}</span>
+    </div>
+
+    <p>先创建统一响应体：</p>
+
+    <pre><code>// com/securitylab/common/ErrorResponse.java
+public class ErrorResponse {
+    private int code;
+    private String error;
+    private String message;
+    private String path;
+    private long timestamp;
+
+    public ErrorResponse(int code, String error, String message, String path) {
+        this.code = code;
+        this.error = error;
+        this.message = message;
+        this.path = path;
+        this.timestamp = System.currentTimeMillis();
+    }
+    // getters...
+}</code></pre>
+
+    <p>前端类比：这就像前端定义的 <code>ApiError</code> 类型——所有错误响应都遵循同一个 interface，前端只需要一套错误处理逻辑。</p>
+
+    <h2>战场一：FilterChain 层的异常处理</h2>
+
+    <p>第 9 课我们已经在 SecurityConfig 里用 lambda 写了 <code>AuthenticationEntryPoint</code> 和 <code>AccessDeniedHandler</code>。但 lambda 只适合简单逻辑——当你要用 <code>ErrorResponse</code> 统一格式、记录日志、甚至做国际化时，lambda 就不够用了。把它们提取为独立的类。</p>
+
+    <div class="step-header">
+      <span class="step-number">1</span>
+      <h2 style="margin-top:0; border:none; padding:0;">RestAuthenticationEntryPoint：处理 401</h2>
+    </div>
+
+    <pre><code>// com/securitylab/handler/RestAuthenticationEntryPoint.java
+@Component
+public class RestAuthenticationEntryPoint implements AuthenticationEntryPoint {
+
+    private final ObjectMapper objectMapper;
+
+    public RestAuthenticationEntryPoint(ObjectMapper objectMapper) {
+        this.objectMapper = objectMapper;
+    }
+
+    @Override
+    public void commence(HttpServletRequest request,
+                         HttpServletResponse response,
+                         AuthenticationException authException)
+            throws IOException, ServletException {
+
+        ErrorResponse error = new ErrorResponse(
+            HttpServletResponse.SC_UNAUTHORIZED,
+            "Unauthorized",
+            "请先登录",
+            request.getRequestURI()
+        );
+
+        response.setContentType("application/json;charset=UTF-8");
+        response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+        objectMapper.writeValue(response.getWriter(), error);
+    }
+}</code></pre>
+
+    <p>注意这里注入了 <code>ObjectMapper</code>——Spring Boot 自动配置的 JSON 序列化器。用它代替手动拼 JSON 字符串，避免格式错误，也更易维护。</p>
+
+    <div class="step-header">
+      <span class="step-number">2</span>
+      <h2 style="margin-top:0; border:none; padding:0;">RestAccessDeniedHandler：处理 403</h2>
+    </div>
+
+    <pre><code>// com/securitylab/handler/RestAccessDeniedHandler.java
+@Component
+public class RestAccessDeniedHandler implements AccessDeniedHandler {
+
+    private final ObjectMapper objectMapper;
+
+    public RestAccessDeniedHandler(ObjectMapper objectMapper) {
+        this.objectMapper = objectMapper;
+    }
+
+    @Override
+    public void handle(HttpServletRequest request,
+                       HttpServletResponse response,
+                       AccessDeniedException accessDeniedException)
+            throws IOException, ServletException {
+
+        ErrorResponse error = new ErrorResponse(
+            HttpServletResponse.SC_FORBIDDEN,
+            "Forbidden",
+            "权限不足",
+            request.getRequestURI()
+        );
+
+        response.setContentType("application/json;charset=UTF-8");
+        response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+        objectMapper.writeValue(response.getWriter(), error);
+    }
+}</code></pre>
+
+    <div class="step-header">
+      <span class="step-number">3</span>
+      <h2 style="margin-top:0; border:none; padding:0;">在 SecurityConfig 中注入</h2>
+    </div>
+
+    <pre><code>@Bean
+public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
+    http
+        // ... 其他配置 ...
+        .exceptionHandling(ex -> ex
+            .authenticationEntryPoint(restAuthenticationEntryPoint)
+            .accessDeniedHandler(restAccessDeniedHandler)
+        );
+    return http.build();
+}</code></pre>
+
+    <p>从 lambda 变成独立的 Bean——代码量多了，但可维护性大幅提升。你可以轻松加日志、加监控指标、做单元测试。</p>
+
+    <div class="callout callout-warning">
+      <div class="callout-title">关键理解：这两个处理器只捕获 FilterChain 层的异常</div>
+      <p><code>AuthenticationEntryPoint</code> 和 <code>AccessDeniedHandler</code> 由 <code>ExceptionTranslationFilter</code> 调用。它们只能处理 FilterChain 中抛出的异常——比如 JWT 无效、URL 权限不足。Controller 层的异常（包括 <code>@PreAuthorize</code> 失败）<strong>不会</strong>走到这里。这是很多初学者的困惑点。</p>
+    </div>
+
+    <h2>战场二：Controller 层的异常处理</h2>
+
+    <p>当请求已经到达 Controller，<code>@PreAuthorize</code> 鉴权失败会抛出 <code>AccessDeniedException</code>，业务代码可能抛出各种自定义异常。这些异常发生在 Spring MVC 的 DispatcherServlet 内部，可以用 <code>@RestControllerAdvice</code> 统一捕获。</p>
+
+    <pre><code>// com/securitylab/handler/GlobalExceptionHandler.java
+@RestControllerAdvice
+@Slf4j
+public class GlobalExceptionHandler {
+
+    // ① 处理 @PreAuthorize 鉴权失败
+    @ExceptionHandler(AccessDeniedException.class)
+    @ResponseStatus(HttpStatus.FORBIDDEN)
+    public ErrorResponse handleAccessDenied(AccessDeniedException ex,
+                                            HttpServletRequest request) {
+        log.warn("权限不足: {} -> {}", request.getRequestURI(), ex.getMessage());
+        return new ErrorResponse(
+            403, "Forbidden", "权限不足", request.getRequestURI()
+        );
+    }
+
+    // ② 处理认证异常（理论上不会走到这里，但作为兜底）
+    @ExceptionHandler(AuthenticationException.class)
+    @ResponseStatus(HttpStatus.UNAUTHORIZED)
+    public ErrorResponse handleAuthentication(AuthenticationException ex,
+                                              HttpServletRequest request) {
+        log.warn("认证失败: {} -> {}", request.getRequestURI(), ex.getMessage());
+        return new ErrorResponse(
+            401, "Unauthorized", "认证失败", request.getRequestURI()
+        );
+    }
+
+    // ③ 处理 JWT 相关异常
+    @ExceptionHandler({
+        ExpiredJwtException.class,
+        MalformedJwtException.class,
+        SignatureException.class,
+        IllegalArgumentException.class
+    })
+    @ResponseStatus(HttpStatus.UNAUTHORIZED)
+    public ErrorResponse handleJwtException(Exception ex,
+                                            HttpServletRequest request) {
+        log.warn("JWT 异常: {} -> {}", request.getRequestURI(), ex.getMessage());
+        String message = switch (ex) {
+            case ExpiredJwtException e -> "Token 已过期";
+            case MalformedJwtException e -> "Token 格式错误";
+            case SignatureException e -> "Token 签名无效";
+            default -> "Token 无效";
+        };
+        return new ErrorResponse(
+            401, "InvalidToken", message, request.getRequestURI()
+        );
+    }
+
+    // ④ 兜底：处理所有未捕获的异常
+    @ExceptionHandler(Exception.class)
+    @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
+    public ErrorResponse handleGeneral(Exception ex,
+                                       HttpServletRequest request) {
+        log.error("服务器内部错误: {} -> {}", request.getRequestURI(), ex.getMessage(), ex);
+        return new ErrorResponse(
+            500, "InternalError", "服务器内部错误", request.getRequestURI()
+        );
+    }
+}</code></pre>
+
+    <p>前端类比：这就是后端版的 <code>app.config.errorHandler</code> + <code>window.addEventListener('unhandledrejection')</code>。你不需要在每个 Controller 方法里写 try-catch，所有异常都会被这个全局处理器兜住。</p>
+
+    <div class="callout callout-tip">
+      <div class="callout-title">@PreAuthorize 失败的异常走向</div>
+      <p><code>@PreAuthorize</code> 鉴权失败时抛出的 <code>AccessDeniedException</code>，会被 Spring MVC 的 <code>DispatcherServlet</code> 传播出来，最终被 <code>@RestControllerAdvice</code> 中的 <code>@ExceptionHandler(AccessDeniedException.class)</code> 捕获。它<strong>不会</strong>走到 SecurityConfig 中的 <code>AccessDeniedHandler</code>——因为请求已经经过了 FilterChain，到达了 Controller 层。</p>
+    </div>
+
+    <h2>异常全景图：谁捕获谁</h2>
+
+    <p>现在我们有两套异常处理器。它们各自负责不同的战场，但返回相同格式的响应：</p>
+
+    <div class="diagram">
+      <div style="font-family:var(--font-mono);font-size:0.78rem;line-height:1.7;text-align:left;white-space:pre;display:inline-block;background:#fafafa;padding:1.25rem 1.5rem;border-radius:6px;border:1px solid var(--color-border);overflow-x:auto;"><span style="color:#1e40af;font-weight:700;">请求进入</span>
+  │
+  ▼
+<span style="color:#1e40af;font-weight:700;">FilterChain</span>
+  │
+  ├── JwtAuthenticationFilter
+  │     ├── token 为空 → 不设置 SecurityContext → 继续
+  │     ├── token 过期 → 不设置 SecurityContext → 继续
+  │     └── token 无效 → 不设置 SecurityContext → 继续
+  │
+  ├── AuthorizationFilter（URL 鉴权）
+  │     ├── 权限不足 → throw AccessDeniedException
+  │     │     └── <span style="color:#92400e;font-weight:700;">ExceptionTranslationFilter 捕获</span>
+  │     │           ├── Authentication 为空 → <span style="color:#065f46;">RestAuthenticationEntryPoint</span> → 401
+  │     │           └── Authentication 有值 → <span style="color:#065f46;">RestAccessDeniedHandler</span> → 403
+  │     └── 权限通过 → 继续
+  │
+  ▼
+<span style="color:#166534;font-weight:700;">DispatcherServlet → Controller</span>
+  │
+  ├── @PreAuthorize 鉴权失败
+  │     └── throw AccessDeniedException
+  │           └── <span style="color:#92400e;font-weight:700;">@RestControllerAdvice 捕获</span> → 403
+  │
+  ├── 业务异常（参数错误、数据不存在等）
+  │     └── <span style="color:#92400e;font-weight:700;">@RestControllerAdvice 捕获</span> → 对应状态码
+  │
+  └── 未捕获的异常
+        └── <span style="color:#92400e;font-weight:700;">@RestControllerAdvice 兜底</span> → 500</div>
+      <div class="diagram-caption">图 1：安全异常的两个战场和各自的捕获机制。FilterChain 层用 EntryPoint/Handler，Controller 层用 @RestControllerAdvice。</div>
+    </div>
+
+    <p>这张图值得多看几遍。理解异常在哪里产生、被谁捕获，是排查安全问题的关键能力。</p>
+
+    <h2>JWT 异常：一个容易混淆的场景</h2>
+
+    <p>JWT 相关的异常比较特殊。回顾第 7 课的 <code>JwtAuthenticationFilter</code>——当 token 过期或无效时，Filter 的做法是<strong>不设置 SecurityContext</strong>，然后继续放行。这意味着：</p>
+
+    <p>请求带着过期 token 到达 → JwtAuthenticationFilter 解析失败 → 不设置 SecurityContext → 请求继续到 AuthorizationFilter → 发现没有认证信息 → 抛出 AccessDeniedException → ExceptionTranslationFilter 发现 Authentication 为空 → 调用 <code>RestAuthenticationEntryPoint</code> → 返回 401。</p>
+
+    <p>所以 JWT 过期返回 401，不是因为 JwtAuthenticationFilter 直接返回了 401，而是通过「不设置 SecurityContext」让后续的 AuthorizationFilter 和 ExceptionTranslationFilter 协作完成。这就是 FilterChain 的设计哲学——每个 Filter 只做自己的事，异常由统一的机制处理。</p>
+
+    <div class="callout callout-warning">
+      <div class="callout-title">那 GlobalExceptionHandler 中的 JWT 异常处理什么时候用？</div>
+      <p>如果你的 Controller 方法中直接调用了 <code>jwtUtils.parseToken()</code>（比如某些需要手动解析 token 的场景），那 JWT 异常会在 Controller 层抛出，被 <code>@RestControllerAdvice</code> 捕获。但在标准的 Filter 流程中，JWT 异常在 Filter 层就被消化了（不设置 SecurityContext），不会传播到 Controller 层。两套处理互为兜底。</p>
+    </div>
+
+    <h2>Spring Security 异常体系</h2>
+
+    <p>了解异常的继承关系，有助于你写出精确的异常处理：</p>
+
+    <div class="exception-tree">RuntimeException
+├── <span style="color:#1e40af;">AuthenticationException</span>（认证异常基类）
+│   ├── <span style="color:#1e40af;">BadCredentialsException</span>        用户名或密码错误
+│   ├── <span style="color:#1e40af;">UsernameNotFoundException</span>      用户不存在
+│   ├── <span style="color:#1e40af;">LockedException</span>                账户被锁定
+│   ├── <span style="color:#1e40af;">DisabledException</span>               账户被禁用
+│   └── <span style="color:#1e40af;">AccountExpiredException</span>         账户已过期
+│
+└── <span style="color:#065f46;">AccessDeniedException</span>（授权异常）
+    └── 权限不足（URL 鉴权或 @PreAuthorize 失败）
+
+<span style="color:#92400e;">JWT 异常</span>（来自 jjwt 库，不是 Spring Security 的）
+├── <span style="color:#92400e;">ExpiredJwtException</span>              Token 已过期
+├── <span style="color:#92400e;">MalformedJwtException</span>            Token 格式错误
+├── <span style="color:#92400e;">SignatureException</span>               Token 签名无效
+└── <span style="color:#92400e;">UnsupportedJwtException</span>          不支持的 Token</div>
+
+    <p>注意 <code>AuthenticationException</code> 和 <code>AccessDeniedException</code> 的区别：前者是「不知道你是谁」（401），后者是「知道你是谁但不让你进」（403）。这个区分贯穿整个 Spring Security 的异常处理机制。</p>
+
+    <h2>完整 SecurityConfig 配置</h2>
+
+    <p>把所有组件整合到一起，看看 SecurityConfig 现在的样子：</p>
+
+    <pre><code>@Configuration
+@EnableWebSecurity
+@EnableMethodSecurity
+public class SecurityConfig {
+
+    @Autowired private RestAuthenticationEntryPoint authenticationEntryPoint;
+    @Autowired private RestAccessDeniedHandler accessDeniedHandler;
+    @Autowired private JwtAuthenticationFilter jwtAuthenticationFilter;
+
+    @Bean
+    public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
+        http
+            // 关闭不需要的功能
+            .csrf(csrf -> csrf.disable())
+            .httpBasic(basic -> basic.disable())
+            .formLogin(form -> form.disable())
+
+            // 无状态 Session
+            .sessionManagement(session ->
+                session.sessionCreationPolicy(SessionCreationPolicy.STATELESS)
+            )
+
+            // 认证：JWT Filter
+            .addFilterBefore(jwtAuthenticationFilter,
+                UsernamePasswordAuthenticationFilter.class)
+
+            // 授权：URL 级规则
+            .authorizeHttpRequests(auth -> auth
+                .requestMatchers("/api/login").permitAll()
+                .requestMatchers("/api/users/**").hasRole("ADMIN")
+                .requestMatchers(HttpMethod.POST, "/api/articles/**")
+                    .hasAuthority("article:write")
+                .requestMatchers(HttpMethod.PUT, "/api/articles/**")
+                    .hasAuthority("article:write")
+                .requestMatchers(HttpMethod.DELETE, "/api/articles/**")
+                    .hasAuthority("article:delete")
+                .requestMatchers(HttpMethod.GET, "/api/articles/**")
+                    .hasAuthority("article:read")
+                .requestMatchers("/api/profile", "/api/my-authorities")
+                    .authenticated()
+                .anyRequest().authenticated()
+            )
+
+            // 异常处理：统一的 JSON 响应
+            .exceptionHandling(ex -> ex
+                .authenticationEntryPoint(authenticationEntryPoint)
+                .accessDeniedHandler(accessDeniedHandler)
+            );
+
+        return http.build();
+    }
+
+    @Bean
+    public PasswordEncoder passwordEncoder() {
+        return new BCryptPasswordEncoder();
+    }
+
+    @Bean
+    public AuthenticationManager authenticationManager(
+            AuthenticationConfiguration config) throws Exception {
+        return config.getAuthenticationManager();
+    }
+}</code></pre>
+
+    <p>对比第 9 课的 SecurityConfig，变化是：lambda 替换为了注入的 Bean，代码更清晰，逻辑可测试。</p>
+
+    <h2>端到端测试</h2>
+
+    <p>让我们验证所有异常场景是否返回统一的 JSON 格式：</p>
+
+    <div class="terminal">
+      <div class="terminal-header">
+        <span class="terminal-dot red"></span>
+        <span class="terminal-dot yellow"></span>
+        <span class="terminal-dot green"></span>
+      </div>
+      <div class="terminal-body">
+<span class="comment"># 场景 1：不带 token 访问受保护接口 → FilterChain 层 401</span>
+<span class="prompt">$</span> curl -s http://localhost:8080/api/users
+
+<span class="error">{"code":401,"error":"Unauthorized","message":"请先登录","path":"/api/users","timestamp":1720000000000}</span>
+
+<span class="comment"># 场景 2：viewer 访问管理员接口 → FilterChain 层 403</span>
+<span class="prompt">$</span> VIEWER_TOKEN=<span class="highlight">...</span>
+<span class="prompt">$</span> curl -s http://localhost:8080/api/users \
+    -H "Authorization: Bearer $VIEWER_TOKEN"
+
+<span class="error">{"code":403,"error":"Forbidden","message":"权限不足","path":"/api/users","timestamp":1720000001000}</span>
+
+<span class="comment"># 场景 3：带过期 token 访问 → FilterChain 层 401</span>
+<span class="prompt">$</span> EXPIRED_TOKEN=<span class="highlight">...</span>
+<span class="prompt">$</span> curl -s http://localhost:8080/api/profile \
+    -H "Authorization: Bearer $EXPIRED_TOKEN"
+
+<span class="error">{"code":401,"error":"Unauthorized","message":"请先登录","path":"/api/profile","timestamp":1720000002000}</span>
+
+<span class="comment"># 场景 4：登录用错误密码 → Controller 层 401</span>
+<span class="prompt">$</span> curl -s -X POST http://localhost:8080/api/login \
+    -H "Content-Type: application/json" \
+    -d '{"username":"admin","password":"wrong"}'
+
+<span class="error">{"code":401,"error":"Unauthorized","message":"用户名或密码错误","path":"/api/login","timestamp":1720000003000}</span>
+
+<span class="comment"># 所有响应格式一致！前端只需要一套解析逻辑。</span>
+      </div>
+    </div>
+
+    <p>不管异常从哪个层抛出，前端拿到的 JSON 格式完全一致：<code>{code, error, message, path, timestamp}</code>。前端的 axios 拦截器只需要根据 <code>code</code> 字段做统一处理。</p>
+
+    <h2>核心收获</h2>
+
+    <p>这节课建立了完整的安全异常处理体系。核心认知：安全异常发生在两个战场——FilterChain 层用 <code>AuthenticationEntryPoint</code> + <code>AccessDeniedHandler</code>，Controller 层用 <code>@RestControllerAdvice</code>。两者返回统一格式的 JSON，前端只需要一套错误处理逻辑。</p>
+
+    <p>把 SecurityConfig 中的 lambda 提取为独立的 Bean 类，不仅是为了代码整洁——更重要的是让这些处理器可测试、可扩展。生产环境中你很可能需要在异常处理中加日志、加监控、做国际化，独立的类比 lambda 好维护得多。</p>
+
+    <p>JWT 异常的处理方式也值得记住：Filter 层通过「不设置 SecurityContext」间接让后续的 AuthorizationFilter 返回 401，而不是直接返回错误响应。这就是 FilterChain 的链式设计——每个环节只做自己的事。</p>
+
+    <h2>动手挑战</h2>
+
+    <div class="quiz-container">
+      <h4>自检题：以下哪种异常<strong>不会</strong>被 <code>@RestControllerAdvice</code> 捕获？</h4>
+      <div class="quiz-option" data-correct="false" onclick="checkAnswer(this)">
+        A. Controller 方法中 <code>@PreAuthorize</code> 鉴权失败抛出的 AccessDeniedException
+      </div>
+      <div class="quiz-option" data-correct="true" onclick="checkAnswer(this)">
+        B. AuthorizationFilter 在 URL 鉴权时抛出的 AccessDeniedException
+      </div>
+      <div class="quiz-option" data-correct="false" onclick="checkAnswer(this)">
+        C. Controller 方法中调用 <code>jwtUtils.parseToken()</code> 抛出的 ExpiredJwtException
+      </div>
+      <div class="quiz-option" data-correct="false" onclick="checkAnswer(this)">
+        D. Controller 方法中抛出的自定义 BusinessException
+      </div>
+      <div class="quiz-feedback" id="quiz-feedback"></div>
+    </div>
+
+    <div class="callout callout-info">
+      <div class="callout-title">动手任务</div>
+      <p>在你的 security-lab 项目中完成以下练习：</p>
+      <p>1. 创建 <code>ErrorResponse</code> 统一响应体</p>
+      <p>2. 创建 <code>RestAuthenticationEntryPoint</code> 和 <code>RestAccessDeniedHandler</code>，替换 SecurityConfig 中的 lambda</p>
+      <p>3. 创建 <code>GlobalExceptionHandler</code>，处理 AccessDeniedException、AuthenticationException、JWT 异常和兜底 Exception</p>
+      <p>4. 用 curl 测试四种场景：无 token（401）、权限不足（403）、过期 token（401）、错误密码（401）</p>
+      <p>5. 验证所有响应格式一致</p>
+      <p>6. 思考题：如果 <code>@PreAuthorize</code> 标注在 Service 层的方法上（而不是 Controller），鉴权失败时异常会被谁捕获？</p>
+    </div>
+
+    <div class="callout callout-info">
+      <div class="callout-title">推荐阅读</div>
+      <p><a href="https://docs.spring.io/spring-security/reference/servlet/architecture.html#servlet-exception-translation">Spring Security 官方文档 - Exception Translation</a>，深入理解 <code>ExceptionTranslationFilter</code> 的工作机制。另外推荐 <a href="https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-restcontrolleradvice.html">Spring 官方文档 - @ControllerAdvice</a>，了解全局异常处理的完整能力。</p>
+    </div>
+
+    <div class="followup-reminder">
+      <strong>有疑问？随时追问</strong>
+      比如：「Filter 层的异常能不能也被 @RestControllerAdvice 捕获？」「异常处理中怎么做国际化？」「怎么处理参数校验异常（MethodArgumentNotValidException）？」——都可以问我。
+    </div>
+
+    <div class="lesson-footer">
+      <a href="0010-method-security.html" class="prev-lesson">← 上一课：方法级鉴权 @PreAuthorize</a>
+      <a href="0012-security-utils.html" class="next-lesson">下一课：安全工具类与最佳实践 →</a>
+    </div>
+
+  </div>
+
+  <script>
+    function checkAnswer(el) {
+      const container = el.closest('.quiz-container');
+      const options = container.querySelectorAll('.quiz-option');
+      const feedback = container.querySelector('#quiz-feedback');
+
+      if (container.dataset.answered) return;
+      container.dataset.answered = 'true';
+
+      const isCorrect = el.dataset.correct === 'true';
+
+      options.forEach(opt => {
+        if (opt.dataset.correct === 'true') {
+          opt.classList.add('correct');
+        } else if (opt === el && !isCorrect) {
+          opt.classList.add('wrong');
+        }
+        opt.style.pointerEvents = 'none';
+      });
+
+      feedback.style.display = 'block';
+      if (isCorrect) {
+        feedback.innerHTML = '✅ <strong>正确！</strong>AuthorizationFilter 在 FilterChain 中执行，此时请求还没进入 DispatcherServlet。它抛出的 AccessDeniedException 被 ExceptionTranslationFilter 捕获，交给 SecurityConfig 中配置的 AccessDeniedHandler 处理——不会到达 @RestControllerAdvice。这就是两个战场的分界线：FilterChain 中的异常由 EntryPoint/Handler 处理，Controller 中的异常由 @RestControllerAdvice 处理。';
+        feedback.style.color = '#065f46';
+      } else {
+        feedback.innerHTML = '❌ <strong>再想想。</strong>正确答案是 B。A、C、D 都发生在 Controller 层（请求已经进入 DispatcherServlet），它们的异常会被 @RestControllerAdvice 捕获。只有 B 发生在 FilterChain 层——AuthorizationFilter 在 DispatcherServlet 之前执行，它的异常被 ExceptionTranslationFilter 捕获，走 AuthenticationEntryPoint 或 AccessDeniedHandler，不经过 @RestControllerAdvice。';
+        feedback.style.color = '#991b1b';
+      }
+    }
+  </script>
+</body>
+</html>

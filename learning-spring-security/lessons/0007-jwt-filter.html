@@ -1,0 +1,649 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>第 7 课 · JWT 认证 Filter</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    .terminal {
+      background: #1e1e2e;
+      color: #cdd6f4;
+      border-radius: 8px;
+      padding: 0;
+      margin: 1.5em 0;
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+      line-height: 1.6;
+      overflow: hidden;
+    }
+    .terminal-header {
+      background: #313244;
+      padding: 0.5rem 1rem;
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+    }
+    .terminal-dot { width: 10px; height: 10px; border-radius: 50%; }
+    .terminal-dot.red { background: #f38ba8; }
+    .terminal-dot.yellow { background: #f9e2af; }
+    .terminal-dot.green { background: #a6e3a1; }
+    .terminal-body { padding: 1rem 1.25rem; overflow-x: auto; }
+    .terminal .prompt { color: #a6e3a1; }
+    .terminal .comment { color: #6c7086; }
+    .terminal .highlight { color: #f9e2af; }
+    .terminal .error { color: #f38ba8; }
+    .terminal .info { color: #89b4fa; }
+
+    .step-number {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 1.6rem; height: 1.6rem;
+      background: var(--color-accent);
+      color: #fff;
+      border-radius: 50%;
+      font-family: var(--font-sans);
+      font-size: 0.8rem;
+      font-weight: 700;
+      margin-right: 0.5rem;
+      flex-shrink: 0;
+    }
+    .step-header {
+      display: flex;
+      align-items: center;
+      margin-top: 1.8em;
+    }
+    .step-header + p { margin-top: 0.5em; }
+
+    .filter-pipeline {
+      margin: 1.5em 0;
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .filter-pipeline-header {
+      background: #f1f5f9;
+      padding: 0.5rem 1rem;
+      font-family: var(--font-sans);
+      font-size: 0.78rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: #475569;
+    }
+    .filter-row {
+      display: flex;
+      align-items: stretch;
+      border-bottom: 1px solid var(--color-border);
+      font-size: 0.85rem;
+    }
+    .filter-row:last-child { border-bottom: none; }
+    .filter-name {
+      font-family: var(--font-mono);
+      font-size: 0.8rem;
+      padding: 0.6rem 1rem;
+      width: 280px;
+      flex-shrink: 0;
+      background: #fafafa;
+      border-right: 1px solid var(--color-border);
+      display: flex;
+      align-items: center;
+    }
+    .filter-desc {
+      padding: 0.6rem 1rem;
+      flex: 1;
+      display: flex;
+      align-items: center;
+    }
+    .filter-row.highlight-row .filter-name {
+      background: #dbeafe;
+      color: #1e40af;
+      font-weight: 700;
+    }
+    .filter-row.highlight-row .filter-desc {
+      background: #eff6ff;
+      color: #1e40af;
+    }
+    .filter-row.our-filter .filter-name {
+      background: #d1fae5;
+      color: #065f46;
+      font-weight: 700;
+    }
+    .filter-row.our-filter .filter-desc {
+      background: #ecfdf5;
+      color: #065f46;
+    }
+    .filter-badge {
+      display: inline-block;
+      font-size: 0.68rem;
+      font-weight: 700;
+      padding: 0.15rem 0.4rem;
+      border-radius: 3px;
+      margin-left: 0.5rem;
+      text-transform: uppercase;
+    }
+    .badge-new { background: #d1fae5; color: #065f46; }
+    .badge-key { background: #fce7f3; color: #9d174d; }
+
+    .quiz-container {
+      background: #f8fafc;
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      padding: 1.25rem;
+      margin: 1.5em 0;
+    }
+    .quiz-container h4 { font-family: var(--font-sans); margin-top: 0; }
+    .quiz-option {
+      display: block;
+      padding: 0.6rem 1rem;
+      margin: 0.4rem 0;
+      background: #fff;
+      border: 1px solid var(--color-border);
+      border-radius: 6px;
+      cursor: pointer;
+      font-family: var(--font-sans);
+      font-size: 0.9rem;
+      transition: all 0.15s;
+    }
+    .quiz-option:hover { border-color: var(--color-accent); background: var(--color-accent-light); }
+    .quiz-option.correct { background: var(--color-success); border-color: var(--color-success-border); }
+    .quiz-option.wrong { background: #fee2e2; border-color: #ef4444; }
+    .quiz-feedback { margin-top: 0.75rem; font-family: var(--font-sans); font-size: 0.88rem; display: none; }
+  </style>
+</head>
+<body>
+  <div class="prose">
+
+    <div class="lesson-meta">
+      <span class="lesson-number">Lesson 07</span> · JWT 认证 Filter · 约 30 分钟 · 需动手
+    </div>
+
+    <h1>写一个拦截器，让所有请求都认识你的 token</h1>
+
+    <p>上节课结尾，我们成功签发了 JWT。但拿着 token 去访问 <code>/api/profile</code>，返回的还是 401。为什么？因为 Spring Security 的 FilterChain 里没有任何一个 Filter 认识 JWT。它看到 <code>Authorization: Bearer eyJ...</code>，完全不知道这是什么——不是 Basic Auth，不是 Session Cookie，所以直接放行到 <code>AuthorizationFilter</code>，然后被拒。</p>
+
+    <p>这节课我们要写一个 Filter，把它插入 FilterChain，让每个请求在经过时都被「检查」一遍：有没有带 token？token 是否有效？有效就把用户信息写入 SecurityContext。</p>
+
+    <div class="analogy-box">
+      <p><strong>前端类比：</strong>你写过 axios 拦截器吗？在 <code>request interceptor</code> 里，你从 localStorage 读出 token，塞到 <code>config.headers.Authorization</code> 里。这是客户端的「去程拦截」——每次请求出发前自动带上 token。现在我们要写的是服务端的「入站拦截」——每次请求到达时，从 Header 里取出 token，验证它，然后把用户信息放进 SecurityContext。方向相反，逻辑对称。</p>
+    </div>
+
+    <div class="step-header">
+      <span class="step-number">1</span>
+      <h2 style="margin-top:0; border:none; padding:0;">回顾：FilterChain 现在的状态</h2>
+    </div>
+
+    <p>上节课我们关闭了 <code>httpBasic</code> 和 <code>formLogin</code>，FilterChain 中不再有认证 Filter。但其他 Filter 都还在。当前 FilterChain 的关键部分是这样的：</p>
+
+    <div class="filter-pipeline">
+      <div class="filter-pipeline-header">当前 FilterChain（简化）</div>
+      <div class="filter-row">
+        <div class="filter-name">SecurityContextHolderFilter</div>
+        <div class="filter-desc">创建/恢复 SecurityContext</div>
+      </div>
+      <div class="filter-row">
+        <div class="filter-name">HeaderWriterFilter</div>
+        <div class="filter-desc">写入安全响应头</div>
+      </div>
+      <div class="filter-row">
+        <div class="filter-name">CsrfFilter</div>
+        <div class="filter-desc">CSRF 防护（我们已 disable）</div>
+      </div>
+      <div class="filter-row">
+        <div class="filter-name">LogoutFilter</div>
+        <div class="filter-desc">处理登出请求</div>
+      </div>
+      <div class="filter-row">
+        <div class="filter-name" style="color:#999;font-style:italic;">~~BasicAuthenticationFilter~~</div>
+        <div class="filter-desc" style="color:#999;font-style:italic;">已移除（关闭了 httpBasic）</div>
+      </div>
+      <div class="filter-row">
+        <div class="filter-name">AnonymousAuthenticationFilter</div>
+        <div class="filter-desc">设置匿名用户（ROLE_ANONYMOUS）</div>
+      </div>
+      <div class="filter-row">
+        <div class="filter-name">SessionManagementFilter</div>
+        <div class="filter-desc">Session 管理（STATELESS 模式下跳过）</div>
+      </div>
+      <div class="filter-row">
+        <div class="filter-name">ExceptionTranslationFilter</div>
+        <div class="filter-desc">捕获安全异常，转为 401/403</div>
+      </div>
+      <div class="filter-row highlight-row">
+        <div class="filter-name">AuthorizationFilter <span class="filter-badge badge-key">关卡</span></div>
+        <div class="filter-desc">检查权限 → 没有认证信息 → 拒绝 → 401</div>
+      </div>
+    </div>
+
+    <p>问题出在最后一行：<code>AuthorizationFilter</code> 检查权限时，SecurityContext 是空的（没有人往里写过认证信息），所以所有需要认证的请求都被拒绝。我们需要在它之前插入一个 Filter，把 JWT 解析后写入 SecurityContext。</p>
+
+    <div class="step-header">
+      <span class="step-number">2</span>
+      <h2 style="margin-top:0; border:none; padding:0;">OncePerRequestFilter：写 Filter 的正确姿势</h2>
+    </div>
+
+    <p>Spring 提供了很多方式写 Filter，但最推荐继承 <code>OncePerRequestFilter</code>。为什么？因为它保证每个请求只执行一次——即使请求被内部转发（forward）或包含（include），也不会重复执行。这避免了重复解析 token、重复查数据库的问题。</p>
+
+    <pre><code>import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.web.filter.OncePerRequestFilter;
+
+public class JwtAuthenticationFilter extends OncePerRequestFilter {
+
+    @Override
+    protected void doFilterInternal(HttpServletRequest request,
+                                    HttpServletResponse response,
+                                    FilterChain filterChain)
+            throws ServletException, IOException {
+
+        // 我们的逻辑写在这里
+
+        // 最后必须调用 filterChain.doFilter()，否则请求到此为止
+        filterChain.doFilter(request, response);
+    }
+}</code></pre>
+
+    <p>前端类比：<code>OncePerRequestFilter</code> ≈ Vue Router 的 <code>beforeEach</code> 全局守卫。每个路由变化（请求）都会经过它一次。你在里面检查 <code>to.meta.requiresAuth</code>（是否有 token），决定放行还是拦截。</p>
+
+    <div class="step-header">
+      <span class="step-number">3</span>
+      <h2 style="margin-top:0; border:none; padding:0;">实现：解析 JWT，写入 SecurityContext</h2>
+    </div>
+
+    <p>Filter 的核心逻辑只有三步：取 token → 解析 token → 写入 SecurityContext。我们逐步来。</p>
+
+    <p><strong>第一步：从请求头中提取 token。</strong></p>
+
+    <pre><code>private String extractToken(HttpServletRequest request) {
+    String header = request.getHeader("Authorization");
+    if (header != null && header.startsWith("Bearer ")) {
+        return header.substring(7);
+    }
+    return null;
+}</code></pre>
+
+    <p>标准的 JWT 认证头格式是 <code>Authorization: Bearer &lt;token&gt;</code>。如果请求头不存在或不是 Bearer 开头，返回 null。</p>
+
+    <p><strong>第二步：解析 token，加载用户信息。</strong></p>
+
+    <p>拿到 token 后，用第 6 课的 <code>JwtUtils</code> 解析出用户名。但仅知道用户名不够，我们还需要用户的权限信息（authorities），因为后续 <code>AuthorizationFilter</code> 要做权限检查。所以还要调用 <code>UserDetailsService</code> 从数据库加载完整的 UserDetails。</p>
+
+    <div class="sidenote">
+      <span class="sidenote-label">性能考量</span>
+      每次请求都查数据库，听起来有性能问题。实际上这是标准做法——因为 UserDetails 包含的权限信息可能随时被管理员修改，不能只靠 JWT 里的缓存数据。如果性能确实是瓶颈，可以加一层 Redis 缓存，但那是后续优化的事。
+    </div>
+
+    <p><strong>第三步：构建 Authentication，写入 SecurityContext。</strong></p>
+
+    <p>这是最关键的一步。我们需要创建一个 <code>UsernamePasswordAuthenticationToken</code>，把 UserDetails 和权限信息放进去，然后设置到 SecurityContext 中。这样后续的 <code>AuthorizationFilter</code> 和 Controller 就能读到当前用户了。</p>
+
+    <p>把三步合在一起，完整的 Filter 代码如下：</p>
+
+    <pre><code>@Component
+public class JwtAuthenticationFilter extends OncePerRequestFilter {
+
+    @Autowired
+    private JwtUtils jwtUtils;
+
+    @Autowired
+    private UserDetailsService userDetailsService;
+
+    @Override
+    protected void doFilterInternal(HttpServletRequest request,
+                                    HttpServletResponse response,
+                                    FilterChain filterChain)
+            throws ServletException, IOException {
+
+        // 1. 提取 token
+        String token = extractToken(request);
+
+        // 2. 如果有 token 且有效，写入 SecurityContext
+        if (token != null && jwtUtils.validateToken(token)) {
+
+            // 从 token 中解析出用户名
+            String username = jwtUtils.parseUsername(token);
+
+            // 从数据库加载完整的用户信息（含权限）
+            UserDetails userDetails = userDetailsService.loadUserByUsername(username);
+
+            // 构建 Authentication 对象
+            // 参数：principal（用户信息）, credentials（null，不需要密码）, authorities（权限）
+            UsernamePasswordAuthenticationToken authToken =
+                new UsernamePasswordAuthenticationToken(
+                    userDetails,      // principal: UserDetails 对象
+                    null,             // credentials: 设为 null，我们不需要密码了
+                    userDetails.getAuthorities()  // authorities: 权限集合
+                );
+
+            // 写入 SecurityContext
+            SecurityContextHolder.getContext().setAuthentication(authToken);
+        }
+
+        // 3. 无论是否认证成功，都要继续执行后续 Filter
+        // 如果没 token 或 token 无效，SecurityContext 为空
+        // → 后续 AuthorizationFilter 会返回 401
+        filterChain.doFilter(request, response);
+    }
+
+    private String extractToken(HttpServletRequest request) {
+        String header = request.getHeader("Authorization");
+        if (header != null && header.startsWith("Bearer ")) {
+            return header.substring(7);
+        }
+        return null;
+    }
+}</code></pre>
+
+    <p>这段代码虽然不长，但每一行都有讲究。让我解释几个关键点：</p>
+
+    <p><strong>为什么 credentials 设为 null？</strong>因为 JWT 本身就是凭据，我们已经验证过它了。把密码留在内存里是不安全的，Spring Security 的惯例是认证成功后清除 credentials。第 4 课讲 <code>DaoAuthenticationProvider</code> 时你也见过这个操作。</p>
+
+    <p><strong>为什么要调用 UserDetailsService？</strong>JWT 的 payload 里虽然有用户名，但没有完整的权限信息。而且权限可能已经变了（比如管理员刚刚取消了这个用户的角色）。所以每次请求都从数据库加载最新的 UserDetails，确保权限是实时的。</p>
+
+    <p><strong>为什么 token 无效时不直接返回 401？</strong>因为 Filter 不应该「替后面做决定」。也许这个请求的 URL 是 <code>/api/hello</code>（公开的），根本不需要认证。我们只负责「如果有有效 token，就写入 SecurityContext」，至于要不要拒绝，交给后面的 <code>AuthorizationFilter</code> 判断。</p>
+
+    <div class="callout callout-tip">
+      <div class="callout-title">设计原则</div>
+      <p>Filter 的职责是「翻译」，不是「审判」。它把 HTTP 请求中的 token 翻译成 Spring Security 能理解的 Authentication 对象。审判（这个用户有没有权限访问这个 URL）是 AuthorizationFilter 的事。每个组件各司其职，这是 Spring Security 的设计哲学。</p>
+    </div>
+
+    <div class="step-header">
+      <span class="step-number">4</span>
+      <h2 style="margin-top:0; border:none; padding:0;">注册 Filter：插入 FilterChain</h2>
+    </div>
+
+    <p>Filter 写好了，但 Spring Security 不知道它的存在。我们需要在 <code>SecurityConfig</code> 中把它注册到 FilterChain 里。</p>
+
+    <pre><code>@Configuration
+@EnableWebSecurity
+public class SecurityConfig {
+
+    @Autowired
+    private JwtAuthenticationFilter jwtAuthenticationFilter;
+
+    @Bean
+    public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
+        http
+            .csrf(csrf -> csrf.disable())
+            .authorizeHttpRequests(auth -> auth
+                .requestMatchers("/api/login", "/api/hello").permitAll()
+                .anyRequest().authenticated()
+            )
+            .formLogin(form -> form.disable())
+            .httpBasic(basic -> basic.disable())
+            .sessionManagement(session ->
+                session.sessionCreationPolicy(SessionCreationPolicy.STATELESS)
+            )
+            // 关键：把 JWT Filter 插入到指定位置
+            .addFilterBefore(jwtAuthenticationFilter,
+                UsernamePasswordAuthenticationFilter.class);
+
+        return http.build();
+    }
+}</code></pre>
+
+    <p><code>addFilterBefore</code> 的意思是：把 <code>jwtAuthenticationFilter</code> 插入到 <code>UsernamePasswordAuthenticationFilter</code> 之前。虽然我们已经关闭了表单登录，这个 Filter 实际上不会执行，但它是一个「位置标记」——告诉 Spring Security：「我的 JWT Filter 应该在认证相关 Filter 的位置执行。」</p>
+
+    <p>插入后的 FilterChain 变成这样：</p>
+
+    <div class="filter-pipeline">
+      <div class="filter-pipeline-header">插入 JWT Filter 后的 FilterChain</div>
+      <div class="filter-row">
+        <div class="filter-name">SecurityContextHolderFilter</div>
+        <div class="filter-desc">创建 SecurityContext</div>
+      </div>
+      <div class="filter-row">
+        <div class="filter-name">HeaderWriterFilter</div>
+        <div class="filter-desc">写入安全响应头</div>
+      </div>
+      <div class="filter-row">
+        <div class="filter-name">CsrfFilter</div>
+        <div class="filter-desc">CSRF 防护（已 disable）</div>
+      </div>
+      <div class="filter-row">
+        <div class="filter-name">LogoutFilter</div>
+        <div class="filter-desc">处理登出请求</div>
+      </div>
+      <div class="filter-row our-filter">
+        <div class="filter-name">JwtAuthenticationFilter <span class="filter-badge badge-new">新增</span></div>
+        <div class="filter-desc">解析 JWT → 写入 SecurityContext</div>
+      </div>
+      <div class="filter-row">
+        <div class="filter-name">AnonymousAuthenticationFilter</div>
+        <div class="filter-desc">设置匿名用户</div>
+      </div>
+      <div class="filter-row">
+        <div class="filter-name">SessionManagementFilter</div>
+        <div class="filter-desc">Session 管理（STATELESS 跳过）</div>
+      </div>
+      <div class="filter-row">
+        <div class="filter-name">ExceptionTranslationFilter</div>
+        <div class="filter-desc">捕获安全异常</div>
+      </div>
+      <div class="filter-row highlight-row">
+        <div class="filter-name">AuthorizationFilter</div>
+        <div class="filter-desc">检查权限 → SecurityContext 有值了 → 通过！</div>
+      </div>
+    </div>
+
+    <p>注意 JWT Filter 的位置：在 <code>AnonymousAuthenticationFilter</code> 之前。这意味着如果请求带了有效 JWT，SecurityContext 就会被设置；接下来的 AnonymousAuthenticationFilter 发现 SecurityContext 已经有值了，就不会覆盖为匿名用户。最终 <code>AuthorizationFilter</code> 检查时，SecurityContext 里有完整的认证信息，请求通过。</p>
+
+    <div class="step-header">
+      <span class="step-number">5</span>
+      <h2 style="margin-top:0; border:none; padding:0;">端到端测试：登录 → 拿 token → 访问受保护接口</h2>
+    </div>
+
+    <p>激动人心的时刻。让我们用 curl 走完整个流程：</p>
+
+    <div class="terminal">
+      <div class="terminal-header">
+        <span class="terminal-dot red"></span>
+        <span class="terminal-dot yellow"></span>
+        <span class="terminal-dot green"></span>
+      </div>
+      <div class="terminal-body">
+<span class="comment"># 第一步：登录，获取 JWT</span>
+<span class="prompt">$</span> curl -s -X POST http://localhost:8080/api/login \
+    -H "Content-Type: application/json" \
+    -d '{"username":"admin","password":"123456"}'
+
+<span class="info">{"token":"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhZG1pbiIsInJvbGVzIjpbIlJPTEVfQURNSU4iXSwiYXV0aG9yaXRpZXMiOlsiUk9MRV9BRE1JTiJdLCJpYXQiOjE3MjA1MDAwMDAsImV4cCI6MTcyMDU4NjQwMH0.xxxxx","username":"admin"}</span>
+
+<span class="comment"># 第二步：不带 token 访问受保护接口</span>
+<span class="prompt">$</span> curl -i http://localhost:8080/api/profile
+
+<span class="error">HTTP/1.1 401</span>
+{"error":"Unauthorized","message":"Full authentication is required"}
+
+<span class="comment"># 第三步：带 token 访问受保护接口</span>
+<span class="prompt">$</span> curl -i http://localhost:8080/api/profile \
+    -H "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9..."
+
+<span class="info">HTTP/1.1 200</span>
+<span class="highlight">{"username":"admin","authorities":["ROLE_ADMIN"]}</span>
+      </div>
+    </div>
+
+    <p>完美！整个 JWT 认证闭环跑通了。让我们把这个过程和之前学过的知识对应起来：</p>
+
+    <div class="diagram">
+      <div style="font-family:var(--font-mono);font-size:0.78rem;line-height:1.7;text-align:left;white-space:pre;display:inline-block;background:#fafafa;padding:1.25rem 1.5rem;border-radius:6px;border:1px solid var(--color-border);overflow-x:auto;">客户端                          服务端
+  │                              │
+  │  <span style="color:#065f46;font-weight:700;">━━ 登录阶段（第 6 课）━━</span>       │
+  │                              │
+  │  POST /api/login             │
+  │  {username, password}        │
+  │ ─────────────────────────→   │
+  │                              │  AuthenticationManager.authenticate()
+  │                              │  → ProviderManager → DaoAuthenticationProvider
+  │                              │  → UserDetailsService（查数据库）
+  │                              │  → PasswordEncoder（比对密码）
+  │                              │  → JwtUtils.generateToken()
+  │  {"token": "eyJ..."}         │
+  │ ←─────────────────────────   │
+  │                              │
+  │  <span style="color:#1e40af;">（存 localStorage）</span>            │
+  │                              │
+  │  <span style="color:#92400e;font-weight:700;">━━ 访问阶段（第 7 课）━━</span>       │
+  │                              │
+  │  GET /api/profile            │
+  │  Authorization: Bearer eyJ.. │
+  │ ─────────────────────────→   │
+  │                              │
+  │                   FilterChain 开始执行
+  │                     │
+  │                     ▼
+  │              <span style="color:#065f46;font-weight:700;">JwtAuthenticationFilter</span>
+  │                     │
+  │                     ├──→ extractToken("Bearer eyJ...")
+  │                     ├──→ jwtUtils.validateToken(token) ✓
+  │                     ├──→ jwtUtils.parseUsername(token) → "admin"
+  │                     ├──→ userDetailsService.loadUserByUsername("admin")
+  │                     └──→ SecurityContext.setAuthentication(...)
+  │                     │
+  │                     ▼
+  │              <span style="color:#1e40af;">AuthorizationFilter</span>
+  │                     │
+  │                     ├──→ SecurityContext 有认证信息 ✓
+  │                     └──→ 放行
+  │                     │
+  │                     ▼
+  │              ProfileController
+  │              SecurityContextHolder.getContext()
+  │              → 读到当前用户 → 返回数据
+  │                              │
+  │  {"username":"admin",...}    │
+  │ ←─────────────────────────   │</div>
+      <div class="diagram-caption">图 1：完整的 JWT 认证闭环。登录阶段（第 6 课）签发 token，访问阶段（第 7 课）解析 token 并写入 SecurityContext。</div>
+    </div>
+
+    <div class="step-header">
+      <span class="step-number">6</span>
+      <h2 style="margin-top:0; border:none; padding:0;">深入理解：Filter 中的几个「为什么」</h2>
+    </div>
+
+    <p>代码写完了，但有几个设计决策值得深入理解。这些「为什么」是面试中区分「会用」和「理解」的关键。</p>
+
+    <h3>为什么不直接在 Filter 里返回 401？</h3>
+
+    <p>你可能注意到，当 token 无效时，我们的 Filter 什么都没做——不返回 401，不抛异常，只是不设置 SecurityContext，然后调用 <code>filterChain.doFilter()</code> 放行。这是刻意为之的。</p>
+
+    <p>原因：请求的 URL 可能是公开的（比如 <code>/api/hello</code>），根本不需要认证。如果 Filter 一看到无效 token 就返回 401，那公开接口也没法访问了。正确的做法是：Filter 只负责「翻译」token，「审判」权限的事交给 <code>AuthorizationFilter</code>。</p>
+
+    <h3>为什么每次请求都查数据库？</h3>
+
+    <p>JWT 的一大优势是「无状态」——不需要在服务端存储 session。但这不意味着我们完全不查数据库。每次请求仍然需要调用 <code>UserDetailsService</code> 加载用户信息，原因有两个：</p>
+
+    <p>第一，JWT 的 payload 里只有用户名和角色，但角色的权限可能已经变了。管理员可能刚刚修改了某个角色的权限列表，如果不查数据库，用户拿着旧 token 仍然拥有旧权限。</p>
+
+    <p>第二，用户可能已经被禁用（enabled=false）。如果只验证 JWT 签名而不查数据库，被禁用的用户在 token 过期前仍然可以访问系统。</p>
+
+    <div class="sidenote">
+      <span class="sidenote-label">生产优化</span>
+      每次请求查数据库确实是性能开销。常见的优化方案：用 Redis 缓存 UserDetails，设置一个较短的过期时间（比如 5 分钟）。这样 5 分钟内的请求不需要查数据库，而权限变更最多延迟 5 分钟生效。这是安全性和性能的折中。
+    </div>
+
+    <h3>为什么用 addFilterBefore 而不是 addFilterAfter？</h3>
+
+    <p><code>addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class)</code> 把 JWT Filter 放在表单认证 Filter 之前。这个位置选择有两个考量：</p>
+
+    <p>第一，语义正确。JWT Filter 本质上是一个认证 Filter，应该和其他认证 Filter 在同一个「阶段」执行。放在认证阶段之前，意味着 JWT 认证先于匿名认证（AnonymousAuthenticationFilter），这样有效 token 不会被匿名用户覆盖。</p>
+
+    <p>第二，执行顺序。放在 <code>AnonymousAuthenticationFilter</code> 之前，确保如果 JWT 认证成功，SecurityContext 已经有值，AnonymousAuthenticationFilter 就不会再设置匿名用户。如果放在它之后，匿名用户会被 JWT 认证覆盖——虽然结果一样，但多了一次不必要的设置。</p>
+
+    <h2>核心收获</h2>
+
+    <p>这节课完成了 JWT 无状态认证的闭环。你做了三件事：</p>
+
+    <p>第一，创建了 <code>JwtAuthenticationFilter</code>，继承 <code>OncePerRequestFilter</code>。它的职责很纯粹：从请求头提取 token → 验证 token → 加载用户信息 → 写入 SecurityContext。它不审判权限，不返回错误响应，只负责「翻译」。</p>
+
+    <p>第二，用 <code>addFilterBefore</code> 把 JWT Filter 插入到 FilterChain 的正确位置——在匿名认证之前，在授权检查之前。</p>
+
+    <p>第三，端到端验证了完整的 JWT 认证流程：登录拿 token → 携带 token 访问接口 → Filter 解析 token → SecurityContext 有值 → AuthorizationFilter 放行 → Controller 读到用户信息。</p>
+
+    <p>至此，认证（Authentication）这条线我们已经走完了。从第 4 课的认证流程拆解，到第 5 课的 SecurityContext 传递，到第 6 课的登录签发 JWT，到第 7 课的 JWT Filter——你已经能独立实现一个完整的无状态认证系统了。</p>
+
+    <p>接下来，我们要进入授权（Authorization）的世界：怎么设计 RBAC 数据库模型？怎么实现方法级鉴权？怎么让 <code>@PreAuthorize("hasRole('ADMIN')")</code> 这样的注解生效？</p>
+
+    <h2>动手挑战</h2>
+
+    <div class="quiz-container">
+      <h4>自检题：JWT Filter 中，当 token 无效时，正确的处理方式是什么？</h4>
+      <div class="quiz-option" data-correct="false" onclick="checkAnswer(this)">
+        A. 直接返回 HTTP 401 响应，不继续执行 FilterChain
+      </div>
+      <div class="quiz-option" data-correct="false" onclick="checkAnswer(this)">
+        B. 抛出 AuthenticationException 异常
+      </div>
+      <div class="quiz-option" data-correct="true" onclick="checkAnswer(this)">
+        C. 不设置 SecurityContext，调用 filterChain.doFilter() 继续执行
+      </div>
+      <div class="quiz-option" data-correct="false" onclick="checkAnswer(this)">
+        D. 将 token 存入 Session，让后续 Filter 处理
+      </div>
+      <div class="quiz-feedback" id="quiz-feedback"></div>
+    </div>
+
+    <div class="callout callout-info">
+      <div class="callout-title">动手任务</div>
+      <p>在你的 security-lab 项目中完成以下练习：</p>
+      <p>1. 创建 <code>JwtAuthenticationFilter</code>，继承 <code>OncePerRequestFilter</code></p>
+      <p>2. 实现 <code>extractToken</code> 方法，从 Authorization 头提取 Bearer token</p>
+      <p>3. 在 <code>doFilterInternal</code> 中完成：验证 token → 加载用户 → 构建 Authentication → 写入 SecurityContext</p>
+      <p>4. 在 SecurityConfig 中用 <code>addFilterBefore</code> 注册 Filter</p>
+      <p>5. 用 curl 测试完整流程：登录 → 拿 token → 不带 token 访问（401）→ 带 token 访问（200）</p>
+      <p>6. 思考题：如果 JWT 过期了，Filter 应该怎么处理？在 <code>JwtUtils.validateToken()</code> 中加入过期检查，观察返回结果</p>
+    </div>
+
+    <div class="callout callout-info">
+      <div class="callout-title">推荐阅读</div>
+      <p><a href="https://docs.spring.io/spring-security/reference/servlet/architecture.html#servlet-filters-review">Spring Security 官方文档 - Filters</a>，看「Adding Your Own Filters」一节，了解 <code>addFilterBefore</code>、<code>addFilterAfter</code>、<code>addFilterAt</code> 三种注册方式的区别。</p>
+    </div>
+
+    <div class="followup-reminder">
+      <strong>有疑问？随时追问</strong>
+      比如：「addFilterBefore 和 addFilterAt 有什么区别？」「JWT Filter 里要不要处理 token 过期的特殊情况？」「为什么 UsernamePasswordAuthenticationToken 的 credentials 可以传 null？」——都可以问我。
+    </div>
+
+    <div class="lesson-footer">
+      <a href="0006-custom-login-jwt.html" class="prev-lesson">← 上一课：自定义登录接口 + JWT 签发</a>
+      <a href="0008-rbac-database.html" class="next-lesson">下一课：RBAC 数据库设计 →</a>
+    </div>
+
+  </div>
+
+  <script>
+    function checkAnswer(el) {
+      const container = el.closest('.quiz-container');
+      const options = container.querySelectorAll('.quiz-option');
+      const feedback = container.querySelector('#quiz-feedback');
+
+      if (container.dataset.answered) return;
+      container.dataset.answered = 'true';
+
+      const isCorrect = el.dataset.correct === 'true';
+
+      options.forEach(opt => {
+        if (opt.dataset.correct === 'true') {
+          opt.classList.add('correct');
+        } else if (opt === el && !isCorrect) {
+          opt.classList.add('wrong');
+        }
+        opt.style.pointerEvents = 'none';
+      });
+
+      feedback.style.display = 'block';
+      if (isCorrect) {
+        feedback.innerHTML = '✅ <strong>正确！</strong>JWT Filter 的职责是「翻译」而非「审判」。token 无效时，不设置 SecurityContext 即可——后续 AuthorizationFilter 发现没有认证信息，自然会返回 401。直接返回 401 会破坏公开接口的访问，抛异常则绕过了 FilterChain 的异常处理机制。';
+        feedback.style.color = '#065f46';
+      } else {
+        feedback.innerHTML = '❌ <strong>再想想。</strong>正确答案是 C。A 错在直接返回 401 会导致公开接口也无法访问（token 无效 ≠ 请求非法）；B 错在 Filter 不应该抛异常，异常处理是 ExceptionTranslationFilter 的职责；D 错在我们用的是 STATELESS 模式，不使用 Session。';
+        feedback.style.color = '#991b1b';
+      }
+    }
+  </script>
+</body>
+</html>

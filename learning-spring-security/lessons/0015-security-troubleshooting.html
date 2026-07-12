@@ -1,0 +1,690 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>第 15 课 · 常见安全问题排查</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    .terminal {
+      background: #1e1e2e;
+      color: #cdd6f4;
+      border-radius: 8px;
+      padding: 0;
+      margin: 1.5em 0;
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+      line-height: 1.6;
+      overflow: hidden;
+    }
+    .terminal-header {
+      background: #313244;
+      padding: 0.5rem 1rem;
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+    }
+    .terminal-dot { width: 10px; height: 10px; border-radius: 50%; }
+    .terminal-dot.red { background: #f38ba8; }
+    .terminal-dot.yellow { background: #f9e2af; }
+    .terminal-dot.green { background: #a6e3a1; }
+    .terminal-body { padding: 1rem 1.25rem; overflow-x: auto; }
+    .terminal .prompt { color: #a6e3a1; }
+    .terminal .comment { color: #6c7086; }
+    .terminal .highlight { color: #f9e2af; }
+    .terminal .error { color: #f38ba8; }
+    .terminal .info { color: #89b4fa; }
+
+    /* Bug card */
+    .bug-card {
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      margin: 1.5em 0;
+      overflow: hidden;
+    }
+    .bug-header {
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+      padding: 0.7rem 1.2rem;
+      font-family: var(--font-sans);
+      font-weight: 600;
+      font-size: 0.92rem;
+    }
+    .bug-header.bug-401 { background: #fef3c7; color: #92400e; }
+    .bug-header.bug-403 { background: #fee2e2; color: #991b1b; }
+    .bug-header.bug-cors { background: #ede9fe; color: #5b21b6; }
+    .bug-header.bug-null { background: #e0f2fe; color: #075985; }
+    .bug-header.bug-config { background: #f0fdf4; color: #166534; }
+    .bug-header.bug-spel { background: #fef9c3; color: #854d0e; }
+    .bug-icon {
+      font-size: 1.1rem;
+      line-height: 1;
+    }
+    .bug-body {
+      padding: 1rem 1.2rem;
+    }
+    .bug-symptom {
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+      background: #f8fafc;
+      border-radius: 4px;
+      padding: 0.6rem 0.8rem;
+      margin: 0 0 0.8rem 0;
+      border-left: 3px solid var(--color-border);
+    }
+    .bug-cause {
+      font-size: 0.9rem;
+      margin: 0 0 0.5rem 0;
+    }
+    .bug-fix {
+      font-size: 0.9rem;
+      margin: 0;
+    }
+    .bug-fix strong {
+      color: #065f46;
+    }
+
+    /* Debug checklist */
+    .debug-flow {
+      background: #fafafa;
+      border: 1px solid var(--color-border);
+      border-radius: 6px;
+      padding: 1.25rem 1.5rem;
+      margin: 1.5em 0;
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      line-height: 1.7;
+      white-space: pre;
+      overflow-x: auto;
+    }
+
+    /* Severity badge */
+    .severity {
+      display: inline-block;
+      font-size: 0.68rem;
+      font-family: var(--font-sans);
+      font-weight: 700;
+      padding: 0.1rem 0.5rem;
+      border-radius: 3px;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      vertical-align: middle;
+      margin-left: 0.5rem;
+    }
+    .sev-high { background: #fee2e2; color: #991b1b; }
+    .sev-mid { background: #fef3c7; color: #92400e; }
+    .sev-low { background: #dcfce7; color: #166534; }
+
+    /* Quiz */
+    .quiz-container {
+      background: #f8fafc;
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      padding: 1.25rem;
+      margin: 1.5em 0;
+    }
+    .quiz-container h4 {
+      font-size: 0.95rem;
+      margin-bottom: 0.8rem;
+    }
+    .quiz-option {
+      padding: 0.6rem 1rem;
+      margin: 0.3rem 0;
+      border: 1px solid var(--color-border);
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 0.88rem;
+      transition: all 0.15s;
+    }
+    .quiz-option:hover { background: #f1f5f9; }
+    .quiz-option.correct { background: #dcfce7; border-color: #86efac; }
+    .quiz-option.wrong { background: #fee2e2; border-color: #fca5a5; }
+    .quiz-feedback {
+      display: none;
+      margin-top: 0.8rem;
+      padding: 0.8rem 1rem;
+      border-radius: 6px;
+      font-size: 0.88rem;
+      line-height: 1.6;
+    }
+  </style>
+</head>
+<body>
+  <div class="prose">
+
+    <div class="lesson-meta">
+      <span class="lesson-number">Lesson 15</span> · 常见安全问题排查 · 约 30 分钟
+    </div>
+
+    <h1>为什么又 403 了</h1>
+
+    <p>前 14 课你学会了怎么搭建安全系统。但现实中最花时间的不是「写代码」，而是「排查为什么不对」。一个 403 响应背后可能有七种原因，CORS 报错可能和 Security 毫无关系，SecurityContext 为 null 可能发生在三个不同的地方。</p>
+
+    <p>这节课是一份实战排查手册。每个问题都按「症状 → 原因 → 修复」的结构展开，附带排查命令和代码。目标不是背下来，而是建立排查思路——遇到安全相关报错时，知道先查哪里。</p>
+
+    <div class="analogy-box">
+      <p><strong>前端类比：</strong>就像你在浏览器里调试一个 API 请求。看到 401，你会先检查 token 有没有带、格式对不对、是不是过期了。看到 CORS 报错，你会先确认是预检失败还是正式请求被拦。Spring Security 的问题排查也是同样的思路——先看症状（HTTP 状态码），再定位到具体的 Filter，最后找到配置问题。</p>
+    </div>
+
+    <h2>排查武器库：三个调试手段</h2>
+
+    <p>在深入具体问题之前，先掌握三个通用的调试手段。后面所有问题的排查都会用到它们。</p>
+
+    <div class="step-header">
+      <span class="step-number">1</span>
+      <h2 style="margin-top:0; border:none; padding:0;">开启 Security 调试日志</h2>
+    </div>
+
+    <p>Spring Security 的日志默认是 INFO 级别，只显示最基础的信息。开启 DEBUG 后，你能看到每个请求经过的每一个 Filter、认证决策的每一步。</p>
+
+    <pre><code># application.yml
+logging:
+  level:
+    org.springframework.security: DEBUG</code></pre>
+
+    <p>开启后，控制台会输出类似这样的信息：</p>
+
+    <div class="terminal">
+      <div class="terminal-header">
+        <span class="terminal-dot red"></span>
+        <span class="terminal-dot yellow"></span>
+        <span class="terminal-dot green"></span>
+      </div>
+      <div class="terminal-body">
+<span class="comment">// 请求进入 FilterChain</span>
+<span class="info">DEBUG</span> o.s.security.web.FilterChainProxy    - Securing GET /api/users
+<span class="comment">// 经过每个 Filter</span>
+<span class="info">DEBUG</span> o.s.w.f.CorsFilter                   - Preflight request...
+<span class="info">DEBUG</span> o.s.s.w.a.AnonymousAuthenticationFilter - Setting SecurityContextHolder...
+<span class="highlight">DEBUG</span> o.s.s.w.a.i.AuthorizationFilter        - <span class="error">Failed to authorize</span>...
+      </div>
+    </div>
+
+    <p>前端类比：相当于在 axios 中开启 interceptor 日志，看每个请求的完整链路。DEBUG 日志就是 Security 的「Network 面板」。</p>
+
+    <div class="step-header">
+      <span class="step-number">2</span>
+      <h2 style="margin-top:0; border:none; padding:0;">在 Filter 中打日志</h2>
+    </div>
+
+    <p>当 DEBUG 日志不够精确时，在你的自定义 Filter（比如 JWT Filter）中手动打日志，输出关键信息。</p>
+
+    <pre><code>public class JwtAuthenticationFilter extends OncePerRequestFilter {
+
+    @Override
+    protected void doFilterInternal(HttpServletRequest request,
+            HttpServletResponse response, FilterChain filterChain) {
+
+        String token = extractToken(request);
+        <span style="background:#fef3c7;padding:0 4px;border-radius:3px;">log.debug("JWT Token: {}, URI: {}", token, request.getRequestURI());</span>
+
+        if (token == null) {
+            <span style="background:#fef3c7;padding:0 4px;border-radius:3px;">log.debug("No token found, continuing without authentication");</span>
+            filterChain.doFilter(request, response);
+            return;
+        }
+
+        try {
+            Claims claims = jwtUtil.parseToken(token);
+            // ... 设置 SecurityContext
+            <span style="background:#dcfce7;padding:0 4px;border-radius:3px;">log.debug("Authenticated as: {}", claims.getSubject());</span>
+        } catch (Exception e) {
+            <span style="background:#fee2e2;padding:0 4px;border-radius:3px;">log.error("JWT validation failed: {}", e.getMessage());</span>
+        }
+        filterChain.doFilter(request, response);
+    }
+}</code></pre>
+
+    <div class="step-header">
+      <span class="step-number">3</span>
+      <h2 style="margin-top:0; border:none; padding:0;">用 curl / Postman 隔离问题</h2>
+    </div>
+
+    <p>浏览器会添加额外的请求头（Origin、Cookie 等），可能干扰排查。用 curl 发最干净的请求，隔离问题：</p>
+
+    <div class="terminal">
+      <div class="terminal-header">
+        <span class="terminal-dot red"></span>
+        <span class="terminal-dot yellow"></span>
+        <span class="terminal-dot green"></span>
+      </div>
+      <div class="terminal-body">
+<span class="comment"># 不带 token → 应该 401</span>
+<span class="prompt">$</span> curl -i http://localhost:8080/api/users
+<span class="error">HTTP/1.1 401</span>
+
+<span class="comment"># 带有效 token → 应该 200</span>
+<span class="prompt">$</span> curl -i -H <span class="highlight">"Authorization: Bearer eyJhbG..."</span> http://localhost:8080/api/users
+<span class="info">HTTP/1.1 200</span>
+
+<span class="comment"># 带无效 token → 应该 401</span>
+<span class="prompt">$</span> curl -i -H <span class="highlight">"Authorization: Bearer invalid.token.here"</span> http://localhost:8080/api/users
+<span class="error">HTTP/1.1 401</span>
+
+<span class="comment"># 带有效 token 但权限不足 → 应该 403</span>
+<span class="prompt">$</span> curl -i -H <span class="highlight">"Authorization: Bearer user_token"</span> http://localhost:8080/api/admin
+<span class="error">HTTP/1.1 403</span>
+      </div>
+    </div>
+
+    <p>如果 curl 正常但浏览器报错，问题大概率在 CORS 或前端请求配置上，不在后端安全逻辑。</p>
+
+    <h2>问题一：401 Unauthorized — 明明带了 token</h2>
+
+    <div class="bug-card">
+      <div class="bug-header bug-401">
+        <span class="bug-icon">&#x1F41B;</span>
+        401 — 认证失败 <span class="severity sev-high">高频</span>
+      </div>
+      <div class="bug-body">
+        <div class="bug-symptom">请求携带了 Authorization: Bearer xxx，但返回 401。</div>
+        <p class="bug-cause"><strong>可能原因（按概率排序）：</strong></p>
+        <p class="bug-cause">1. <strong>Token 过期</strong> — JWT 的 exp 字段已过期。用 <code>jwt.io</code> 解码 token 检查 exp 时间。</p>
+        <p class="bug-cause">2. <strong>Secret 不匹配</strong> — 签发 token 用的密钥和验证用的密钥不同。常见于重启服务后密钥变了（如果密钥是随机生成的）。</p>
+        <p class="bug-cause">3. <strong>Bearer 前缀缺失</strong> — 前端发送的是 <code>Authorization: eyJhbG...</code>（缺少 <code>Bearer </code>），JWT Filter 解析失败。</p>
+        <p class="bug-cause">4. <strong>Token 格式损坏</strong> — Base64 编码中有换行符或多余空格。</p>
+        <p class="bug-fix"><strong>修复：</strong>在 JWT Filter 中加日志，打印 token 前 20 个字符和解析异常信息。90% 的 401 问题在这一步就能定位。</p>
+      </div>
+    </div>
+
+    <pre><code>// JWT Filter 中的防御性日志
+try {
+    Claims claims = jwtUtil.parseToken(token);
+    log.debug("Token valid, user: {}", claims.getSubject());
+} catch (ExpiredJwtException e) {
+    <span style="background:#fee2e2;padding:0 4px;border-radius:3px;">log.warn("Token expired at: {}", e.getClaims().getExpiration());</span>
+} catch (SignatureException e) {
+    <span style="background:#fee2e2;padding:0 4px;border-radius:3px;">log.warn("Invalid signature - secret mismatch?");</span>
+} catch (Exception e) {
+    <span style="background:#fee2e2;padding:0 4px;border-radius:3px;">log.warn("Token parse failed: {}", e.getMessage());</span>
+}</code></pre>
+
+    <h2>问题二：403 Forbidden — 明明有权限</h2>
+
+    <div class="bug-card">
+      <div class="bug-header bug-403">
+        <span class="bug-icon">&#x1F41B;</span>
+        403 — 权限不足 <span class="severity sev-high">高频</span>
+      </div>
+      <div class="bug-body">
+        <div class="bug-symptom">用户已认证（不是 401），但访问接口返回 403。数据库里明明有这个角色/权限。</div>
+        <p class="bug-cause"><strong>可能原因（按概率排序）：</strong></p>
+        <p class="bug-cause">1. <strong>ROLE_ 前缀问题</strong> — 数据库中存的是 <code>admin</code>，但 <code>hasRole("ADMIN")</code> 底层会自动加 <code>ROLE_</code> 前缀去匹配。如果 GrantedAuthority 返回的是 <code>admin</code> 而不是 <code>ROLE_ADMIN</code>，永远匹配不上。</p>
+        <p class="bug-cause">2. <strong>hasRole vs hasAuthority 混用</strong> — <code>hasRole("ADMIN")</code> 匹配 <code>ROLE_ADMIN</code>；<code>hasAuthority("admin")</code> 精确匹配 <code>admin</code>。两者不等价。</p>
+        <p class="bug-cause">3. <strong>URL 规则顺序</strong> — <code>requestMatchers("/api/users/**").hasRole("ADMIN")</code> 写在 <code>requestMatchers("/api/users/**").permitAll()</code> 前面，前者先匹配生效，所有人被拒绝。</p>
+        <p class="bug-cause">4. <strong>权限没有加载到 SecurityContext</strong> — JWT Filter 或 UserDetailsService 中没有从数据库查询权限，SecurityContext 中的 authorities 为空。</p>
+        <p class="bug-fix"><strong>修复：</strong>在 AuthorizationFilter 之前打日志，输出当前 Authentication 的 authorities 集合。检查是否包含期望的权限字符串。</p>
+      </div>
+    </div>
+
+    <pre><code>// 在 JWT Filter 中打印权限信息
+log.debug("User: {}, Authorities: {}",
+    authentication.getName(),
+    authentication.getAuthorities());  <span class="comment">// 看这里有没有 ROLE_ADMIN</span>
+
+// 正确的权限约定（二选一）：
+// 方案 A：数据库存 ROLE_ADMIN，代码用 hasRole("ADMIN")
+// 方案 B：数据库存 admin，代码用 hasAuthority("admin")
+// 不要混用！</code></pre>
+
+    <div class="callout callout-warning">
+      <div class="callout-title">最常见的 403 陷阱</div>
+      <p>数据库中角色字段存的是 <code>admin</code>（小写，无 ROLE_ 前缀），加载到 GrantedAuthority 时也没有加前缀。然后代码里写 <code>hasRole("ADMIN")</code>——底层自动加 <code>ROLE_</code> 去匹配 <code>ROLE_ADMIN</code>，但实际存的是 <code>admin</code>。永远匹配不上。</p>
+      <p>解决方案：统一约定。要么全部用 <code>ROLE_</code> 前缀（数据库存 <code>ROLE_ADMIN</code>），要么全部用 <code>hasAuthority</code>（不加前缀）。</p>
+    </div>
+
+    <h2>问题三：CORS 报错 — 预检请求被拒</h2>
+
+    <div class="bug-card">
+      <div class="bug-header bug-cors">
+        <span class="bug-icon">&#x1F41B;</span>
+        CORS — 跨域被拦截 <span class="severity sev-mid">中频</span>
+      </div>
+      <div class="bug-body">
+        <div class="bug-symptom">浏览器控制台报 "Access-Control-Allow-Origin" 错误。Postman/curl 正常，只有浏览器报错。</div>
+        <p class="bug-cause"><strong>原因：</strong>浏览器发送 OPTIONS 预检请求，被 Security FilterChain 拦截返回 401/403。CORS 配置不在 Security 层，而在 Spring MVC 层（@CrossOrigin 或 WebMvcConfigurer），但 Security Filter 在 MVC 之前执行——OPTIONS 请求还没到 CORS 配置就被拦了。</p>
+        <p class="bug-fix"><strong>修复：</strong>在 Security 配置中启用 CORS 支持，让 Security 知道 OPTIONS 请求需要放行。</p>
+      </div>
+    </div>
+
+    <pre><code>// 正确做法：CORS 配置在 Security 层
+@Bean
+public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
+    return http
+        <span style="background:#dcfce7;padding:0 4px;border-radius:3px;">.cors(Customizer.withDefaults())</span>  // 关键！启用 CORS
+        .csrf(csrf -> csrf.disable())
+        .authorizeHttpRequests(auth -> auth
+            .requestMatchers("/api/auth/**").permitAll()
+            .anyRequest().authenticated()
+        )
+        .build();
+}
+
+// 配合 WebMvcConfigurer 定义允许的源
+@Configuration
+public class WebConfig implements WebMvcConfigurer {
+    @Override
+    public void addCorsMappings(CorsRegistry registry) {
+        registry.addMapping("/**")
+            .allowedOrigins("http://localhost:5173")  // 前端开发服务器
+            .allowedMethods("GET", "POST", "PUT", "DELETE", "OPTIONS")
+            .allowedHeaders("*")
+            .allowCredentials(true);
+    }
+}</code></pre>
+
+    <div class="callout callout-tip">
+      <div class="callout-title">CORS 排查清单</div>
+      <p>1. Security 中有没有 <code>.cors(Customizer.withDefaults())</code>？没有的话 OPTIONS 会被拦截。</p>
+      <p>2. allowedOrigins 有没有包含前端的地址？注意开发环境是 <code>localhost:5173</code>（Vite）或 <code>localhost:3000</code>。</p>
+      <p>3. allowCredentials(true) 时，allowedOrigins 不能是 <code>*</code>，必须指定具体域名。</p>
+      <p>4. 如果用了 Nginx 代理，CORS 应该在 Nginx 层配置，不需要在 Spring 中重复配置。</p>
+    </div>
+
+    <h2>问题四：SecurityContext 为 null — 三个不同的「null」</h2>
+
+    <div class="bug-card">
+      <div class="bug-header bug-null">
+        <span class="bug-icon">&#x1F41B;</span>
+        SecurityContext null <span class="severity sev-mid">中频</span>
+      </div>
+      <div class="bug-body">
+        <div class="bug-symptom">调用 SecurityUtils.getCurrentUsername() 返回 null。但「在哪里 null」决定了不同的原因。</div>
+        <p class="bug-cause"><strong>场景 A：Controller 中 null</strong> — JWT Filter 没有正确设置 SecurityContext。检查 Filter 中是否调用了 <code>SecurityContextHolder.getContext().setAuthentication(auth)</code>，以及这个调用是否在 <code>filterChain.doFilter()</code> <strong>之前</strong>。</p>
+        <p class="bug-cause"><strong>场景 B：@Async 方法中 null</strong> — 第 13 课的内容。新线程没有继承 SecurityContext。用参数传递或 DelegatingSecurityContextAsyncTaskExecutor 解决。</p>
+        <p class="bug-cause"><strong>场景 C：@Scheduled 中 null</strong> — 定时任务没有 HTTP 请求上下文，天然没有 SecurityContext。手动创建系统级 Authentication 或不依赖用户上下文。</p>
+        <p class="bug-fix"><strong>修复：</strong>先确定是哪种 null。在调用点之前打日志：<code>log.debug("SecurityContext: {}", SecurityContextHolder.getContext().getAuthentication())</code></p>
+      </div>
+    </div>
+
+    <pre><code>// 场景 A 的常见错误：setAuthentication 放错了位置
+@Override
+protected void doFilterInternal(...) {
+    // 错误：先放行，再设置 SecurityContext
+    filterChain.doFilter(request, response);  // Controller 已经执行完了！
+    SecurityContextHolder.getContext().setAuthentication(auth);  // 太晚了
+
+    // 正确：先设置，再放行
+    SecurityContextHolder.getContext().setAuthentication(auth);
+    filterChain.doFilter(request, response);  // Controller 能拿到 SecurityContext
+}</code></pre>
+
+    <h2>问题五：@PreAuthorize 永远拒绝</h2>
+
+    <div class="bug-card">
+      <div class="bug-header bug-spel">
+        <span class="bug-icon">&#x1F41B;</span>
+        @PreAuthorize 失效 <span class="severity sev-mid">中频</span>
+      </div>
+      <div class="bug-body">
+        <div class="bug-symptom">加了 @PreAuthorize 的接口，不管什么用户都返回 403。或者完全没效果，什么用户都能访问。</div>
+        <p class="bug-cause"><strong>原因 A（永远 403）：</strong>SpEL 表达式写错了。比如 <code>@PreAuthorize("#id == authentication.principal.id")</code>，但 principal 是 CustomUserDetails 类型，没有 getId() 方法（或者方法名不是 getId）。</p>
+        <p class="bug-cause"><strong>原因 B（完全无效）：</strong>忘记加 <code>@EnableMethodSecurity</code>。没有这个注解，Spring 不会拦截方法调用，@PreAuthorize 形同虚设。</p>
+        <p class="bug-fix"><strong>修复：</strong>先确认 @EnableMethodSecurity 已加。然后检查 SpEL 中引用的属性名是否和 principal 对象的 getter 方法匹配。</p>
+      </div>
+    </div>
+
+    <pre><code>// 原因 B：忘记开启方法级安全（最常见的遗漏）
+@Configuration
+@EnableMethodSecurity  // 没有这行，@PreAuthorize 不生效！
+public class SecurityConfig { ... }
+
+// 原因 A：SpEL 属性名不匹配
+// CustomUserDetails 中的字段
+public class CustomUserDetails implements UserDetails {
+    private Long userId;  // 注意字段名
+    public Long getUserId() { return userId; }  // getter 是 getUserId
+}
+
+// Controller 中的 SpEL
+// 错误：#userId 引用的是方法参数，不是 principal 的属性
+@PreAuthorize("#userId == authentication.principal.userId")
+// 正确：authentication.principal.userId 会调用 getUserId()
+@PreAuthorize("authentication.principal.userId == #id")</code></pre>
+
+    <h2>问题六：异常响应格式不统一</h2>
+
+    <div class="bug-card">
+      <div class="bug-header bug-config">
+        <span class="bug-icon">&#x1F41B;</span>
+        异常响应格式混乱 <span class="severity sev-mid">中频</span>
+      </div>
+      <div class="bug-body">
+        <div class="bug-symptom">有的 401 返回 JSON，有的返回 HTML 白标签页。前端解析响应时报错。</div>
+        <p class="bug-cause"><strong>原因：</strong>第 11 课讲过，安全异常有两个战场。FilterChain 层的异常由 ExceptionTranslationFilter 处理，Controller 层的异常由 @RestControllerAdvice 处理。如果只配了一个，另一个战场就会返回 Spring 默认的 HTML 错误页。</p>
+        <p class="bug-fix"><strong>修复：</strong>确保两个战场都配了 JSON 响应处理器。</p>
+      </div>
+    </div>
+
+    <pre><code>// 战场一：FilterChain 层（处理 JWT 无效、URL 鉴权失败）
+@Bean
+public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
+    return http
+        .exceptionHandling(ex -> ex
+            <span style="background:#dcfce7;padding:0 4px;border-radius:3px;">.authenticationEntryPoint((req, resp, e) -> {
+                resp.setContentType("application/json;charset=UTF-8");
+                resp.setStatus(401);
+                resp.getWriter().write(
+                    "{\"code\":401,\"message\":\"未认证\"}");
+            })</span>
+            <span style="background:#dcfce7;padding:0 4px;border-radius:3px;">.accessDeniedHandler((req, resp, e) -> {
+                resp.setContentType("application/json;charset=UTF-8");
+                resp.setStatus(403);
+                resp.getWriter().write(
+                    "{\"code\":403,\"message\":\"权限不足\"}");
+            })</span>
+        )
+        .build();
+}
+
+// 战场二：Controller 层（处理 @PreAuthorize 失败、业务异常）
+@RestControllerAdvice
+public class GlobalExceptionHandler {
+    @ExceptionHandler(AccessDeniedException.class)
+    public Result handleAccessDenied(AccessDeniedException e) {
+        return Result.error(403, "权限不足");
+    }
+    @ExceptionHandler(AuthenticationException.class)
+    public Result handleAuth(AuthenticationException e) {
+        return Result.error(401, "认证失败");
+    }
+}</code></pre>
+
+    <h2>问题七：登录接口本身返回 403</h2>
+
+    <div class="bug-card">
+      <div class="bug-header bug-403">
+        <span class="bug-icon">&#x1F41B;</span>
+        登录接口被拦截 <span class="severity sev-low">低频但致命</span>
+      </div>
+      <div class="bug-body">
+        <div class="bug-symptom">POST /api/login 返回 403。用户还没登录，当然没有 token。</div>
+        <p class="bug-cause"><strong>原因 A：</strong>登录接口没有加入 permitAll 白名单。<code>.anyRequest().authenticated()</code> 把所有接口都保护了，包括登录接口。</p>
+        <p class="bug-cause"><strong>原因 B：</strong>CSRF 保护没有关闭。POST 请求会被 CSRF Filter 拦截（前后端分离项目用 JWT 不需要 CSRF）。</p>
+        <p class="bug-fix"><strong>修复：</strong>检查 SecurityFilterChain 配置。</p>
+      </div>
+    </div>
+
+    <pre><code>@Bean
+public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
+    return http
+        .csrf(csrf -> csrf.disable())  // 原因 B：关闭 CSRF
+        .authorizeHttpRequests(auth -> auth
+            <span style="background:#dcfce7;padding:0 4px;border-radius:3px;">.requestMatchers("/api/auth/**").permitAll()</span>  // 原因 A：登录接口放行
+            .anyRequest().authenticated()
+        )
+        .build();
+}
+
+// 注意：requestMatchers 的路径必须和 Controller 的 @PostMapping 路径完全一致
+// Controller: @PostMapping("/api/auth/login")
+// Security:   .requestMatchers("/api/auth/**").permitAll()  ✓
+// Security:   .requestMatchers("/api/login").permitAll()    ✗ 路径不匹配</code></pre>
+
+    <h2>排查决策树</h2>
+
+    <p>遇到安全相关的报错，按这棵树走一遍，90% 的问题都能定位：</p>
+
+    <div class="debug-flow"><span style="color:#1e40af;font-weight:700;">请求返回了非 200 的安全相关错误</span>
+  │
+  ├── <span style="color:#92400e;font-weight:700;">401 Unauthorized</span>
+  │   ├── 没带 token？ → 正常，先登录获取 token
+  │   ├── 带了 token 但格式不对？ → 检查 Authorization 头：Bearer xxx
+  │   ├── Token 过期？ → jwt.io 解码看 exp
+  │   ├── Secret 不匹配？ → 检查签发和验证是否用同一个密钥
+  │   └── OPTIONS 请求 401？ → CORS 问题，见下方
+  │
+  ├── <span style="color:#991b1b;font-weight:700;">403 Forbidden</span>
+  │   ├── 登录接口 403？ → permitAll 白名单 + csrf.disable()
+  │   ├── 有 token 但 403？ → 检查 authorities 是否包含所需权限
+  │   ├── ROLE_ 前缀问题？ → hasRole vs hasAuthority 统一约定
+  │   ├── @PreAuthorize 403？ → @EnableMethodSecurity + SpEL 表达式
+  │   └── URL 规则顺序？ → 先匹配的优先，permitAll 要放在前面
+  │
+  ├── <span style="color:#5b21b6;font-weight:700;">CORS 错误（浏览器控制台）</span>
+  │   ├── curl 正常但浏览器报错？ → 确认是 CORS 问题
+  │   ├── .cors(Customizer.withDefaults()) 加了没？
+  │   ├── allowedOrigins 包含前端地址没？
+  │   └── allowCredentials(true) 时不能用 *
+  │
+  └── <span style="color:#075985;font-weight:700;">SecurityContext 为 null</span>
+      ├── Controller 中 null？ → JWT Filter 没设置 / 设置顺序错误
+      ├── @Async 中 null？ → 第 13 课：参数传递或 Delegating 包装器
+      └── @Scheduled 中 null？ → 正常，手动创建系统级 Authentication</div>
+    <div class="diagram-caption">图 1：安全问题排查决策树。从 HTTP 状态码出发，逐步缩小范围。</div>
+
+    <h2>安全配置 Checklist</h2>
+
+    <p>项目上线前，用这个清单逐项检查。每一项都是前 14 课中某个问题的「最终防线」。</p>
+
+    <ul class="checklist" style="list-style:none;padding:0;margin:1.5em 0;">
+      <li style="padding:0.5rem 0 0.5rem 2rem;position:relative;border-bottom:1px solid #f1f5f9;font-size:0.92rem;">
+        <span style="position:absolute;left:0;color:var(--color-accent);">&#9744;</span>
+        JWT Secret 使用环境变量或配置中心管理，不是硬编码
+      </li>
+      <li style="padding:0.5rem 0 0.5rem 2rem;position:relative;border-bottom:1px solid #f1f5f9;font-size:0.92rem;">
+        <span style="position:absolute;left:0;color:var(--color-accent);">&#9744;</span>
+        Access Token 有效期合理（15 分钟 ~ 2 小时），不过长
+      </li>
+      <li style="padding:0.5rem 0 0.5rem 2rem;position:relative;border-bottom:1px solid #f1f5f9;font-size:0.92rem;">
+        <span style="position:absolute;left:0;color:var(--color-accent);">&#9744;</span>
+        密码使用 BCrypt 加密存储，不是明文或 MD5
+      </li>
+      <li style="padding:0.5rem 0 0.5rem 2rem;position:relative;border-bottom:1px solid #f1f5f9;font-size:0.92rem;">
+        <span style="position:absolute;left:0;color:var(--color-accent);">&#9744;</span>
+        CSRF 在 JWT 方案中关闭（除非 Refresh Token 在 Cookie 中）
+      </li>
+      <li style="padding:0.5rem 0 0.5rem 2rem;position:relative;border-bottom:1px solid #f1f5f9;font-size:0.92rem;">
+        <span style="position:absolute;left:0;color:var(--color-accent);">&#9744;</span>
+        CORS 在 Security 层配置，allowedOrigins 不含 *（生产环境）
+      </li>
+      <li style="padding:0.5rem 0 0.5rem 2rem;position:relative;border-bottom:1px solid #f1f5f9;font-size:0.92rem;">
+        <span style="position:absolute;left:0;color:var(--color-accent);">&#9744;</span>
+        登录、注册等公开接口在 permitAll 白名单中
+      </li>
+      <li style="padding:0.5rem 0 0.5rem 2rem;position:relative;border-bottom:1px solid #f1f5f9;font-size:0.92rem;">
+        <span style="position:absolute;left:0;color:var(--color-accent);">&#9744;</span>
+        两个异常战场都配了 JSON 响应处理器
+      </li>
+      <li style="padding:0.5rem 0 0.5rem 2rem;position:relative;border-bottom:1px solid #f1f5f9;font-size:0.92rem;">
+        <span style="position:absolute;left:0;color:var(--color-accent);">&#9744;</span>
+        ROLE_ 前缀约定统一（全部用 hasRole + ROLE_ 前缀，或全部用 hasAuthority）
+      </li>
+      <li style="padding:0.5rem 0 0.5rem 2rem;position:relative;border-bottom:1px solid #f1f5f9;font-size:0.92rem;">
+        <span style="position:absolute;left:0;color:var(--color-accent);">&#9744;</span>
+        @EnableMethodSecurity 已加（如果使用了 @PreAuthorize）
+      </li>
+      <li style="padding:0.5rem 0 0.5rem 2rem;position:relative;font-size:0.92rem;">
+        <span style="position:absolute;left:0;color:var(--color-accent);">&#9744;</span>
+        自定义 JWT Filter 中 setAuthentication 在 filterChain.doFilter 之前
+      </li>
+    </ul>
+
+    <h2>核心收获</h2>
+
+    <p>安全问题排查的核心思路：<strong>从 HTTP 状态码出发，定位到具体的 Filter，找到配置问题</strong>。401 是认证问题（token 相关），403 是授权问题（权限相关），CORS 是跨域问题（浏览器特有）。三个调试手段——DEBUG 日志、Filter 内打日志、curl 隔离——能覆盖绝大多数场景。</p>
+
+    <p>最高频的两个问题：401 中 token 过期或 Secret 不匹配，403 中 ROLE_ 前缀不一致。这两个问题占了实际开发中安全排查的一半以上。建立了统一约定（前缀用还是不用，选一种坚持到底），就不会再踩。</p>
+
+    <p>安全配置 Checklist 是上线前的最终防线。每一项都对应前 14 课中的某个知识点——这就是为什么我们按那个顺序学习。</p>
+
+    <h2>动手挑战</h2>
+
+    <div class="quiz-container">
+      <h4>自检题：用户在浏览器中访问 POST /api/orders 返回 403，但用 Postman 携带有效 token 访问同一接口返回 200。最可能的原因是什么？</h4>
+      <div class="quiz-option" data-correct="false" onclick="checkAnswer(this)">
+        A. 用户的 JWT token 已过期
+      </div>
+      <div class="quiz-option" data-correct="false" onclick="checkAnswer(this)">
+        B. 用户的角色权限不足
+      </div>
+      <div class="quiz-option" data-correct="true" onclick="checkAnswer(this)">
+        C. 浏览器的 OPTIONS 预检请求被 Security FilterChain 拦截（CORS 问题）
+      </div>
+      <div class="quiz-option" data-correct="false" onclick="checkAnswer(this)">
+        D. @PreAuthorize 鉴权失败
+      </div>
+      <div class="quiz-feedback" id="quiz-feedback"></div>
+    </div>
+
+    <div class="callout callout-info">
+      <div class="callout-title">动手任务</div>
+      <p>在你的 security-lab 项目中故意制造以下问题，然后排查修复：</p>
+      <p>1. 把 JWT Secret 改成和签发时不同的值 → 观察 401</p>
+      <p>2. 把数据库中某用户的角色从 <code>ROLE_ADMIN</code> 改成 <code>admin</code>（去掉 ROLE_ 前缀）→ 观察 403</p>
+      <p>3. 临时去掉 <code>.cors(Customizer.withDefaults())</code> → 从浏览器发请求观察 CORS 报错</p>
+      <p>4. 去掉 <code>@EnableMethodSecurity</code> → 观察 @PreAuthorize 失效</p>
+      <p>5. 把登录接口从 permitAll 白名单中移除 → 观察登录接口 403</p>
+      <p>6. 在 JWT Filter 中故意把 <code>setAuthentication</code> 放在 <code>filterChain.doFilter</code> 之后 → 观察 SecurityContext 为 null</p>
+    </div>
+
+    <div class="callout callout-info">
+      <div class="callout-title">推荐阅读</div>
+      <p><a href="https://docs.spring.io/spring-security/reference/servlet/troubleshooting.html">Spring Security 官方 Troubleshooting 指南</a>，覆盖了更多边缘场景。另外推荐 <a href="https://developer.mozilla.org/zh-CN/docs/Web/HTTP/CORS">MDN CORS 教程</a>，彻底搞懂预检请求的机制。</p>
+    </div>
+
+    <div class="followup-reminder">
+      <strong>有疑问？随时追问</strong>
+      比如：「Token 刷新时并发请求怎么处理？」「生产环境的密钥轮换怎么做？」「怎么排查线上偶发的 401？」——都可以问我。
+    </div>
+
+    <div class="lesson-footer">
+      <a href="0014-course-review.html" class="prev-lesson">← 上一课：课程回顾与路线图</a>
+      <span class="lesson-complete">Lesson 15</span>
+    </div>
+
+  </div>
+
+  <script>
+    function checkAnswer(el) {
+      const container = el.closest('.quiz-container');
+      const options = container.querySelectorAll('.quiz-option');
+      const feedback = container.querySelector('#quiz-feedback');
+
+      if (container.dataset.answered) return;
+      container.dataset.answered = 'true';
+
+      const isCorrect = el.dataset.correct === 'true';
+
+      options.forEach(opt => {
+        if (opt.dataset.correct === 'true') {
+          opt.classList.add('correct');
+        } else if (opt === el && !isCorrect) {
+          opt.classList.add('wrong');
+        }
+        opt.style.pointerEvents = 'none';
+      });
+
+      feedback.style.display = 'block';
+      if (isCorrect) {
+        feedback.innerHTML = '✅ <strong>正确！</strong>关键线索：Postman 正常但浏览器 403。Postman 不发 OPTIONS 预检请求，浏览器会先发 OPTIONS。如果 Security FilterChain 没有配置 .cors()，OPTIONS 请求会被当作普通请求处理——没有 token 就返回 401/403。A 错在 token 过期会导致 Postman 也 401；B 错在权限不足的话 Postman 也应该 403；D 错在 @PreAuthorize 失败的话 Postman 也应该 403。只有 CORS 问题才会出现「Postman 正常、浏览器报错」的差异。';
+        feedback.style.color = '#065f46';
+      } else {
+        feedback.innerHTML = '❌ <strong>再想想。</strong>正确答案是 C。关键线索是「Postman 正常，浏览器 403」。这个差异说明问题不在后端的安全逻辑（否则 Postman 也会失败），而在浏览器特有的行为上。浏览器对跨域的 POST 请求会先发 OPTIONS 预检请求，如果 Security 没有配置 .cors()，OPTIONS 请求会被 FilterChain 拦截返回错误，正式请求就不会发出。A 错在 token 过期的话 Postman 也会 401；B 和 D 错在权限问题的话 Postman 也会 403。';
+        feedback.style.color = '#991b1b';
+      }
+    }
+  </script>
+</body>
+</html>

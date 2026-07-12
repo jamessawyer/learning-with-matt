@@ -1,0 +1,614 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>第 9 课 · Authorization 授权机制</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    .terminal {
+      background: #1e1e2e;
+      color: #cdd6f4;
+      border-radius: 8px;
+      padding: 0;
+      margin: 1.5em 0;
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+      line-height: 1.6;
+      overflow: hidden;
+    }
+    .terminal-header {
+      background: #313244;
+      padding: 0.5rem 1rem;
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+    }
+    .terminal-dot { width: 10px; height: 10px; border-radius: 50%; }
+    .terminal-dot.red { background: #f38ba8; }
+    .terminal-dot.yellow { background: #f9e2af; }
+    .terminal-dot.green { background: #a6e3a1; }
+    .terminal-body { padding: 1rem 1.25rem; overflow-x: auto; }
+    .terminal .prompt { color: #a6e3a1; }
+    .terminal .comment { color: #6c7086; }
+    .terminal .highlight { color: #f9e2af; }
+    .terminal .error { color: #f38ba8; }
+    .terminal .info { color: #89b4fa; }
+
+    .step-number {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 1.6rem; height: 1.6rem;
+      background: var(--color-accent);
+      color: #fff;
+      border-radius: 50%;
+      font-family: var(--font-sans);
+      font-size: 0.8rem;
+      font-weight: 700;
+      margin-right: 0.5rem;
+      flex-shrink: 0;
+    }
+    .step-header {
+      display: flex;
+      align-items: center;
+      margin-top: 1.8em;
+    }
+    .step-header + p { margin-top: 0.5em; }
+
+    /* Rule visualization */
+    .rule-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 1.5em 0;
+      font-size: 0.88rem;
+    }
+    .rule-table th {
+      background: #f1f5f9;
+      padding: 0.6rem 1rem;
+      text-align: left;
+      font-weight: 700;
+      border-bottom: 2px solid var(--color-border);
+      font-size: 0.82rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: #475569;
+    }
+    .rule-table td {
+      padding: 0.5rem 1rem;
+      border-bottom: 1px solid #f1f5f9;
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+    }
+    .rule-table td:first-child {
+      font-family: var(--font-sans);
+      font-weight: 600;
+      color: #1e293b;
+    }
+    .rule-table .rule-pattern { color: #0369a1; }
+    .rule-table .rule-access { color: #065f46; font-family: var(--font-sans); }
+    .rule-table tr:hover td { background: #f8fafc; }
+
+    /* Status code cards */
+    .status-cards {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 1rem;
+      margin: 1.5em 0;
+    }
+    .status-card {
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .status-card-header {
+      padding: 0.6rem 1rem;
+      font-family: var(--font-mono);
+      font-weight: 700;
+      font-size: 1.1rem;
+    }
+    .status-401 .status-card-header { background: #fef3c7; color: #92400e; }
+    .status-403 .status-card-header { background: #fee2e2; color: #991b1b; }
+    .status-card-body {
+      padding: 0.8rem 1rem;
+      font-size: 0.88rem;
+    }
+    .status-card-body p { margin: 0.3em 0; }
+    @media (max-width: 600px) { .status-cards { grid-template-columns: 1fr; } }
+
+    .quiz-container {
+      background: #f8fafc;
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      padding: 1.25rem;
+      margin: 1.5em 0;
+    }
+    .quiz-container h4 { font-family: var(--font-sans); margin-top: 0; }
+    .quiz-option {
+      display: block;
+      padding: 0.6rem 1rem;
+      margin: 0.4rem 0;
+      background: #fff;
+      border: 1px solid var(--color-border);
+      border-radius: 6px;
+      cursor: pointer;
+      font-family: var(--font-sans);
+      font-size: 0.9rem;
+      transition: all 0.15s;
+    }
+    .quiz-option:hover { border-color: var(--color-accent); background: var(--color-accent-light); }
+    .quiz-option.correct { background: var(--color-success); border-color: var(--color-success-border); }
+    .quiz-option.wrong { background: #fee2e2; border-color: #ef4444; }
+    .quiz-feedback { margin-top: 0.75rem; font-family: var(--font-sans); font-size: 0.88rem; display: none; }
+  </style>
+</head>
+<body>
+  <div class="prose">
+
+    <div class="lesson-meta">
+      <span class="lesson-number">Lesson 09</span> · Authorization 授权机制 · 约 30 分钟 · 需动手
+    </div>
+
+    <h1>谁能访问什么：URL 级鉴权实战</h1>
+
+    <p>前八课我们解决了「你是谁」的问题。现在进入「你能干什么」。上节课我们建好了 RBAC 数据库，不同用户登录后会拿到不同的角色和权限。但这些权限目前只是存在 SecurityContext 里——还没有任何代码去检查它们。这节课我们要用 <code>authorizeHttpRequests()</code> 定义 URL 级别的访问规则：谁能访问哪些接口，不满足条件返回什么。</p>
+
+    <div class="analogy-box">
+      <p><strong>前端类比：</strong>你写过 Vue Router 的路由守卫吧？在 <code>beforeEach</code> 里检查 <code>to.meta.requiresAuth</code>（是否需要登录）和 <code>to.meta.roles</code>（允许哪些角色），不满足就 <code>next('/login')</code> 重定向。Spring Security 的 <code>authorizeHttpRequests()</code> 做的是同样的事——定义「哪些 URL 需要什么权限」——只是它工作在服务端，不满足条件不是重定向，而是直接返回 401 或 403。</p>
+    </div>
+
+    <div class="step-header">
+      <span class="step-number">1</span>
+      <h2 style="margin-top:0; border:none; padding:0;">401 和 403：两个容易搞混的状态码</h2>
+    </div>
+
+    <p>在开始写规则之前，先搞清楚两个状态码的区别。这是授权机制的基础，也是面试高频题。</p>
+
+    <div class="status-cards">
+      <div class="status-card status-401">
+        <div class="status-card-header">401 Unauthorized</div>
+        <div class="status-card-body">
+          <p><strong>含义：</strong>我不知道你是谁。</p>
+          <p><strong>场景：</strong>没带 token、token 过期、token 无效。</p>
+          <p><strong>潜台词：</strong>请先登录。</p>
+          <p><strong>前端处理：</strong>跳转登录页。</p>
+        </div>
+      </div>
+      <div class="status-card status-403">
+        <div class="status-card-header">403 Forbidden</div>
+        <div class="status-card-body">
+          <p><strong>含义：</strong>我知道你是谁，但你没权限。</p>
+          <p><strong>场景：</strong>普通用户访问管理接口。</p>
+          <p><strong>潜台词：</strong>你没有这个权限，找管理员。</p>
+          <p><strong>前端处理：</strong>显示「无权限」提示。</p>
+        </div>
+      </div>
+    </div>
+
+    <p>简单记忆：<strong>401 = 未认证</strong>（Authentication 问题），<strong>403 = 未授权</strong>（Authorization 问题）。在 FilterChain 中，<code>AuthorizationFilter</code> 发现 SecurityContext 为空 → 401；发现有认证信息但权限不够 → 403。</p>
+
+    <div class="step-header">
+      <span class="step-number">2</span>
+      <h2 style="margin-top:0; border:none; padding:0;">authorizeHttpRequests()：声明式权限规则</h2>
+    </div>
+
+    <p>权限规则写在 SecurityConfig 的 <code>authorizeHttpRequests()</code> 里。这是 Spring Security 6 的 DSL，每条规则由两部分组成：<strong>URL 模式</strong> + <strong>访问条件</strong>。</p>
+
+    <pre><code>@Bean
+public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
+    http
+        // ... JWT Filter、CSRF 等配置 ...
+        .authorizeHttpRequests(auth -> auth
+            // 规则 1：登录接口，所有人可访问
+            .requestMatchers("/api/login").permitAll()
+            // 规则 2：用户管理接口，需要 ROLE_ADMIN
+            .requestMatchers("/api/users/**").hasRole("ADMIN")
+            // 规则 3：文章编辑接口，需要 article:write 权限
+            .requestMatchers("/api/articles/**").hasAuthority("article:write")
+            // 规则 4：其他所有请求，需要登录（有任何角色即可）
+            .anyRequest().authenticated()
+        )
+        // ...
+    ;
+    return http.build();
+}</code></pre>
+
+    <p>常用的访问条件有这些：</p>
+
+    <table class="rule-table">
+      <thead>
+        <tr><th>方法</th><th>含义</th><th>匹配条件</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>permitAll()</code></td>
+          <td class="rule-access">所有人可访问</td>
+          <td>不需要认证，匿名也行</td>
+        </tr>
+        <tr>
+          <td><code>denyAll()</code></td>
+          <td class="rule-access">拒绝所有人</td>
+          <td>永远拒绝（调试用）</td>
+        </tr>
+        <tr>
+          <td><code>authenticated()</code></td>
+          <td class="rule-access">需要登录</td>
+          <td>有任何有效认证即可，不关心具体角色</td>
+        </tr>
+        <tr>
+          <td><code>hasRole("ADMIN")</code></td>
+          <td class="rule-access">需要角色</td>
+          <td>authorities 中包含 <code>ROLE_ADMIN</code></td>
+        </tr>
+        <tr>
+          <td><code>hasAuthority("user:read")</code></td>
+          <td class="rule-access">需要权限</td>
+          <td>authorities 中包含 <code>user:read</code></td>
+        </tr>
+        <tr>
+          <td><code>hasAnyRole("ADMIN", "EDITOR")</code></td>
+          <td class="rule-access">需要任一角色</td>
+          <td>authorities 中包含其中任意一个</td>
+        </tr>
+        <tr>
+          <td><code>hasAnyAuthority("a:read", "a:write")</code></td>
+          <td class="rule-access">需要任一权限</td>
+          <td>authorities 中包含其中任意一个</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="callout callout-warning">
+      <div class="callout-title">hasRole 的 ROLE_ 前缀陷阱</div>
+      <p><code>.hasRole("ADMIN")</code> 底层会自动加上 <code>ROLE_</code> 前缀，去匹配 <code>ROLE_ADMIN</code>。如果你写成 <code>.hasRole("ROLE_ADMIN")</code>，它会去找 <code>ROLE_ROLE_ADMIN</code>——永远匹配不上。记住：<code>hasRole()</code> 里不要写 <code>ROLE_</code> 前缀。而 <code>hasAuthority()</code> 是精确匹配，写什么就匹配什么。</p>
+    </div>
+
+    <div class="step-header">
+      <span class="step-number">3</span>
+      <h2 style="margin-top:0; border:none; padding:0;">规则顺序：先匹配的优先</h2>
+    </div>
+
+    <p>这是一个非常容易踩的坑：<strong>规则是按书写顺序匹配的，先匹配到的优先生效</strong>。这和 Vue Router 的路由守卫类似——多个守卫按注册顺序执行。</p>
+
+    <pre><code>// 错误写法 ❌
+.authorizeHttpRequests(auth -> auth
+    .anyRequest().authenticated()            // 这条先匹配了所有请求
+    .requestMatchers("/api/login").permitAll() // 永远不会执行到
+)
+
+// 正确写法 ✅
+.authorizeHttpRequests(auth -> auth
+    .requestMatchers("/api/login").permitAll() // 先匹配具体的
+    .anyRequest().authenticated()              // 最后兜底
+)</code></pre>
+
+    <p>原则：<strong>越具体的规则越靠前，<code>anyRequest()</code> 永远放最后</strong>。把它想象成 <code>switch-case</code>——第一个匹配的 case 执行后 break，后面的都不看了。</p>
+
+    <div class="step-header">
+      <span class="step-number">4</span>
+      <h2 style="margin-top:0; border:none; padding:0;">实战：为三个用户配置不同的访问规则</h2>
+    </div>
+
+    <p>回到我们的 security-lab 项目。有三个用户：admin（管理员）、editor（编辑）、viewer（访客）。让我们设计一套完整的 URL 级权限规则：</p>
+
+    <pre><code>.authorizeHttpRequests(auth -> auth
+    // 公开接口：登录、健康检查
+    .requestMatchers("/api/login", "/api/hello").permitAll()
+
+    // 用户管理：仅管理员
+    .requestMatchers("/api/users/**").hasRole("ADMIN")
+
+    // 文章管理（增删改）：需要 article:write 权限
+    .requestMatchers(HttpMethod.POST, "/api/articles/**").hasAuthority("article:write")
+    .requestMatchers(HttpMethod.PUT, "/api/articles/**").hasAuthority("article:write")
+    .requestMatchers(HttpMethod.DELETE, "/api/articles/**").hasAuthority("article:delete")
+
+    // 文章查看：需要 article:read 权限
+    .requestMatchers(HttpMethod.GET, "/api/articles/**").hasAuthority("article:read")
+
+    // 个人信息：登录即可
+    .requestMatchers("/api/profile", "/api/my-authorities").authenticated()
+
+    // 兜底：其他所有请求需要登录
+    .anyRequest().authenticated()
+)</code></pre>
+
+    <p>注意 <code>requestMatchers</code> 可以指定 HTTP 方法。同一个 URL 路径，GET 和 DELETE 可以有不同的权限要求。这比前端路由守卫更精细——前端通常只能按路径控制，后端可以按路径 + 方法控制。</p>
+
+    <p>用表格来看三个用户的访问结果：</p>
+
+    <table class="rule-table">
+      <thead>
+        <tr><th>接口</th><th>admin</th><th>editor</th><th>viewer</th><th>未登录</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>POST /api/login</td>
+          <td class="rule-access">200 ✓</td>
+          <td class="rule-access">200 ✓</td>
+          <td class="rule-access">200 ✓</td>
+          <td class="rule-access">200 ✓</td>
+        </tr>
+        <tr>
+          <td>GET /api/users</td>
+          <td class="rule-access">200 ✓</td>
+          <td class="rule-access">403 ✗</td>
+          <td class="rule-access">403 ✗</td>
+          <td class="rule-access">401 ✗</td>
+        </tr>
+        <tr>
+          <td>POST /api/articles</td>
+          <td class="rule-access">200 ✓</td>
+          <td class="rule-access">200 ✓</td>
+          <td class="rule-access">403 ✗</td>
+          <td class="rule-access">401 ✗</td>
+        </tr>
+        <tr>
+          <td>DELETE /api/articles/1</td>
+          <td class="rule-access">200 ✓</td>
+          <td class="rule-access">200 ✓</td>
+          <td class="rule-access">403 ✗</td>
+          <td class="rule-access">401 ✗</td>
+        </tr>
+        <tr>
+          <td>GET /api/articles</td>
+          <td class="rule-access">200 ✓</td>
+          <td class="rule-access">200 ✓</td>
+          <td class="rule-access">200 ✓</td>
+          <td class="rule-access">401 ✗</td>
+        </tr>
+        <tr>
+          <td>GET /api/profile</td>
+          <td class="rule-access">200 ✓</td>
+          <td class="rule-access">200 ✓</td>
+          <td class="rule-access">200 ✓</td>
+          <td class="rule-access">401 ✗</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="step-header">
+      <span class="step-number">5</span>
+      <h2 style="margin-top:0; border:none; padding:0;">AuthorizationFilter 的内部机制</h2>
+    </div>
+
+    <p>当请求到达 <code>AuthorizationFilter</code> 时，它做了什么？让我们看看内部流程：</p>
+
+    <div class="diagram">
+      <div style="font-family:var(--font-mono);font-size:0.78rem;line-height:1.7;text-align:left;white-space:pre;display:inline-block;background:#fafafa;padding:1.25rem 1.5rem;border-radius:6px;border:1px solid var(--color-border);overflow-x:auto;">AuthorizationFilter.doFilter()
+  │
+  ├── ① 获取当前 Authentication
+  │     Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+  │
+  ├── ② 遍历规则列表，找到第一条匹配的规则
+  │     for (RequestMatcherEntry&lt;AuthorizationManager&gt; entry : mappings) {
+  │         if (entry.getMatcher().matches(request)) {
+  │             manager = entry.getEntry();  // 找到对应的 AuthorizationManager
+  │             break;
+  │         }
+  │     }
+  │
+  ├── ③ 调用 AuthorizationManager 做决策
+  │     AuthorizationDecision decision = manager.authorize(context);
+  │     // context 包含 Authentication + 请求信息
+  │     // decision.granted() = true/false
+  │
+  ├── ④ 根据决策结果
+  │     ├── granted = true  → filterChain.doFilter()（放行）
+  │     └── granted = false → throw new AccessDeniedException()
+  │
+  └── ⑤ AccessDeniedException 被 ExceptionTranslationFilter 捕获
+        ├── 如果 Authentication 为空 → 调用 AuthenticationEntryPoint → 401
+        └── 如果 Authentication 有值 → 调用 AccessDeniedHandler → 403</div>
+      <div class="diagram-caption">图 1：AuthorizationFilter 的内部流程。规则匹配 → 授权决策 → 放行或拒绝 → 异常处理。</div>
+    </div>
+
+    <p>注意第 ⑤ 步：<code>ExceptionTranslationFilter</code> 根据 Authentication 是否存在来区分 401 和 403。这就是为什么 JWT Filter 在 token 无效时不设置 SecurityContext——这样 <code>ExceptionTranslationFilter</code> 会返回 401 而不是 403。</p>
+
+    <div class="step-header">
+      <span class="step-number">6</span>
+      <h2 style="margin-top:0; border:none; padding:0;">处理 401 和 403：返回 JSON 而非 HTML</h2>
+    </div>
+
+    <p>默认情况下，Spring Security 对 401 和 403 返回的是 HTML 页面（一个简陋的错误页）。前后端分离项目需要返回 JSON。通过配置 <code>AuthenticationEntryPoint</code> 和 <code>AccessDeniedHandler</code> 来实现：</p>
+
+    <pre><code>@Bean
+public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
+    http
+        // ... 其他配置 ...
+        .authorizeHttpRequests(auth -> auth
+            // ... 权限规则 ...
+        )
+        // 处理 401：未认证时返回 JSON
+        .exceptionHandling(ex -> ex
+            .authenticationEntryPoint((request, response, authException) -> {
+                response.setContentType("application/json;charset=UTF-8");
+                response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+                response.getWriter().write(
+                    "{\"error\":\"Unauthorized\",\"message\":\"请先登录\"}"
+                );
+            })
+            // 处理 403：权限不足时返回 JSON
+            .accessDeniedHandler((request, response, accessDeniedException) -> {
+                response.setContentType("application/json;charset=UTF-8");
+                response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+                response.getWriter().write(
+                    "{\"error\":\"Forbidden\",\"message\":\"权限不足\"}"
+                );
+            })
+        );
+    return http.build();
+}</code></pre>
+
+    <p>这两个处理器的分工和 <code>ExceptionTranslationFilter</code> 对应：<code>AuthenticationEntryPoint</code> 处理「没登录」（401），<code>AccessDeniedHandler</code> 处理「没权限」（403）。前端拿到统一的 JSON 格式，可以方便地做全局错误处理。</p>
+
+    <div class="sidenote">
+      <span class="sidenote-label">代码组织</span>
+      当异常处理逻辑变多时，可以把 lambda 提取为独立的类。创建 <code>RestAuthenticationEntryPoint</code> 和 <code>RestAccessDeniedHandler</code> 实现对应接口，然后在 SecurityConfig 中注入。第 11 课我们会做更完整的全局安全异常处理。
+    </div>
+
+    <div class="step-header">
+      <span class="step-number">7</span>
+      <h2 style="margin-top:0; border:none; padding:0;">端到端测试</h2>
+    </div>
+
+    <p>让我们用 curl 验证权限规则是否生效：</p>
+
+    <div class="terminal">
+      <div class="terminal-header">
+        <span class="terminal-dot red"></span>
+        <span class="terminal-dot yellow"></span>
+        <span class="terminal-dot green"></span>
+      </div>
+      <div class="terminal-body">
+<span class="comment"># 场景 1：viewer 尝试访问用户管理接口</span>
+<span class="prompt">$</span> VIEWER_TOKEN=$(curl -s -X POST http://localhost:8080/api/login \
+    -H "Content-Type: application/json" \
+    -d '{"username":"viewer","password":"123456"}' | jq -r '.token')
+
+<span class="prompt">$</span> curl -s http://localhost:8080/api/users \
+    -H "Authorization: Bearer $VIEWER_TOKEN"
+
+<span class="error">{"error":"Forbidden","message":"权限不足"}</span>
+<span class="comment"># viewer 没有 ROLE_ADMIN → 403</span>
+
+<span class="comment"># 场景 2：viewer 尝试删除文章</span>
+<span class="prompt">$</span> curl -s -X DELETE http://localhost:8080/api/articles/1 \
+    -H "Authorization: Bearer $VIEWER_TOKEN"
+
+<span class="error">{"error":"Forbidden","message":"权限不足"}</span>
+<span class="comment"># viewer 没有 article:delete 权限 → 403</span>
+
+<span class="comment"># 场景 3：viewer 查看文章（有 article:read 权限）</span>
+<span class="prompt">$</span> curl -s http://localhost:8080/api/articles \
+    -H "Authorization: Bearer $VIEWER_TOKEN"
+
+<span class="info">[{"id":1,"title":"Spring Security 入门","content":"..."}]</span>
+<span class="comment"># viewer 有 article:read 权限 → 200 ✓</span>
+
+<span class="comment"># 场景 4：不带 token 访问受保护接口</span>
+<span class="prompt">$</span> curl -s http://localhost:8080/api/articles
+
+<span class="error">{"error":"Unauthorized","message":"请先登录"}</span>
+<span class="comment"># 没有 token → SecurityContext 为空 → 401</span>
+
+<span class="comment"># 场景 5：admin 访问用户管理（有 ROLE_ADMIN）</span>
+<span class="prompt">$</span> ADMIN_TOKEN=$(curl -s -X POST http://localhost:8080/api/login \
+    -H "Content-Type: application/json" \
+    -d '{"username":"admin","password":"123456"}' | jq -r '.token')
+
+<span class="prompt">$</span> curl -s http://localhost:8080/api/users \
+    -H "Authorization: Bearer $ADMIN_TOKEN"
+
+<span class="highlight">[{"id":1,"username":"admin"},{"id":2,"username":"editor"},{"id":3,"username":"viewer"}]</span>
+<span class="comment"># admin 有 ROLE_ADMIN → 200 ✓</span>
+      </div>
+    </div>
+
+    <p>权限规则完全生效了。不同用户访问同一个接口，得到不同的结果——这就是 URL 级鉴权。</p>
+
+    <div class="step-header">
+      <span class="step-number">8</span>
+      <h2 style="margin-top:0; border:none; padding:0;">URL 鉴权的局限性</h2>
+    </div>
+
+    <p>URL 级鉴权简单直接，但有明显的局限：</p>
+
+    <p><strong>粒度不够细。</strong>假设需求是「用户只能编辑自己创建的文章」——URL 都是 <code>/api/articles/{id}</code>，无法在 URL 层面区分「自己的文章」和「别人的文章」。这种「数据级」权限需要到 Controller 里判断：当前文章的 authorId 是否等于当前用户的 id。</p>
+
+    <p><strong>规则散落。</strong>当接口变多时，所有权限规则都堆在 SecurityConfig 的一个 <code>authorizeHttpRequests()</code> 里。几百行规则挤在一起，很难维护。你更希望的是在 Controller 方法上直接标注权限——这就是方法级鉴权。</p>
+
+    <p><strong>无法表达复杂逻辑。</strong>「管理员可以操作，或者该资源的创建者可以操作」——这种 OR 逻辑在 URL 规则里很难表达，但在方法注解里可以写 <code>@PreAuthorize("hasRole('ADMIN') or #article.authorId == authentication.principal.id")</code>。</p>
+
+    <p>这些问题，就是第 10 课 <code>@PreAuthorize</code> 要解决的。</p>
+
+    <h2>核心收获</h2>
+
+    <p>这节课实现了 URL 级鉴权。你用 <code>authorizeHttpRequests()</code> 声明了权限规则：哪些 URL 需要什么角色或权限。规则按书写顺序匹配，<code>anyRequest()</code> 永远放最后。401（未认证）和 403（未授权）通过 <code>AuthenticationEntryPoint</code> 和 <code>AccessDeniedHandler</code> 统一返回 JSON。</p>
+
+    <p>URL 鉴权是第一道防线，适合粗粒度的接口保护。但面对「只能操作自己的数据」这种细粒度需求，需要方法级鉴权——下节课见。</p>
+
+    <h2>动手挑战</h2>
+
+    <div class="quiz-container">
+      <h4>自检题：以下 SecurityConfig 配置，editor 用户访问 GET /api/articles 会返回什么？</h4>
+      <pre style="font-size:0.78rem;background:#f1f5f9;padding:0.6rem 1rem;border-radius:4px;margin:0.5rem 0;">
+.authorizeHttpRequests(auth -> auth
+    .requestMatchers("/api/articles/**").hasAuthority("article:write")
+    .requestMatchers(HttpMethod.GET, "/api/articles/**").hasAuthority("article:read")
+    .anyRequest().authenticated()
+)</pre>
+      <div class="quiz-option" data-correct="true" onclick="checkAnswer(this)">
+        A. 403 Forbidden — 因为第一条规则先匹配了，editor 没有 article:write
+      </div>
+      <div class="quiz-option" data-correct="false" onclick="checkAnswer(this)">
+        B. 200 OK — 因为 editor 有 article:read 权限，第二条规则会放行
+      </div>
+      <div class="quiz-option" data-correct="false" onclick="checkAnswer(this)">
+        C. 401 Unauthorized — 因为 editor 已登录但权限不匹配
+      </div>
+      <div class="quiz-option" data-correct="false" onclick="checkAnswer(this)">
+        D. 200 OK — 因为 hasAuthority 检查的是所有权限的并集
+      </div>
+      <div class="quiz-feedback" id="quiz-feedback"></div>
+    </div>
+
+    <div class="callout callout-info">
+      <div class="callout-title">动手任务</div>
+      <p>在你的 security-lab 项目中完成以下练习：</p>
+      <p>1. 在 SecurityConfig 中配置完整的 <code>authorizeHttpRequests()</code> 规则</p>
+      <p>2. 为不同 HTTP 方法设置不同的权限要求（GET 需要 read，POST/PUT 需要 write，DELETE 需要 delete）</p>
+      <p>3. 配置 <code>AuthenticationEntryPoint</code> 和 <code>AccessDeniedHandler</code>，返回 JSON 格式的 401/403</p>
+      <p>4. 用三个用户分别测试各种接口，验证权限是否正确</p>
+      <p>5. 思考题：如果把 <code>anyRequest().authenticated()</code> 放在第一条规则，会发生什么？</p>
+    </div>
+
+    <div class="callout callout-info">
+      <div class="callout-title">推荐阅读</div>
+      <p><a href="https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html">Spring Security 官方文档 - Authorize HTTP Requests</a>，完整列出所有可用的匹配方法和访问条件。</p>
+    </div>
+
+    <div class="followup-reminder">
+      <strong>有疑问？随时追问</strong>
+      比如：「requestMatchers 支持通配符吗？」「hasRole 和 hasAuthority 底层实现有什么区别？」「能不能动态从数据库加载权限规则？」——都可以问我。
+    </div>
+
+    <div class="lesson-footer">
+      <a href="0008-rbac-database.html" class="prev-lesson">← 上一课：RBAC 数据库设计</a>
+      <a href="0010-method-security.html" class="next-lesson">下一课：方法级鉴权 @PreAuthorize →</a>
+    </div>
+
+  </div>
+
+  <script>
+    function checkAnswer(el) {
+      const container = el.closest('.quiz-container');
+      const options = container.querySelectorAll('.quiz-option');
+      const feedback = container.querySelector('#quiz-feedback');
+
+      if (container.dataset.answered) return;
+      container.dataset.answered = 'true';
+
+      const isCorrect = el.dataset.correct === 'true';
+
+      options.forEach(opt => {
+        if (opt.dataset.correct === 'true') {
+          opt.classList.add('correct');
+        } else if (opt === el && !isCorrect) {
+          opt.classList.add('wrong');
+        }
+        opt.style.pointerEvents = 'none';
+      });
+
+      feedback.style.display = 'block';
+      if (isCorrect) {
+        feedback.innerHTML = '✅ <strong>正确！</strong>规则按书写顺序匹配。GET /api/articles 同时匹配第一条（/api/articles/**）和第二条（GET /api/articles/**），但第一条先匹配到，它要求 article:write 权限。editor 只有 article:read，所以返回 403。这就是为什么顺序很重要——更具体的规则应该放在前面。正确写法是把 GET 规则放在通配规则之前。';
+        feedback.style.color = '#065f46';
+      } else {
+        feedback.innerHTML = '❌ <strong>再想想。</strong>正确答案是 A。关键在于「规则按书写顺序匹配，先匹配到的优先」。第一条 <code>/api/articles/**</code> 匹配了所有方法和路径，包括 GET。它要求 <code>article:write</code>，editor 没有这个权限，直接返回 403。第二条规则永远不会被执行到。B 错在以为规则会叠加匹配；C 错在 editor 已认证，不会返回 401；D 错在 hasAuthority 是精确匹配单个权限，不是并集。';
+        feedback.style.color = '#991b1b';
+      }
+    }
+  </script>
+</body>
+</html>

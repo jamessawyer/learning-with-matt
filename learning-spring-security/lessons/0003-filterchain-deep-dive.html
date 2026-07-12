@@ -1,0 +1,608 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>第 3 课 · FilterChain 深入拆解</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    .terminal {
+      background: #1e1e2e;
+      color: #cdd6f4;
+      border-radius: 8px;
+      padding: 0;
+      margin: 1.5em 0;
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+      line-height: 1.6;
+      overflow: hidden;
+    }
+    .terminal-header {
+      background: #313244;
+      padding: 0.5rem 1rem;
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+    }
+    .terminal-dot { width: 10px; height: 10px; border-radius: 50%; }
+    .terminal-dot.red { background: #f38ba8; }
+    .terminal-dot.yellow { background: #f9e2af; }
+    .terminal-dot.green { background: #a6e3a1; }
+    .terminal-body { padding: 1rem 1.25rem; overflow-x: auto; }
+    .terminal .prompt { color: #a6e3a1; }
+    .terminal .comment { color: #6c7086; }
+    .terminal .highlight { color: #f9e2af; }
+    .terminal .error { color: #f38ba8; }
+    .terminal .info { color: #89b4fa; }
+
+    /* Filter anatomy card */
+    .filter-card {
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      margin: 1.2em 0;
+      overflow: hidden;
+    }
+    .filter-card-header {
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+      padding: 0.7rem 1rem;
+      font-family: var(--font-mono);
+      font-size: 0.88rem;
+      font-weight: 600;
+      cursor: default;
+    }
+    .filter-card-header .order-badge {
+      background: var(--color-accent);
+      color: #fff;
+      font-size: 0.7rem;
+      padding: 0.15rem 0.5rem;
+      border-radius: 10px;
+      flex-shrink: 0;
+    }
+    .filter-card-body {
+      padding: 0 1rem 0.8rem;
+      font-size: 0.92rem;
+    }
+    .filter-card-body p { margin-bottom: 0.5em; }
+
+    .fc-pass     { background: #d1fae5; border-color: #6ee7b7; }
+    .fc-pass .filter-card-header { color: #065f46; }
+    .fc-check    { background: #fef3c7; border-color: #fcd34d; }
+    .fc-check .filter-card-header { color: #92400e; }
+    .fc-inject   { background: #dbeafe; border-color: #93c5fd; }
+    .fc-inject .filter-card-header { color: #1e40af; }
+    .fc-critical { background: #fce7f3; border-color: #f9a8d4; }
+    .fc-critical .filter-card-header { color: #9d174d; }
+
+    /* Vertical chain diagram */
+    .v-chain {
+      position: relative;
+      padding-left: 2.5rem;
+      margin: 1.5em 0;
+    }
+    .v-chain::before {
+      content: '';
+      position: absolute;
+      left: 0.9rem;
+      top: 0;
+      bottom: 0;
+      width: 2px;
+      background: var(--color-border);
+    }
+    .v-chain-item {
+      position: relative;
+      padding: 0.5rem 0 0.5rem 0.8rem;
+      font-family: var(--font-sans);
+      font-size: 0.9rem;
+    }
+    .v-chain-item::before {
+      content: '';
+      position: absolute;
+      left: -1.65rem;
+      top: 0.85rem;
+      width: 1rem;
+      height: 2px;
+      background: var(--color-border);
+    }
+    .v-chain-item .dot {
+      position: absolute;
+      left: -2.1rem;
+      top: 0.55rem;
+      width: 0.9rem;
+      height: 0.9rem;
+      border-radius: 50%;
+      border: 2px solid var(--color-accent);
+      background: #fff;
+    }
+    .v-chain-item.active .dot {
+      background: var(--color-accent);
+    }
+    .v-chain-item .fname {
+      font-family: var(--font-mono);
+      font-weight: 600;
+      font-size: 0.85rem;
+    }
+    .v-chain-item .fdesc {
+      font-size: 0.82rem;
+      color: var(--color-text-secondary);
+      margin-top: 0.1rem;
+    }
+
+    /* Delegation layers */
+    .delegation-layers {
+      margin: 1.5em 0;
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .dl-layer {
+      padding: 0.8rem 1.2rem;
+      display: flex;
+      align-items: center;
+      gap: 0.8rem;
+      border-bottom: 1px solid var(--color-border);
+    }
+    .dl-layer:last-child { border-bottom: none; }
+    .dl-layer .dl-label {
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+      font-weight: 600;
+      min-width: 180px;
+      flex-shrink: 0;
+    }
+    .dl-layer .dl-desc {
+      font-size: 0.88rem;
+      color: var(--color-text-secondary);
+    }
+    .dl-layer .dl-arrow {
+      color: var(--color-text-secondary);
+      font-size: 1rem;
+      margin-left: auto;
+      flex-shrink: 0;
+    }
+    .dl-servlet { background: #f3f4f6; }
+    .dl-spring  { background: #eff6ff; }
+    .dl-config  { background: #f0fdf4; }
+    .dl-filter  { background: #fefce8; }
+
+    /* Quiz */
+    .quiz-container {
+      background: #f8fafc;
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      padding: 1.25rem;
+      margin: 1.5em 0;
+    }
+    .quiz-container h4 { font-family: var(--font-sans); margin-top: 0; }
+    .quiz-option {
+      display: block;
+      padding: 0.6rem 1rem;
+      margin: 0.4rem 0;
+      background: #fff;
+      border: 1px solid var(--color-border);
+      border-radius: 6px;
+      cursor: pointer;
+      font-family: var(--font-sans);
+      font-size: 0.9rem;
+      transition: all 0.15s;
+    }
+    .quiz-option:hover { border-color: var(--color-accent); background: var(--color-accent-light); }
+    .quiz-option.correct { background: var(--color-success); border-color: var(--color-success-border); }
+    .quiz-option.wrong { background: #fee2e2; border-color: #ef4444; }
+    .quiz-feedback { margin-top: 0.75rem; font-family: var(--font-sans); font-size: 0.88rem; display: none; }
+  </style>
+</head>
+<body>
+  <div class="prose">
+
+    <div class="lesson-meta">
+      <span class="lesson-number">Lesson 03</span> · FilterChain 深入拆解 · 约 30 分钟
+    </div>
+
+    <h1>一个请求，过了哪些守卫</h1>
+
+    <p>上节课你体验了 Spring Security 的默认行为——加一个依赖，所有接口被锁。但我们只看到了结果，没看到过程。这节课我们要打开引擎盖，看一个请求到底经过了哪些 Filter，每个 Filter 在做什么。</p>
+
+    <div class="analogy-box">
+      <p><strong>前端类比：</strong>你用过 Express 吗？Express 的中间件链是这样的：<code>app.use(cors())</code> → <code>app.use(bodyParser())</code> → <code>app.use(auth())</code> → <code>app.get('/api/data', handler)</code>。每个中间件检查一遍，没问题就 <code>next()</code> 放行。Spring Security 的 FilterChain 完全一样——只是这些中间件是框架帮你按固定顺序排好的。这节课我们逐个认识它们。</p>
+    </div>
+
+    <h2>三层委托：从 Servlet 到你的配置</h2>
+
+    <p>第一课的图 1 画了一条简单的链路，现在我们来展开它。请求从 Tomcat 到你的 Controller，实际经过了三层委托：</p>
+
+    <div class="delegation-layers">
+      <div class="dl-layer dl-servlet">
+        <span class="dl-label">DelegatingFilterProxy</span>
+        <span class="dl-desc">Servlet 容器（Tomcat）注册的唯一一个 Filter。它不干活，只是把请求转发给 Spring 容器。</span>
+        <span class="dl-arrow">↓</span>
+      </div>
+      <div class="dl-layer dl-spring">
+        <span class="dl-label">FilterChainProxy</span>
+        <span class="dl-desc">Spring Security 的入口。根据请求 URL 匹配对应的 SecurityFilterChain。</span>
+        <span class="dl-arrow">↓</span>
+      </div>
+      <div class="dl-layer dl-config">
+        <span class="dl-label">SecurityFilterChain</span>
+        <span class="dl-desc">你在 SecurityConfig 中配置的那条链。包含十几个按顺序排列的 Filter。</span>
+        <span class="dl-arrow">↓</span>
+      </div>
+      <div class="dl-layer dl-filter">
+        <span class="dl-label">各个 Filter</span>
+        <span class="dl-desc">每个 Filter 负责一项具体检查。全部通过后，请求到达 Controller。</span>
+      </div>
+    </div>
+
+    <div class="sidenote">
+      <span class="sidenote-label">为什么三层？</span>
+      Servlet 规范要求 Filter 由容器管理，但 Spring 需要依赖注入。DelegatingFilterProxy 是桥梁——Servlet 容器认识它，它又认识 Spring Bean。FilterChainProxy 则支持多条 chain，不同 URL 可以走不同的安全规则。
+    </div>
+
+    <p>你可以这样理解：DelegatingFilterProxy 是「前台」，负责把访客引导到正确的楼层；FilterChainProxy 是「楼层导览」，根据访客要去的地方选择一条路线；SecurityFilterChain 是那条路线上的一道道安检门。</p>
+
+    <h2>SecurityFilterChain 的 12 道安检门</h2>
+
+    <p>下面是默认配置下 SecurityFilterChain 中 Filter 的完整列表。我们按请求经过的顺序，从上到下逐个拆解。我标注了每个 Filter 的核心职责，以及它是否会在你的请求中「实际工作」。</p>
+
+    <div class="filter-card fc-inject">
+      <div class="filter-card-header">
+        <span class="order-badge">#1</span>
+        DisableEncodeUrlFilter
+      </div>
+      <div class="filter-card-body">
+        <p>防止 URL 被编码（<code>;</code> 被编码为 <code>%3b</code> 等）。纯技术兼容层，几乎不需要关注。</p>
+      </div>
+    </div>
+
+    <div class="filter-card fc-inject">
+      <div class="filter-card-header">
+        <span class="order-badge">#2</span>
+        WebAsyncManagerIntegrationFilter
+      </div>
+      <div class="filter-card-body">
+        <p>将 SecurityContext 与 Spring 的异步请求机制（<code>WebAsyncTask</code>）集成。如果你不用异步 Servlet，它什么都不做。</p>
+      </div>
+    </div>
+
+    <div class="filter-card fc-critical">
+      <div class="filter-card-header">
+        <span class="order-badge">#3</span>
+        SecurityContextHolderFilter ★
+      </div>
+      <div class="filter-card-body">
+        <p><strong>初始化 SecurityContext。</strong>每个请求到达时，它负责创建一个空的 SecurityContext 并绑定到当前线程。后续所有 Filter 都通过 <code>SecurityContextHolder.getContext()</code> 来读写认证信息。</p>
+        <p>前端类比：相当于在路由守卫的最前面，初始化一个空的 <code>userStore</code>，后续每个守卫都从这里读取用户信息。</p>
+      </div>
+    </div>
+
+    <div class="filter-card fc-inject">
+      <div class="filter-card-header">
+        <span class="order-badge">#4</span>
+        HeaderWriterFilter
+      </div>
+      <div class="filter-card-body">
+        <p>往响应头里写入安全相关的 HTTP 头：<code>X-Content-Type-Options: nosniff</code>、<code>X-Frame-Options: DENY</code> 等。防止浏览器做一些不安全的默认行为。</p>
+      </div>
+    </div>
+
+    <div class="filter-card fc-check">
+      <div class="filter-card-header">
+        <span class="order-badge">#5</span>
+        CsrfFilter
+      </div>
+      <div class="filter-card-body">
+        <p><strong>CSRF 防护。</strong>对 POST/PUT/DELETE 请求检查 CSRF token。前后端分离项目通常用 <code>csrf.disable()</code> 关闭它（因为 JWT 方案天然免疫 CSRF）。</p>
+        <p>如果开启，每个 POST 请求都必须携带一个隐藏的 CSRF token 字段，否则返回 403。</p>
+      </div>
+    </div>
+
+    <div class="filter-card fc-check">
+      <div class="filter-card-header">
+        <span class="order-badge">#6</span>
+        LogoutFilter
+      </div>
+      <div class="filter-card-body">
+        <p>拦截 <code>/logout</code> 请求（默认路径）。如果匹配，清除 SecurityContext 并重定向。其他请求直接放行。</p>
+      </div>
+    </div>
+
+    <div class="filter-card fc-critical">
+      <div class="filter-card-header">
+        <span class="order-badge">#7</span>
+        UsernamePasswordAuthenticationFilter ★
+      </div>
+      <div class="filter-card-body">
+        <p><strong>表单登录的核心。</strong>拦截 <code>/login</code> 的 POST 请求，提取用户名和密码，调用 AuthenticationManager 验证。验证成功 → 写入 SecurityContext → 放行。验证失败 → 返回错误。</p>
+        <p>注意：这个 Filter 只在启用表单登录（<code>formLogin()</code>）时才在链中。我们用 JWT，后续会用自己的 Filter 替换它。</p>
+      </div>
+    </div>
+
+    <div class="filter-card fc-check">
+      <div class="filter-card-header">
+        <span class="order-badge">#8</span>
+        DefaultLoginPageGeneratingFilter
+      </div>
+      <div class="filter-card-body">
+        <p>如果你访问 <code>/login</code> 的 GET 请求且没有自定义登录页，它动态生成一个简单的 HTML 登录表单。纯开发便利功能。</p>
+      </div>
+    </div>
+
+    <div class="filter-card fc-inject">
+      <div class="filter-card-header">
+        <span class="order-badge">#9</span>
+        RequestCacheAwareFilter
+      </div>
+      <div class="filter-card-body">
+        <p>处理「请求缓存」。当用户未登录时访问了 <code>/admin</code>，被重定向到登录页，登录成功后自动跳回 <code>/admin</code>——这个「记住原始请求」的功能就是它管理的。</p>
+      </div>
+    </div>
+
+    <div class="filter-card fc-inject">
+      <div class="filter-card-header">
+        <span class="order-badge">#10</span>
+        SecurityContextPersistenceFilter
+      </div>
+      <div class="filter-card-body">
+        <p>请求结束后，将 SecurityContext 持久化（默认存到 HttpSession）。下次请求时恢复。我们用 JWT 无状态模式时，这个 Filter 的工作会被跳过。</p>
+      </div>
+    </div>
+
+    <div class="filter-card fc-check">
+      <div class="filter-card-header">
+        <span class="order-badge">#11</span>
+        AnonymousAuthenticationFilter
+      </div>
+      <div class="filter-card-body">
+        <p>如果请求没有认证信息，给它一个「匿名用户」身份（<code>ROLE_ANONYMOUS</code>），而不是让 SecurityContext 为空。这样后续的权限检查可以统一处理，不需要判空。</p>
+        <p>前端类比：相当于给未登录用户一个 <code>guest</code> 角色，而不是 <code>null</code>，避免到处写 <code>if (!user)</code>。</p>
+      </div>
+    </div>
+
+    <div class="filter-card fc-critical">
+      <div class="filter-card-header">
+        <span class="order-badge">#12</span>
+        SessionManagementFilter ★
+      </div>
+      <div class="filter-card-body">
+        <p>管理 Session 相关逻辑：并发控制（同一用户能否多端登录）、Session 固定攻击防护等。我们用无状态 JWT 时，Session 管理被禁用。</p>
+      </div>
+    </div>
+
+    <div class="filter-card fc-critical">
+      <div class="filter-card-header">
+        <span class="order-badge">#13</span>
+        ExceptionTranslationFilter ★
+      </div>
+      <div class="filter-card-body">
+        <p><strong>异常翻译器。</strong>捕获后续 Filter 抛出的安全异常，转换为 HTTP 响应：</p>
+        <p><code>AuthenticationException</code> → 401 Unauthorized（你还没登录）<br>
+        <code>AccessDeniedException</code> → 403 Forbidden（你登录了但没权限）</p>
+        <p>这是 401 和 403 的分水岭。面试常问：「401 和 403 的区别是什么？」答案就在这里。</p>
+      </div>
+    </div>
+
+    <div class="filter-card fc-critical">
+      <div class="filter-card-header">
+        <span class="order-badge">#14</span>
+        AuthorizationFilter ★
+      </div>
+      <div class="filter-card-body">
+        <p><strong>最终的权限守门人。</strong>读取你在 <code>.authorizeHttpRequests()</code> 中定义的规则，逐个匹配当前请求的 URL 和用户的权限。不匹配 → 抛出 AccessDeniedException（被 ExceptionTranslationFilter 捕获 → 403）。</p>
+        <p>这是 FilterChain 的最后一道门。通过它，请求就到达你的 Controller 了。</p>
+      </div>
+    </div>
+
+    <div class="callout callout-tip">
+      <div class="callout-title">带 ★ 的是重点</div>
+      <p>14 个 Filter 中，标 ★ 的 5 个是课程重点：<strong>SecurityContextHolderFilter</strong>（初始化上下文）、<strong>UsernamePasswordAuthenticationFilter</strong>（认证入口）、<strong>ExceptionTranslationFilter</strong>（异常转换）、<strong>AuthorizationFilter</strong>（权限检查）。记住它们的位置和职责，后面每课都会反复遇到。</p>
+    </div>
+
+    <h2>请求的完整旅程</h2>
+
+    <p>现在让我们跟踪一个具体的请求，看它在 FilterChain 中的完整旅程。假设用户带着正确的用户名密码访问 <code>/api/hello</code>：</p>
+
+    <div class="v-chain">
+      <div class="v-chain-item">
+        <span class="dot"></span>
+        <span class="fname">GET /api/hello（带 Basic Auth 头）</span>
+        <div class="fdesc">请求进入 Tomcat</div>
+      </div>
+      <div class="v-chain-item">
+        <span class="dot"></span>
+        <span class="fname">DelegatingFilterProxy → FilterChainProxy</span>
+        <div class="fdesc">委托给 Spring Security</div>
+      </div>
+      <div class="v-chain-item">
+        <span class="dot active"></span>
+        <span class="fname">#3 SecurityContextHolderFilter</span>
+        <div class="fdesc">创建空的 SecurityContext，绑定到当前线程</div>
+      </div>
+      <div class="v-chain-item">
+        <span class="dot"></span>
+        <span class="fname">#4 HeaderWriterFilter</span>
+        <div class="fdesc">写入安全响应头（X-Content-Type-Options 等）</div>
+      </div>
+      <div class="v-chain-item">
+        <span class="dot"></span>
+        <span class="fname">#5 CsrfFilter</span>
+        <div class="fdesc">GET 请求，跳过 CSRF 检查 → 放行</div>
+      </div>
+      <div class="v-chain-item">
+        <span class="dot"></span>
+        <span class="fname">#6 LogoutFilter</span>
+        <div class="fdesc">不是 /logout → 放行</div>
+      </div>
+      <div class="v-chain-item active">
+        <span class="dot" style="background:#9d174d;border-color:#9d174d;"></span>
+        <span class="fname" style="color:#9d174d;">#7 BasicAuthenticationFilter ★</span>
+        <div class="fdesc">解析 Authorization 头 → 提取 user:password → 调用 AuthenticationManager 验证 → 成功！写入 SecurityContext</div>
+      </div>
+      <div class="v-chain-item">
+        <span class="dot"></span>
+        <span class="fname">#9-#12 中间 Filter</span>
+        <div class="fdesc">请求缓存、Session 管理等 → 均放行</div>
+      </div>
+      <div class="v-chain-item">
+        <span class="dot"></span>
+        <span class="fname">#11 AnonymousAuthenticationFilter</span>
+        <div class="fdesc">SecurityContext 已有认证信息 → 跳过，不设匿名用户</div>
+      </div>
+      <div class="v-chain-item active">
+        <span class="dot" style="background:#9d174d;border-color:#9d174d;"></span>
+        <span class="fname" style="color:#9d174d;">#14 AuthorizationFilter ★</span>
+        <div class="fdesc">检查规则：anyRequest().authenticated() → SecurityContext 中有认证信息 → 通过！</div>
+      </div>
+      <div class="v-chain-item">
+        <span class="dot" style="background:#065f46;border-color:#065f46;"></span>
+        <span class="fname" style="color:#065f46;">HelloController → 200 OK</span>
+        <div class="fdesc">请求到达你的业务代码</div>
+      </div>
+    </div>
+
+    <p>现在再看一个没有凭据的请求：</p>
+
+    <div class="v-chain">
+      <div class="v-chain-item">
+        <span class="dot"></span>
+        <span class="fname">GET /api/hello（无认证头）</span>
+        <div class="fdesc">请求进入</div>
+      </div>
+      <div class="v-chain-item">
+        <span class="dot active"></span>
+        <span class="fname">#3 SecurityContextHolderFilter</span>
+        <div class="fdesc">创建空的 SecurityContext</div>
+      </div>
+      <div class="v-chain-item">
+        <span class="dot"></span>
+        <span class="fname">#5 CsrfFilter</span>
+        <div class="fdesc">GET 请求 → 放行</div>
+      </div>
+      <div class="v-chain-item">
+        <span class="dot"></span>
+        <span class="fname">#6 LogoutFilter</span>
+        <div class="fdesc">不是 /logout → 放行</div>
+      </div>
+      <div class="v-chain-item active">
+        <span class="dot" style="background:#9d174d;border-color:#9d174d;"></span>
+        <span class="fname" style="color:#9d174d;">#7 BasicAuthenticationFilter ★</span>
+        <div class="fdesc">没有 Authorization 头 → 什么都不做，放行（注意：不是拒绝！）</div>
+      </div>
+      <div class="v-chain-item">
+        <span class="dot active"></span>
+        <span class="fname">#11 AnonymousAuthenticationFilter</span>
+        <div class="fdesc">SecurityContext 为空 → 设置匿名用户（ROLE_ANONYMOUS）</div>
+      </div>
+      <div class="v-chain-item active">
+        <span class="dot" style="background:#9d174d;border-color:#9d174d;"></span>
+        <span class="fname" style="color:#9d174d;">#14 AuthorizationFilter ★</span>
+        <div class="fdesc">anyRequest().authenticated() → 用户是匿名 → 拒绝！抛出 AccessDeniedException</div>
+      </div>
+      <div class="v-chain-item active">
+        <span class="dot" style="background:#9d174d;border-color:#9d174d;"></span>
+        <span class="fname" style="color:#9d174d;">#13 ExceptionTranslationFilter ★</span>
+        <div class="fdesc">捕获 AccessDeniedException → 转换为 401（因为用户未认证）→ 返回响应</div>
+      </div>
+    </div>
+
+    <div class="callout callout-warning">
+      <div class="callout-title">关键洞察</div>
+      <p>注意第二个例子中 <strong>BasicAuthenticationFilter 没有拒绝请求</strong>——它只是「没找到凭据，放行」。真正拒绝的是最后的 <strong>AuthorizationFilter</strong>。然后 <strong>ExceptionTranslationFilter</strong> 把异常翻译成 401。三个 Filter 协作完成了一次认证失败的响应。</p>
+    </div>
+
+    <h2>HttpSecurity 如何组装 FilterChain</h2>
+
+    <p>你可能好奇：这些 Filter 是怎么被排进链里的？答案在 <code>HttpSecurity</code>。</p>
+
+    <p>当你在 SecurityConfig 中写 <code>.csrf(csrf -> csrf.disable())</code>，你不是在「关闭一个配置项」，而是在告诉 HttpSecurity：<strong>不要把 CsrfFilter 加到链里</strong>。当你在写 <code>.httpBasic(Customizer.withDefaults())</code>，你是在说：<strong>把 BasicAuthenticationFilter 加到链里</strong>。</p>
+
+    <pre><code>http
+    .csrf(csrf -> csrf.disable())     // ← 移除 CsrfFilter
+    .httpBasic(Customizer.withDefaults()) // ← 添加 BasicAuthenticationFilter
+    .authorizeHttpRequests(auth -> auth  // ← 添加 AuthorizationFilter
+        .anyRequest().authenticated()
+    );</code></pre>
+
+    <p>每个配置方法对应一个或几个 Filter。HttpSecurity 内部维护了一个 Filter 的有序列表，<code>build()</code> 时按顺序组装成 SecurityFilterChain。这就是为什么配置是「声明式」的——你描述要什么安全能力，框架帮你组装对应的 Filter 链。</p>
+
+    <div class="sidenote">
+      <span class="sidenote-label">调试技巧</span>
+      想看你的应用实际注册了哪些 Filter？在 <code>application.yml</code> 中加一行 <code>logging.level.org.springframework.security: DEBUG</code>，启动时会在日志中打印完整的 Filter 列表和顺序。
+    </div>
+
+    <h2>动手挑战</h2>
+
+    <div class="quiz-container">
+      <h4>自检题：一个 GET 请求到达 Controller 前返回了 403，最可能是哪个 Filter 拦截的？</h4>
+      <div class="quiz-option" data-correct="false" onclick="checkAnswer(this)">
+        A. CsrfFilter —— 因为 GET 请求没有 CSRF token
+      </div>
+      <div class="quiz-option" data-correct="false" onclick="checkAnswer(this)">
+        B. BasicAuthenticationFilter —— 因为没有携带用户名密码
+      </div>
+      <div class="quiz-option" data-correct="true" onclick="checkAnswer(this)">
+        C. AuthorizationFilter —— 因为用户已认证但权限不足
+      </div>
+      <div class="quiz-option" data-correct="false" onclick="checkAnswer(this)">
+        D. SecurityContextHolderFilter —— 因为 SecurityContext 初始化失败
+      </div>
+      <div class="quiz-feedback" id="quiz-feedback"></div>
+    </div>
+
+    <div class="callout callout-info">
+      <div class="callout-title">动手任务</div>
+      <p>在你的 security-lab 项目中完成以下练习：</p>
+      <p>1. 在 <code>application.yml</code> 中开启 DEBUG 日志，重启项目，找到日志中打印的 Filter 列表</p>
+      <p>2. 创建两个接口：<code>/api/public</code>（permitAll）和 <code>/api/private</code>（authenticated），分别用 curl 测试，观察哪些 Filter 实际「工作」了</p>
+      <p>3. 思考题：如果我把 <code>.authorizeHttpRequests()</code> 整个去掉，FilterChain 中还有 AuthorizationFilter 吗？试试看。</p>
+    </div>
+
+    <div class="callout callout-info">
+      <div class="callout-title">推荐阅读</div>
+      <p><a href="https://m.toutiao.com/article/7656980639429706276/">一个登录请求，跑了 11 个过滤器</a>——以登录请求为例，逐步拆解每个 Filter 的行为，是本文的绝佳补充。另外推荐 <a href="https://www.cnblogs.com/autowin/p/20342835">Spring Security Filter 架构总结</a>，有清晰的流程图。</p>
+    </div>
+
+    <div class="followup-reminder">
+      <strong>有疑问？随时追问</strong>
+      比如：「为什么 BasicAuthenticationFilter 没凭据时不直接拒绝？」「CsrfFilter 为什么前后端分离时要关掉？」「怎么在 FilterChain 中插入自定义 Filter？」——都可以问我。
+    </div>
+
+    <div class="lesson-footer">
+      <a href="0002-first-security-config.html" class="prev-lesson">← 上一课：第一个安全配置</a>
+      <a href="0004-authentication-flow.html" class="next-lesson">下一课：Authentication 认证流程 →</a>
+    </div>
+
+  </div>
+
+  <script>
+    function checkAnswer(el) {
+      const container = el.closest('.quiz-container');
+      const options = container.querySelectorAll('.quiz-option');
+      const feedback = container.querySelector('.quiz-feedback');
+
+      if (container.dataset.answered) return;
+      container.dataset.answered = 'true';
+
+      const isCorrect = el.dataset.correct === 'true';
+
+      options.forEach(opt => {
+        if (opt.dataset.correct === 'true') {
+          opt.classList.add('correct');
+        } else if (opt === el && !isCorrect) {
+          opt.classList.add('wrong');
+        }
+        opt.style.pointerEvents = 'none';
+      });
+
+      feedback.style.display = 'block';
+      if (isCorrect) {
+        feedback.innerHTML = '✅ <strong>正确！</strong>403 意味着用户已认证但权限不足。这是 AuthorizationFilter 的职责——它检查 URL 规则，发现用户角色不匹配，抛出 AccessDeniedException，被 ExceptionTranslationFilter 翻译为 403。注意区分：401 = 没登录（认证问题），403 = 登录了但没权限（授权问题）。';
+        feedback.style.color = '#065f46';
+      } else {
+        feedback.innerHTML = '❌ <strong>再想想。</strong>正确答案是 C。A 错在 CsrfFilter 只检查 POST/PUT/DELETE，GET 请求直接放行；B 错在 BasicAuthenticationFilter 没凭据时不拒绝，只是放行；D 错在 SecurityContextHolderFilter 几乎不会失败。关键区分：401 是认证问题（没登录），403 是授权问题（登录了但没权限），由 AuthorizationFilter 触发。';
+        feedback.style.color = '#991b1b';
+      }
+    }
+  </script>
+</body>
+</html>

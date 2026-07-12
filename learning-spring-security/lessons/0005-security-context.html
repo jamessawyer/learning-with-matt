@@ -1,0 +1,671 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>第 5 课 · SecurityContext 与请求传递</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    .terminal {
+      background: #1e1e2e;
+      color: #cdd6f4;
+      border-radius: 8px;
+      padding: 0;
+      margin: 1.5em 0;
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+      line-height: 1.6;
+      overflow: hidden;
+    }
+    .terminal-header {
+      background: #313244;
+      padding: 0.5rem 1rem;
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+    }
+    .terminal-dot { width: 10px; height: 10px; border-radius: 50%; }
+    .terminal-dot.red { background: #f38ba8; }
+    .terminal-dot.yellow { background: #f9e2af; }
+    .terminal-dot.green { background: #a6e3a1; }
+    .terminal-body { padding: 1rem 1.25rem; overflow-x: auto; }
+    .terminal .prompt { color: #a6e3a1; }
+    .terminal .comment { color: #6c7086; }
+    .terminal .highlight { color: #f9e2af; }
+    .terminal .error { color: #f38ba8; }
+    .terminal .info { color: #89b4fa; }
+
+    /* Strategy comparison */
+    .strategy-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr;
+      gap: 1rem;
+      margin: 1.5em 0;
+    }
+    @media (max-width: 800px) { .strategy-grid { grid-template-columns: 1fr; } }
+    .strategy-card {
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .strategy-card-header {
+      padding: 0.7rem 1rem;
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+      font-weight: 700;
+      text-align: center;
+    }
+    .strategy-card-body {
+      padding: 0.8rem 1rem;
+      font-size: 0.88rem;
+    }
+    .strategy-card-body p { margin-bottom: 0.4em; }
+    .sc-default { border-top: 3px solid #065f46; }
+    .sc-default .strategy-card-header { background: #d1fae5; color: #065f46; }
+    .sc-inherit { border-top: 3px solid #1e40af; }
+    .sc-inherit .strategy-card-header { background: #dbeafe; color: #1e40af; }
+    .sc-global { border-top: 3px solid #92400e; }
+    .sc-global .strategy-card-header { background: #fef3c7; color: #92400e; }
+
+    /* Context lifecycle diagram */
+    .lifecycle {
+      margin: 1.5em 0;
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .lc-phase {
+      padding: 0.8rem 1.2rem;
+      border-bottom: 1px solid var(--color-border);
+      display: flex;
+      align-items: flex-start;
+      gap: 1rem;
+    }
+    .lc-phase:last-child { border-bottom: none; }
+    .lc-phase .lc-label {
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      font-weight: 700;
+      min-width: 100px;
+      flex-shrink: 0;
+      padding: 0.2rem 0.5rem;
+      border-radius: 4px;
+      text-align: center;
+    }
+    .lc-phase .lc-content {
+      font-size: 0.9rem;
+      flex: 1;
+    }
+    .lc-phase .lc-content code {
+      font-size: 0.82rem;
+    }
+    .lc-create .lc-label { background: #d1fae5; color: #065f46; }
+    .lc-use .lc-label { background: #dbeafe; color: #1e40af; }
+    .lc-persist .lc-label { background: #fef3c7; color: #92400e; }
+    .lc-clear .lc-label { background: #fee2e2; color: #991b1b; }
+
+    /* Code comparison */
+    .approach-compare {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 1rem;
+      margin: 1.5em 0;
+    }
+    @media (max-width: 700px) { .approach-compare { grid-template-columns: 1fr; } }
+    .approach-panel {
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .approach-label {
+      font-family: var(--font-sans);
+      font-size: 0.75rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      padding: 0.4rem 0.8rem;
+      text-align: center;
+    }
+    .approach-label.a { background: #dbeafe; color: #1e40af; }
+    .approach-label.b { background: #d1fae5; color: #065f46; }
+    .approach-body {
+      padding: 0.8rem;
+    }
+    .approach-body pre {
+      margin: 0;
+      font-size: 0.78rem;
+    }
+
+    /* Quiz */
+    .quiz-container {
+      background: #f8fafc;
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      padding: 1.25rem;
+      margin: 1.5em 0;
+    }
+    .quiz-container h4 { font-family: var(--font-sans); margin-top: 0; }
+    .quiz-option {
+      display: block;
+      padding: 0.6rem 1rem;
+      margin: 0.4rem 0;
+      background: #fff;
+      border: 1px solid var(--color-border);
+      border-radius: 6px;
+      cursor: pointer;
+      font-family: var(--font-sans);
+      font-size: 0.9rem;
+      transition: all 0.15s;
+    }
+    .quiz-option:hover { border-color: var(--color-accent); background: var(--color-accent-light); }
+    .quiz-option.correct { background: var(--color-success); border-color: var(--color-success-border); }
+    .quiz-option.wrong { background: #fee2e2; border-color: #ef4444; }
+    .quiz-feedback { margin-top: 0.75rem; font-family: var(--font-sans); font-size: 0.88rem; display: none; }
+
+    /* Thread visualization */
+    .thread-vis {
+      margin: 1.5em 0;
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+    }
+    .thread-row {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      padding: 0.4rem 0;
+      border-bottom: 1px dashed var(--color-border);
+    }
+    .thread-row:last-child { border-bottom: none; }
+    .thread-name {
+      min-width: 120px;
+      font-weight: 600;
+      color: var(--color-text-secondary);
+    }
+    .thread-bar {
+      flex: 1;
+      height: 1.8rem;
+      background: #f1f5f9;
+      border-radius: 4px;
+      position: relative;
+      overflow: hidden;
+    }
+    .thread-bar .ctx-block {
+      position: absolute;
+      top: 2px;
+      bottom: 2px;
+      border-radius: 3px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.72rem;
+      font-weight: 600;
+      color: #fff;
+    }
+    .ctx-a { background: #3b82f6; }
+    .ctx-b { background: #10b981; }
+    .ctx-c { background: #f59e0b; }
+    .ctx-empty { background: #e2e8f0; color: #94a3b8; }
+  </style>
+</head>
+<body>
+  <div class="prose">
+
+    <div class="lesson-meta">
+      <span class="lesson-number">Lesson 05</span> · SecurityContext 与请求传递 · 约 30 分钟
+    </div>
+
+    <h1>认证信息是怎么传到 Controller 的</h1>
+
+    <p>上节课我们追踪了认证的四层委托链：从 Filter 到 ProviderManager 到 DaoAuthenticationProvider 到数据库。认证成功后，Authentication 对象被写入了 SecurityContext。但问题是——Controller 怎么拿到它？Service 层呢？如果请求中间经过了线程切换，认证信息还能传递吗？</p>
+
+    <div class="analogy-box">
+      <p><strong>前端类比：</strong>你在 Vue 里用 Pinia 存了用户信息，任何组件都能 <code>useUserStore()</code> 拿到。但如果你的应用是多窗口呢？每个窗口的 store 是独立的，互不影响。Spring Security 的 SecurityContext 就是这样——每个请求（线程）有自己独立的上下文，互不干扰。这节课我们搞清楚这个机制是怎么实现的，以及怎么在业务代码中优雅地获取当前用户。</p>
+    </div>
+
+    <h2>SecurityContext 的生命周期</h2>
+
+    <p>先搞清楚一个核心问题：SecurityContext 是什么时候创建的、什么时候销毁的？</p>
+
+    <div class="lifecycle">
+      <div class="lc-phase lc-create">
+        <span class="lc-label">请求开始</span>
+        <div class="lc-content">
+          <strong>SecurityContextHolderFilter</strong>（FilterChain 的第 3 个 Filter）创建一个<strong>空的</strong> SecurityContext，绑定到当前线程。此时还没有认证信息。
+        </div>
+      </div>
+      <div class="lc-phase lc-use">
+        <span class="lc-label">认证阶段</span>
+        <div class="lc-content">
+          <strong>BasicAuthenticationFilter</strong>（或后续的 JWT Filter）验证成功后，将已认证的 Authentication 对象写入 SecurityContext。此时 <code>SecurityContextHolder.getContext().getAuthentication()</code> 返回完整的用户信息。
+        </div>
+      </div>
+      <div class="lc-phase lc-use">
+        <span class="lc-label">业务处理</span>
+        <div class="lc-content">
+          请求到达 Controller → Service → Mapper。整个调用链都在同一个线程中，任何地方都可以通过 <code>SecurityContextHolder.getContext()</code> 获取当前用户。
+        </div>
+      </div>
+      <div class="lc-phase lc-clear">
+        <span class="lc-label">请求结束</span>
+        <div class="lc-content">
+          请求处理完毕，<strong>SecurityContextPersistenceFilter</strong> 清除线程上的 SecurityContext。为什么？因为 Tomcat 的线程是复用的——如果不清除，下一个请求可能读到上一个请求的用户信息，这是严重的安全漏洞。
+        </div>
+      </div>
+    </div>
+
+    <div class="callout callout-warning">
+      <div class="callout-title">线程复用是核心</div>
+      <p>Tomcat 用线程池处理请求。一个线程处理完请求 A 后，会被回收去处理请求 B。如果请求 A 的 SecurityContext 没有清除，请求 B 就能读到 A 的用户信息——这就是「认证泄漏」。所以每个请求结束时，SecurityContext 必须被清除。</p>
+    </div>
+
+    <h2>SecurityContextHolder 的三种策略</h2>
+
+    <p>SecurityContextHolder 是持有 SecurityContext 的静态工具类。它支持三种存储策略，决定了 SecurityContext 怎么和线程绑定：</p>
+
+    <div class="strategy-grid">
+      <div class="strategy-card sc-default">
+        <div class="strategy-card-header">MODE_THREADLOCAL<br><small>（默认）</small></div>
+        <div class="strategy-card-body">
+          <p>每个线程独立的 SecurityContext。最常用，适合绝大多数 Web 应用。</p>
+          <p>前端类比：每个 Vue 组件实例有自己的 <code>setup()</code> 作用域，互不影响。</p>
+        </div>
+      </div>
+      <div class="strategy-card sc-inherit">
+        <div class="strategy-card-header">MODE_INHERITABLETHREADLOCAL</div>
+        <div class="strategy-card-body">
+          <p>子线程可以继承父线程的 SecurityContext。用于需要在子线程中访问用户信息的场景。</p>
+          <p>前端类比：Vue 的 provide/inject——父组件提供的数据，子组件能读到。</p>
+        </div>
+      </div>
+      <div class="strategy-card sc-global">
+        <div class="strategy-card-header">MODE_GLOBAL</div>
+        <div class="strategy-card-body">
+          <p>整个应用共享一个 SecurityContext。所有线程读到同一个用户。<strong>Web 应用中几乎不会用</strong>，仅适合单用户桌面应用。</p>
+        </div>
+      </div>
+    </div>
+
+    <p>99% 的情况下你不需要改默认策略。但理解 ThreadLocal 的工作原理，能帮你排查一个常见的坑——异步处理时拿不到用户信息。</p>
+
+    <div class="diagram">
+      <div style="font-family:var(--font-mono);font-size:0.78rem;line-height:1.6;text-align:left;white-space:pre;display:inline-block;background:#fafafa;padding:1.25rem 1.5rem;border-radius:6px;border:1px solid var(--color-border);overflow-x:auto;">Tomcat 线程池
+
+<span style="color:#3b82f6;font-weight:700;">http-nio-8080-exec-1</span>  ─────────────────────────────
+  │  [SecurityContext: admin]    ← 请求 A 的认证信息
+  │  处理 GET /api/profile
+  │  Controller → Service → Mapper 都能读到 admin
+  │  请求结束 → SecurityContext 被清除
+  │
+  │  [SecurityContext: 空]       ← 线程被回收
+  │  ─────────────────────────────
+  │  [SecurityContext: user1]    ← 请求 B 的认证信息（新的请求）
+  │  处理 POST /api/orders
+  │  ...
+
+<span style="color:#10b981;font-weight:700;">http-nio-8080-exec-2</span>  ─────────────────────────────
+  │  [SecurityContext: 空]       ← 空闲线程
+  │  ─────────────────────────────
+  │  [SecurityContext: editor]   ← 请求 C 的认证信息
+  │  处理 GET /api/articles
+  │  ...</div>
+      <div class="diagram-caption">图 1：每个线程在同一时刻只处理一个请求，拥有独立的 SecurityContext。请求结束后清除。</div>
+    </div>
+
+    <h2>在业务代码中获取当前用户</h2>
+
+    <p>现在来写实际代码。在 Controller、Service 或任何地方获取当前登录用户，有三种方式：</p>
+
+    <div class="step-header">
+      <span class="step-number">1</span>
+      <h2 style="margin-top:0; border:none; padding:0;">方式一：SecurityContextHolder（最底层）</h2>
+    </div>
+
+    <pre><code>// 在任何地方都能调用
+Authentication auth = SecurityContextHolder.getContext()
+                                          .getAuthentication();
+String username = auth.getName();  // 用户名
+Collection&lt;?&gt; authorities = auth.getAuthorities();  // 权限集合</code></pre>
+
+    <p>这是最基础的方式，所有其他方式底层都是调用它。好处是随时可用，坏处是耦合了 Spring Security 的 API。</p>
+
+    <div class="step-header">
+      <span class="step-number">2</span>
+      <h2 style="margin-top:0; border:none; padding:0;">方式二：@AuthenticationPrincipal（推荐）</h2>
+    </div>
+
+    <p>在 Controller 方法参数上直接注入当前用户：</p>
+
+    <pre><code>@GetMapping("/api/profile")
+public String profile(@AuthenticationPrincipal UserDetails principal) {
+    String username = principal.getUsername();
+    // ...
+}</code></pre>
+
+    <p>Spring MVC 会自动从 SecurityContext 中提取 UserDetails 并注入。代码更干净，Controller 不直接依赖 SecurityContextHolder。</p>
+
+    <div class="sidenote">
+      <span class="sidenote-label">自定义 Principal</span>
+      如果你不想用 Spring Security 的 UserDetails，可以在 UserDetailsService 中返回自定义对象（只要实现 UserDetails 接口），然后在 Controller 中直接注入你的自定义类型。后续 RBAC 课程我们会这样做。
+    </div>
+
+    <div class="step-header">
+      <span class="step-number">3</span>
+      <h2 style="margin-top:0; border:none; padding:0;">方式三：封装工具类（工程实践）</h2>
+    </div>
+
+    <p>实际项目中，推荐封装一个工具类，避免到处写 <code>SecurityContextHolder.getContext()...</code>：</p>
+
+    <pre><code>@Component
+public class SecurityUtils {
+
+    /**
+     * 获取当前登录用户名
+     */
+    public static String getCurrentUsername() {
+        Authentication auth = SecurityContextHolder.getContext()
+                                                    .getAuthentication();
+        if (auth == null || !auth.isAuthenticated()) {
+            return null;
+        }
+        return auth.getName();
+    }
+
+    /**
+     * 获取当前登录用户的 UserDetails
+     */
+    public static UserDetails getCurrentUser() {
+        Authentication auth = SecurityContextHolder.getContext()
+                                                    .getAuthentication();
+        if (auth == null || !auth.isAuthenticated()) {
+            return null;
+        }
+        return (UserDetails) auth.getPrincipal();
+    }
+
+    /**
+     * 判断当前用户是否有某个角色
+     */
+    public static boolean hasRole(String role) {
+        Authentication auth = SecurityContextHolder.getContext()
+                                                    .getAuthentication();
+        if (auth == null) return false;
+        return auth.getAuthorities().stream()
+            .anyMatch(a -> a.getAuthority().equals("ROLE_" + role));
+    }
+}</code></pre>
+
+    <p>使用的时候：</p>
+
+    <pre><code>@Service
+public class OrderService {
+
+    public Order createOrder(OrderDTO dto) {
+        String username = SecurityUtils.getCurrentUsername();
+        // 用 username 去查用户信息，创建订单...
+    }
+}</code></pre>
+
+    <div class="analogy-box">
+      <p><strong>前端类比：</strong>这就像你封装了一个 <code>getCurrentUser()</code> 工具函数，内部从 Pinia store 读取用户信息。所有业务代码调用这个工具函数，而不是直接访问 store。好处是如果将来换实现（比如从 SecurityContext 换成从 JWT 解析），只需要改一个地方。</p>
+    </div>
+
+    <h2>坑：异步处理时拿不到用户</h2>
+
+    <p>这是 SecurityContext 最常见的坑。假设你在 Controller 中用 <code>@Async</code> 或线程池做异步处理：</p>
+
+    <pre><code>@GetMapping("/api/orders")
+public CompletableFuture&lt;List&lt;Order&gt;&gt; orders() {
+    // 当前线程有 SecurityContext ✓
+    String username = SecurityUtils.getCurrentUsername(); // 正常工作
+
+    return CompletableFuture.supplyAsync(() -> {
+        // 新线程！SecurityContext 为空 ✗
+        String user = SecurityUtils.getCurrentUsername(); // 返回 null！
+        return orderService.findByUser(user);
+    });
+}</code></pre>
+
+    <p>原因很简单：<code>CompletableFuture.supplyAsync()</code> 使用了 ForkJoinPool 的新线程，而 SecurityContext 默认是 ThreadLocal 存储——新线程上没有 SecurityContext。</p>
+
+    <div class="diagram">
+      <div class="thread-vis">
+        <div class="thread-row">
+          <span class="thread-name">http-exec-1</span>
+          <div class="thread-bar">
+            <div class="ctx-block ctx-a" style="left:5%;width:40%;">SecurityContext: admin</div>
+            <div class="ctx-block ctx-empty" style="left:50%;width:45%;">SecurityContext: 空</div>
+          </div>
+        </div>
+        <div class="thread-row">
+          <span class="thread-name">fork-join-1</span>
+          <div class="thread-bar">
+            <div class="ctx-block ctx-empty" style="left:20%;width:60%;">SecurityContext: 空 ← 拿不到！</div>
+          </div>
+        </div>
+      </div>
+      <div class="diagram-caption">图 2：子线程没有继承父线程的 SecurityContext。</div>
+    </div>
+
+    <p>解决方案有三种：</p>
+
+    <p><strong>方案一</strong>：在异步前捕获用户信息，通过参数传递。</p>
+
+    <pre><code>@GetMapping("/api/orders")
+public CompletableFuture&lt;List&lt;Order&gt;&gt; orders() {
+    // 在主线程先拿到用户名
+    String username = SecurityUtils.getCurrentUsername();
+
+    return CompletableFuture.supplyAsync(() -> {
+        // 通过参数传递，不依赖 SecurityContext
+        return orderService.findByUser(username);
+    });
+}</code></pre>
+
+    <p><strong>方案二</strong>：使用 Spring 的 <code>@Async</code> + <code>DelegatingSecurityContextExecutorService</code>，自动传递 SecurityContext。</p>
+
+    <pre><code>@Bean
+public TaskExecutor taskExecutor() {
+    return new DelegatingSecurityContextAsyncTaskExecutor(
+        new ThreadPoolTaskExecutor()
+    );
+}</code></pre>
+
+    <p><strong>方案三</strong>：切换到 <code>MODE_INHERITABLETHREADLOCAL</code> 策略（不推荐，有副作用）。</p>
+
+    <div class="callout callout-tip">
+      <div class="callout-title">推荐方案一</div>
+      <p>在异步前捕获用户信息，通过参数传递。这是最显式、最安全的方式。不依赖框架的隐式传递，代码意图清晰。JWT 无状态方案下更是如此——token 在请求头里，异步线程本来就读不到。</p>
+    </div>
+
+    <h2>动手：在 Controller 和 Service 中获取用户</h2>
+
+    <p>基于第四课的 security-lab 项目，我们来实践获取当前用户。</p>
+
+    <div class="step-header">
+      <span class="step-number">1</span>
+      <h2 style="margin-top:0; border:none; padding:0;">创建 /api/profile 接口</h2>
+    </div>
+
+    <pre><code>@RestController
+@RequestMapping("/api")
+public class ProfileController {
+
+    // 方式一：@AuthenticationPrincipal
+    @GetMapping("/profile")
+    public Map&lt;String, Object&gt; profile(
+            @AuthenticationPrincipal UserDetails principal) {
+        return Map.of(
+            "username", principal.getUsername(),
+            "authorities", principal.getAuthorities()
+                .stream()
+                .map(GrantedAuthority::getAuthority)
+                .toList()
+        );
+    }
+
+    // 方式二：SecurityContextHolder
+    @GetMapping("/whoami")
+    public String whoami() {
+        Authentication auth = SecurityContextHolder.getContext()
+                                                    .getAuthentication();
+        return "当前用户: " + auth.getName();
+    }
+}</code></pre>
+
+    <div class="step-header">
+      <span class="step-number">2</span>
+      <h2 style="margin-top:0; border:none; padding:0;">创建 SecurityUtils 工具类</h2>
+    </div>
+
+    <p>把前面那个 SecurityUtils 类加到项目中。然后在 Service 层使用：</p>
+
+    <pre><code>@Service
+public class UserService {
+
+    @Autowired
+    private SysUserMapper userMapper;
+
+    public SysUser getCurrentUser() {
+        String username = SecurityUtils.getCurrentUsername();
+        if (username == null) {
+            throw new RuntimeException("未登录");
+        }
+        return userMapper.selectOne(
+            new LambdaQueryWrapper&lt;SysUser&gt;()
+                .eq(SysUser::getUsername, username)
+        );
+    }
+}</code></pre>
+
+    <div class="step-header">
+      <span class="step-number">3</span>
+      <h2 style="margin-top:0; border:none; padding:0;">测试</h2>
+    </div>
+
+    <div class="terminal">
+      <div class="terminal-header">
+        <span class="terminal-dot red"></span>
+        <span class="terminal-dot yellow"></span>
+        <span class="terminal-dot green"></span>
+      </div>
+      <div class="terminal-body">
+<span class="comment"># 未登录访问 /api/profile → 401</span>
+<span class="prompt">$</span> curl -i http://localhost:8080/api/profile
+<span class="error">HTTP/1.1 401</span>
+
+<span class="comment"># 登录后访问 /api/profile → 返回用户信息</span>
+<span class="prompt">$</span> curl -i -u admin:123456 http://localhost:8080/api/profile
+<span class="info">HTTP/1.1 200</span>
+<span class="highlight">{"username":"admin","authorities":["ROLE_USER"]}</span>
+
+<span class="comment"># /api/whoami 也正常</span>
+<span class="prompt">$</span> curl -i -u admin:123456 http://localhost:8080/api/whoami
+<span class="info">HTTP/1.1 200</span>
+<span class="highlight">当前用户: admin</span>
+      </div>
+    </div>
+
+    <h2>SecurityContextPersistenceFilter：持久化的秘密</h2>
+
+    <p>你可能好奇：每个请求结束时 SecurityContext 被清除了，那下一次请求怎么还能读到用户信息？答案是——对于无状态 JWT 方案，<strong>每次请求都需要重新认证</strong>。</p>
+
+    <p>在传统 Session 方案中，<code>SecurityContextPersistenceFilter</code> 会在请求结束时将 SecurityContext 存到 HttpSession，下次请求时恢复。但我们用的是无状态模式（后续会配置 <code>SessionCreationPolicy.STATELESS</code>），这个 Filter 的持久化行为被跳过了。</p>
+
+    <div class="callout callout-info">
+      <div class="callout-title">无状态 vs 有状态</div>
+      <p><strong>有状态（Session）</strong>：认证一次，后续请求通过 Session ID 恢复 SecurityContext。适合传统 Web 应用。<br>
+      <strong>无状态（JWT）</strong>：每次请求都携带 token，每次重新认证（解析 token → 写入 SecurityContext）。适合前后端分离、微服务。<br>
+      我们课程走 JWT 路线，所以 SecurityContext 是「用完即弃」的——每个请求独立创建、独立清除。</p>
+    </div>
+
+    <p>这意味着：即使两个请求来自同一个用户，它们的 SecurityContext 也是两个独立的对象。这听起来浪费，但正是无状态设计的精髓——服务端不保存任何状态，天然支持水平扩展。</p>
+
+    <h2>总结</h2>
+
+    <p>这节课我们搞清楚了三个问题：</p>
+
+    <p>第一，SecurityContext 的生命周期：请求开始时创建，认证时填充，业务处理时可用，请求结束时清除。线程复用机制决定了清除是必须的。</p>
+
+    <p>第二，获取当前用户的三种方式：SecurityContextHolder（最底层）、@AuthenticationPrincipal（Controller 推荐）、SecurityUtils 工具类（工程实践推荐）。</p>
+
+    <p>第三，异步场景的坑：ThreadLocal 不会自动传递到子线程，需要在异步前捕获用户信息通过参数传递。</p>
+
+    <p>下节课我们要从 HttpBasic 切换到真正的自定义登录接口 + JWT 签发。认证的核心链路不变，但第 1 层的 Filter 会变成我们自己的实现。SecurityContext 的使用方式不变——变的只是「谁来往里面写数据」。</p>
+
+    <h2>动手挑战</h2>
+
+    <div class="quiz-container">
+      <h4>自检题：在 Spring Security 中，为什么请求结束后必须清除 SecurityContext？</h4>
+      <div class="quiz-option" data-correct="false" onclick="checkAnswer(this)">
+        A. 为了节省内存，避免 SecurityContext 占用过多堆空间
+      </div>
+      <div class="quiz-option" data-correct="true" onclick="checkAnswer(this)">
+        B. 因为 Tomcat 线程是复用的，不清除会导致下一个请求读到上一个请求的用户信息
+      </div>
+      <div class="quiz-option" data-correct="false" onclick="checkAnswer(this)">
+        C. 因为 SecurityContext 是临时对象，JVM 垃圾回收会自动清理
+      </div>
+      <div class="quiz-option" data-correct="false" onclick="checkAnswer(this)">
+        D. 因为 Spring Security 要求每次请求必须重新认证，不允许缓存
+      </div>
+      <div class="quiz-feedback" id="quiz-feedback"></div>
+    </div>
+
+    <div class="callout callout-info">
+      <div class="callout-title">动手任务</div>
+      <p>在你的 security-lab 项目中完成以下练习：</p>
+      <p>1. 创建 SecurityUtils 工具类，封装 getCurrentUsername() 和 hasRole()</p>
+      <p>2. 创建 /api/profile 接口，用 @AuthenticationPrincipal 返回当前用户信息</p>
+      <p>3. 创建 /api/whoami 接口，用 SecurityContextHolder 返回当前用户名</p>
+      <p>4. 思考题：如果我在 Service 层调用 SecurityUtils.getCurrentUsername()，但当前请求没有认证信息（比如 permitAll 的接口），会返回什么？试试看。</p>
+    </div>
+
+    <div class="callout callout-info">
+      <div class="callout-title">推荐阅读</div>
+      <p><a href="https://docs.spring.io/spring-security/reference/servlet/authentication/persistence.html">Spring Security 官方文档 - SecurityContext Persistence</a>，详细解释了 SecurityContext 的持久化策略。另外推荐 <a href="https://www.baeldung.com/spring-security-threadlocal">Baeldung - SecurityContextHolder and ThreadLocal</a>，有异步场景的完整解决方案。</p>
+    </div>
+
+    <div class="followup-reminder">
+      <strong>有疑问？随时追问</strong>
+      比如：「@AuthenticationPrincipal 和 @Principal 有什么区别？」「MODE_INHERITABLETHREADLOCAL 有什么副作用？」「为什么我的 @Async 方法里拿不到用户？」——都可以问我。
+    </div>
+
+    <div class="lesson-footer">
+      <a href="0004-authentication-flow.html" class="prev-lesson">← 上一课：Authentication 认证流程</a>
+      <a href="0006-custom-login-jwt.html" class="next-lesson">下一课：自定义登录接口 + JWT 签发 →</a>
+    </div>
+
+  </div>
+
+  <script>
+    function checkAnswer(el) {
+      const container = el.closest('.quiz-container');
+      const options = container.querySelectorAll('.quiz-option');
+      const feedback = container.querySelector('#quiz-feedback');
+
+      if (container.dataset.answered) return;
+      container.dataset.answered = 'true';
+
+      const isCorrect = el.dataset.correct === 'true';
+
+      options.forEach(opt => {
+        if (opt.dataset.correct === 'true') {
+          opt.classList.add('correct');
+        } else if (opt === el && !isCorrect) {
+          opt.classList.add('wrong');
+        }
+        opt.style.pointerEvents = 'none';
+      });
+
+      feedback.style.display = 'block';
+      if (isCorrect) {
+        feedback.innerHTML = '✅ <strong>正确！</strong>Tomcat 使用线程池，一个线程处理完请求 A 后会被回收去处理请求 B。如果不清除 SecurityContext，请求 B 就能读到请求 A 的用户信息——这是严重的认证泄漏漏洞。SecurityContextPersistenceFilter 负责在请求结束时清除线程上的 SecurityContext。';
+        feedback.style.color = '#065f46';
+      } else {
+        feedback.innerHTML = '❌ <strong>再想想。</strong>正确答案是 B。A 错在主要原因不是内存，而是安全——线程复用会导致认证泄漏；C 错在 SecurityContext 不会被 GC 自动清理，它被 ThreadLocal 强引用；D 错在无状态方案确实每次重新认证，但这不是清除 SecurityContext 的原因，清除是因为线程复用。';
+        feedback.style.color = '#991b1b';
+      }
+    }
+  </script>
+</body>
+</html>

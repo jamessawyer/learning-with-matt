@@ -1,0 +1,707 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>第 8 课 · RBAC 数据库设计</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    .terminal {
+      background: #1e1e2e;
+      color: #cdd6f4;
+      border-radius: 8px;
+      padding: 0;
+      margin: 1.5em 0;
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+      line-height: 1.6;
+      overflow: hidden;
+    }
+    .terminal-header {
+      background: #313244;
+      padding: 0.5rem 1rem;
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+    }
+    .terminal-dot { width: 10px; height: 10px; border-radius: 50%; }
+    .terminal-dot.red { background: #f38ba8; }
+    .terminal-dot.yellow { background: #f9e2af; }
+    .terminal-dot.green { background: #a6e3a1; }
+    .terminal-body { padding: 1rem 1.25rem; overflow-x: auto; }
+    .terminal .prompt { color: #a6e3a1; }
+    .terminal .comment { color: #6c7086; }
+    .terminal .highlight { color: #f9e2af; }
+    .terminal .error { color: #f38ba8; }
+    .terminal .info { color: #89b4fa; }
+
+    .step-number {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 1.6rem; height: 1.6rem;
+      background: var(--color-accent);
+      color: #fff;
+      border-radius: 50%;
+      font-family: var(--font-sans);
+      font-size: 0.8rem;
+      font-weight: 700;
+      margin-right: 0.5rem;
+      flex-shrink: 0;
+    }
+    .step-header {
+      display: flex;
+      align-items: center;
+      margin-top: 1.8em;
+    }
+    .step-header + p { margin-top: 0.5em; }
+
+    /* ER diagram */
+    .er-diagram {
+      margin: 1.5em 0;
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      padding: 1.5rem;
+      background: #fafafa;
+      overflow-x: auto;
+    }
+    .er-table {
+      display: inline-block;
+      vertical-align: top;
+      border: 2px solid var(--color-border);
+      border-radius: 6px;
+      background: #fff;
+      margin: 0.5rem;
+      min-width: 180px;
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+    }
+    .er-table-name {
+      background: var(--color-accent);
+      color: #fff;
+      padding: 0.4rem 0.8rem;
+      font-weight: 700;
+      font-size: 0.82rem;
+      text-align: center;
+    }
+    .er-table-name.entity { background: #0369a1; }
+    .er-table-name.relation { background: #7c3aed; }
+    .er-col {
+      padding: 0.25rem 0.8rem;
+      border-bottom: 1px solid #f1f5f9;
+      display: flex;
+      justify-content: space-between;
+      gap: 1rem;
+    }
+    .er-col:last-child { border-bottom: none; }
+    .er-col .col-name { font-weight: 600; }
+    .er-col .col-type { color: #64748b; }
+    .er-col.pk .col-name { color: #0369a1; }
+    .er-col.fk .col-name { color: #7c3aed; }
+
+    .er-relations {
+      margin-top: 1rem;
+      font-family: var(--font-mono);
+      font-size: 0.8rem;
+      line-height: 1.8;
+      color: #475569;
+    }
+    .er-relations span.rel { color: #7c3aed; font-weight: 600; }
+
+    @media (max-width: 700px) {
+      .er-diagram { flex-direction: column; }
+      .er-table { display: block; margin: 0.5rem 0; }
+    }
+
+    /* Data example */
+    .data-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 1em 0;
+      font-family: var(--font-mono);
+      font-size: 0.8rem;
+    }
+    .data-table th {
+      background: #f1f5f9;
+      padding: 0.5rem 0.8rem;
+      text-align: left;
+      font-weight: 700;
+      border-bottom: 2px solid var(--color-border);
+    }
+    .data-table td {
+      padding: 0.4rem 0.8rem;
+      border-bottom: 1px solid #f1f5f9;
+    }
+    .data-table tr:hover td { background: #f8fafc; }
+
+    .quiz-container {
+      background: #f8fafc;
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      padding: 1.25rem;
+      margin: 1.5em 0;
+    }
+    .quiz-container h4 { font-family: var(--font-sans); margin-top: 0; }
+    .quiz-option {
+      display: block;
+      padding: 0.6rem 1rem;
+      margin: 0.4rem 0;
+      background: #fff;
+      border: 1px solid var(--color-border);
+      border-radius: 6px;
+      cursor: pointer;
+      font-family: var(--font-sans);
+      font-size: 0.9rem;
+      transition: all 0.15s;
+    }
+    .quiz-option:hover { border-color: var(--color-accent); background: var(--color-accent-light); }
+    .quiz-option.correct { background: var(--color-success); border-color: var(--color-success-border); }
+    .quiz-option.wrong { background: #fee2e2; border-color: #ef4444; }
+    .quiz-feedback { margin-top: 0.75rem; font-family: var(--font-sans); font-size: 0.88rem; display: none; }
+  </style>
+</head>
+<body>
+  <div class="prose">
+
+    <div class="lesson-meta">
+      <span class="lesson-number">Lesson 08</span> · RBAC 数据库设计 · 约 30 分钟 · 需动手
+    </div>
+
+    <h1>五张表，撑起整个权限系统</h1>
+
+    <p>前七课我们走完了认证的整条链路：FilterChain 怎么拦截请求、AuthenticationManager 怎么验证身份、JWT 怎么签发和解析。但有一个问题一直被我们搁置——第 4 课的 <code>CustomUserDetailsService</code> 里，权限是硬编码的 <code>"ROLE_USER"</code>。真实系统不可能这样：管理员能删库，编辑只能发文，普通用户只能看。这些不同的权限，需要从数据库里查出来。</p>
+
+    <p>这节课我们设计 RBAC 的数据库模型——五张表，三个实体，两个关系。这是所有企业级权限系统的地基。</p>
+
+    <div class="analogy-box">
+      <p><strong>前端类比：</strong>你做过后台管理系统的权限控制吗？通常有一个 <code>permission.ts</code> 文件，定义了一组路由白名单：admin 能访问 <code>/user/manage</code>，editor 能访问 <code>/article/edit</code>。这些数据在前端是写死的。但在真实项目中，它们存在后端数据库里——管理员在页面上动态配置角色和权限，前端从接口拉取后渲染菜单。RBAC 就是这套机制的后端模型。</p>
+    </div>
+
+    <div class="step-header">
+      <span class="step-number">1</span>
+      <h2 style="margin-top:0; border:none; padding:0;">什么是 RBAC</h2>
+    </div>
+
+    <p>RBAC（Role-Based Access Control，基于角色的访问控制）是目前最主流的权限模型。它的核心思想是：<strong>不直接把权限分配给用户，而是把权限分配给角色，再把角色分配给用户</strong>。用户通过「角色」间接获得权限。</p>
+
+    <p>为什么不直接给用户分配权限？考虑一个场景：公司有 100 个运营人员，都需要「文章管理」权限。如果直接分配，你要操作 100 次。但如果创建一个「运营」角色，把权限分配给角色，再把角色分配给 100 个人——以后权限变了，只改角色就行，100 个人自动生效。</p>
+
+    <p>RBAC 有三个核心实体和两个关系：</p>
+
+    <div class="er-diagram">
+      <div style="display:flex;flex-wrap:wrap;justify-content:center;gap:0;">
+        <div class="er-table">
+          <div class="er-table-name entity">sys_user（用户）</div>
+          <div class="er-col pk"><span class="col-name">id</span><span class="col-type">BIGINT PK</span></div>
+          <div class="er-col"><span class="col-name">username</span><span class="col-type">VARCHAR(50)</span></div>
+          <div class="er-col"><span class="col-name">password</span><span class="col-type">VARCHAR(100)</span></div>
+          <div class="er-col"><span class="col-name">enabled</span><span class="col-type">TINYINT</span></div>
+          <div class="er-col"><span class="col-name">create_time</span><span class="col-type">DATETIME</span></div>
+        </div>
+        <div class="er-table">
+          <div class="er-table-name entity">sys_role（角色）</div>
+          <div class="er-col pk"><span class="col-name">id</span><span class="col-type">BIGINT PK</span></div>
+          <div class="er-col"><span class="col-name">role_code</span><span class="col-type">VARCHAR(50)</span></div>
+          <div class="er-col"><span class="col-name">role_name</span><span class="col-type">VARCHAR(100)</span></div>
+          <div class="er-col"><span class="col-name">description</span><span class="col-type">VARCHAR(255)</span></div>
+        </div>
+        <div class="er-table">
+          <div class="er-table-name entity">sys_permission（权限）</div>
+          <div class="er-col pk"><span class="col-name">id</span><span class="col-type">BIGINT PK</span></div>
+          <div class="er-col"><span class="col-name">perm_code</span><span class="col-type">VARCHAR(100)</span></div>
+          <div class="er-col"><span class="col-name">perm_name</span><span class="col-type">VARCHAR(100)</span></div>
+          <div class="er-col"><span class="col-name">description</span><span class="col-type">VARCHAR(255)</span></div>
+        </div>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;justify-content:center;gap:0;margin-top:0.5rem;">
+        <div class="er-table">
+          <div class="er-table-name relation">sys_user_role（用户-角色关系）</div>
+          <div class="er-col pk"><span class="col-name">id</span><span class="col-type">BIGINT PK</span></div>
+          <div class="er-col fk"><span class="col-name">user_id</span><span class="col-type">BIGINT FK</span></div>
+          <div class="er-col fk"><span class="col-name">role_id</span><span class="col-type">BIGINT FK</span></div>
+        </div>
+        <div class="er-table">
+          <div class="er-table-name relation">sys_role_permission（角色-权限关系）</div>
+          <div class="er-col pk"><span class="col-name">id</span><span class="col-type">BIGINT PK</span></div>
+          <div class="er-col fk"><span class="col-name">role_id</span><span class="col-type">BIGINT FK</span></div>
+          <div class="er-col fk"><span class="col-name">permission_id</span><span class="col-type">BIGINT FK</span></div>
+        </div>
+      </div>
+      <div class="er-relations">
+        <span class="rel">sys_user</span> —— M:N —— <span class="rel">sys_role</span>（通过 sys_user_role 关联）<br>
+        <span class="rel">sys_role</span> —— M:N —— <span class="rel">sys_permission</span>（通过 sys_role_permission 关联）
+      </div>
+      <div class="diagram-caption" style="margin-top:0.8rem;">图 1：RBAC 的三实体两关系。用户和角色是多对多，角色和权限也是多对多。</div>
+    </div>
+
+    <p>注意两个「多对多」：一个用户可以有多个角色（admin 同时也是 editor），一个角色可以有多个权限（editor 能读、写、发布）。多对多关系在数据库中需要一张中间表（关联表）来拆解，这就是 <code>sys_user_role</code> 和 <code>sys_role_permission</code> 的作用。</p>
+
+    <div class="callout callout-tip">
+      <div class="callout-title">为什么是五张表，不是三张？</div>
+      <p>三个实体表（user、role、permission）存的是「数据」，两个关系表（user_role、role_permission）存的是「关系」。这是关系型数据库的标准设计范式。你也可以在 user 表里加一个 <code>role_id</code> 字段，但那就变成了一对多——一个用户只能有一个角色，不够灵活。</p>
+    </div>
+
+    <div class="step-header">
+      <span class="step-number">2</span>
+      <h2 style="margin-top:0; border:none; padding:0;">建表 SQL</h2>
+    </div>
+
+    <p>先看完整的建表语句，然后逐张解释设计考量：</p>
+
+    <pre><code>-- 1. 用户表（第 4 课已建，这里加上 enabled 字段）
+CREATE TABLE sys_user (
+    id          BIGINT AUTO_INCREMENT PRIMARY KEY,
+    username    VARCHAR(50)  NOT NULL UNIQUE,
+    password    VARCHAR(100) NOT NULL,
+    enabled     TINYINT(1)   NOT NULL DEFAULT 1 COMMENT '1=启用, 0=禁用',
+    create_time DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 2. 角色表
+CREATE TABLE sys_role (
+    id          BIGINT AUTO_INCREMENT PRIMARY KEY,
+    role_code   VARCHAR(50)  NOT NULL UNIQUE COMMENT '角色编码，如 ROLE_ADMIN',
+    role_name   VARCHAR(100) NOT NULL COMMENT '角色名称，如 管理员',
+    description VARCHAR(255) DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 3. 权限表
+CREATE TABLE sys_permission (
+    id          BIGINT AUTO_INCREMENT PRIMARY KEY,
+    perm_code   VARCHAR(100) NOT NULL UNIQUE COMMENT '权限编码，如 user:read',
+    perm_name   VARCHAR(100) NOT NULL COMMENT '权限名称，如 查看用户',
+    description VARCHAR(255) DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 4. 用户-角色关系表
+CREATE TABLE sys_user_role (
+    id      BIGINT AUTO_INCREMENT PRIMARY KEY,
+    user_id BIGINT NOT NULL,
+    role_id BIGINT NOT NULL,
+    UNIQUE KEY uk_user_role (user_id, role_id),
+    KEY idx_role_id (role_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 5. 角色-权限关系表
+CREATE TABLE sys_role_permission (
+    id            BIGINT AUTO_INCREMENT PRIMARY KEY,
+    role_id       BIGINT NOT NULL,
+    permission_id BIGINT NOT NULL,
+    UNIQUE KEY uk_role_perm (role_id, permission_id),
+    KEY idx_permission_id (permission_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;</code></pre>
+
+    <p>几个设计细节值得注意：</p>
+
+    <p><strong>role_code 的命名规范。</strong>Spring Security 中角色默认以 <code>ROLE_</code> 为前缀（比如 <code>ROLE_ADMIN</code>）。<code>.hasRole("ADMIN")</code> 底层会自动加上这个前缀去匹配。所以 role_code 存 <code>ROLE_ADMIN</code>，和 Spring Security 的约定保持一致。</p>
+
+    <p><strong>perm_code 的命名规范。</strong>权限编码用 <code>资源:操作</code> 的格式，比如 <code>user:read</code>、<code>user:write</code>、<code>article:delete</code>。这是业界通用约定，便于理解和维护。</p>
+
+    <p><strong>关系表的联合唯一索引。</strong><code>UNIQUE KEY uk_user_role (user_id, role_id)</code> 确保同一个用户不会被重复分配同一个角色。这是数据完整性的重要保障。</p>
+
+    <div class="step-header">
+      <span class="step-number">3</span>
+      <h2 style="margin-top:0; border:none; padding:0;">插入示例数据</h2>
+    </div>
+
+    <p>建好表后，插入一些示例数据，方便后续课程测试：</p>
+
+    <pre><code>-- 用户（密码都是 BCrypt 加密后的 "123456"）
+INSERT INTO sys_user (username, password, enabled) VALUES
+('admin', '$2a$10$N.zmdr9k7uOCQb376NoUnuTJ8iAt6Z5EHsM8lE9lBOsl7iKTVKIUi', 1),
+('editor', '$2a$10$N.zmdr9k7uOCQb376NoUnuTJ8iAt6Z5EHsM8lE9lBOsl7iKTVKIUi', 1),
+('viewer', '$2a$10$N.zmdr9k7uOCQb376NoUnuTJ8iAt6Z5EHsM8lE9lBOsl7iKTVKIUi', 1);
+
+-- 角色
+INSERT INTO sys_role (role_code, role_name, description) VALUES
+('ROLE_ADMIN', '管理员', '拥有所有权限'),
+('ROLE_EDITOR', '编辑', '可以管理文章'),
+('ROLE_VIEWER', '访客', '只能查看');
+
+-- 权限
+INSERT INTO sys_permission (perm_code, perm_name) VALUES
+('user:read',    '查看用户'),
+('user:write',   '管理用户'),
+('article:read', '查看文章'),
+('article:write','编辑文章'),
+('article:delete','删除文章');
+
+-- 用户-角色关系
+INSERT INTO sys_user_role (user_id, role_id) VALUES
+(1, 1),  -- admin → 管理员
+(2, 2),  -- editor → 编辑
+(3, 3);  -- viewer → 访客
+
+-- 角色-权限关系
+INSERT INTO sys_role_permission (role_id, permission_id) VALUES
+-- 管理员：所有权限
+(1, 1), (1, 2), (1, 3), (1, 4), (1, 5),
+-- 编辑：文章相关权限
+(2, 3), (2, 4), (2, 5),
+-- 访客：只能查看
+(3, 1), (3, 3);</code></pre>
+
+    <p>用表格来看最终的权限分配：</p>
+
+    <table class="data-table">
+      <thead>
+        <tr><th>用户</th><th>角色</th><th>权限</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>admin</td><td>管理员</td><td>user:read, user:write, article:read, article:write, article:delete</td></tr>
+        <tr><td>editor</td><td>编辑</td><td>article:read, article:write, article:delete</td></tr>
+        <tr><td>viewer</td><td>访客</td><td>user:read, article:read</td></tr>
+      </tbody>
+    </table>
+
+    <div class="step-header">
+      <span class="step-number">4</span>
+      <h2 style="margin-top:0; border:none; padding:0;">MyBatis-Plus 实体类</h2>
+    </div>
+
+    <p>表建好了，现在用 MyBatis-Plus 把它们映射为 Java 实体。每个实体类对应一张表，字段用注解标注。</p>
+
+    <pre><code>// ===== 实体类 =====
+
+@Data
+@TableName("sys_user")
+public class SysUser {
+    @TableId(type = IdType.AUTO)
+    private Long id;
+    private String username;
+    private String password;
+    private Boolean enabled;
+    private LocalDateTime createTime;
+}
+
+@Data
+@TableName("sys_role")
+public class SysRole {
+    @TableId(type = IdType.AUTO)
+    private Long id;
+    private String roleCode;
+    private String roleName;
+    private String description;
+}
+
+@Data
+@TableName("sys_permission")
+public class SysPermission {
+    @TableId(type = IdType.AUTO)
+    private Long id;
+    private String permCode;
+    private String permName;
+    private String description;
+}
+
+@Data
+@TableName("sys_user_role")
+public class SysUserRole {
+    @TableId(type = IdType.AUTO)
+    private Long id;
+    private Long userId;
+    private Long roleId;
+}
+
+@Data
+@TableName("sys_role_permission")
+public class SysRolePermission {
+    @TableId(type = IdType.AUTO)
+    private Long id;
+    private Long roleId;
+    private Long permissionId;
+}</code></pre>
+
+    <div class="sidenote">
+      <span class="sidenote-label">前端类比</span>
+      实体类 ≈ TypeScript 的 <code>interface</code>。TypeScript 里你写 <code>interface User { id: number; name: string }</code>，Java 里你写 <code>class SysUser { Long id; String username; }</code>。区别是 Java 的实体类还带了数据库映射信息（<code>@TableName</code>），ORM 框架靠它生成 SQL。
+    </div>
+
+    <div class="step-header">
+      <span class="step-number">5</span>
+      <h2 style="margin-top:0; border:none; padding:0;">Mapper 接口</h2>
+    </div>
+
+    <p>MyBatis-Plus 的 Mapper 只需要继承 <code>BaseMapper&lt;T&gt;</code>，就自动拥有了 CRUD 能力。但 RBAC 的核心查询——「根据用户 ID 查角色」和「根据角色 ID 查权限」——涉及多表关联，需要写自定义 SQL。</p>
+
+    <pre><code>// ===== Mapper 接口 =====
+
+@Mapper
+public interface SysUserMapper extends BaseMapper&lt;SysUser&gt; {
+    // 基础 CRUD 已自动继承
+    // 自定义：根据用户名查用户（第 4 课已有）
+}
+
+@Mapper
+public interface SysRoleMapper extends BaseMapper&lt;SysRole&gt; {
+    // 自定义：根据用户 ID 查询该用户的所有角色
+    @Select("SELECT r.role_code FROM sys_role r " +
+            "INNER JOIN sys_user_role ur ON r.id = ur.role_id " +
+            "WHERE ur.user_id = #{userId}")
+    List&lt;String&gt; selectRoleCodesByUserId(@Param("userId") Long userId);
+}
+
+@Mapper
+public interface SysPermissionMapper extends BaseMapper&lt;SysPermission&gt; {
+    // 自定义：根据用户 ID 查询该用户的所有权限（通过角色间接获得）
+    @Select("SELECT DISTINCT p.perm_code FROM sys_permission p " +
+            "INNER JOIN sys_role_permission rp ON p.id = rp.permission_id " +
+            "INNER JOIN sys_user_role ur ON rp.role_id = ur.role_id " +
+            "WHERE ur.user_id = #{userId}")
+    List&lt;String&gt; selectPermCodesByUserId(@Param("userId") Long userId);
+}</code></pre>
+
+    <p>这两个 SQL 是 RBAC 的核心查询。让我们看第二个——根据用户 ID 查权限：</p>
+
+    <div class="diagram">
+      <div style="font-family:var(--font-mono);font-size:0.78rem;line-height:1.7;text-align:left;white-space:pre;display:inline-block;background:#fafafa;padding:1.25rem 1.5rem;border-radius:6px;border:1px solid var(--color-border);overflow-x:auto;">查询：userId = 1 (admin) 有哪些权限？
+
+<span style="color:#7c3aed;font-weight:700;">sys_user_role</span>                 <span style="color:#7c3aed;font-weight:700;">sys_role_permission</span>           <span style="color:#0369a1;font-weight:700;">sys_permission</span>
+┌─────────┬─────────┐         ┌─────────┬──────────────┐       ┌────┬───────────────┐
+│ user_id │ role_id │         │ role_id │ permission_id│       │ id │ perm_code     │
+├─────────┼─────────┤         ├─────────┼──────────────┤       ├────┼───────────────┤
+│ <span style="color:#0369a1;font-weight:700;">1</span>       │ <span style="color:#d97706;font-weight:700;">1</span>       │ ──→ ── │ <span style="color:#d97706;font-weight:700;">1</span>       │ 1            │ ──→ ──│ 1  │ user:read     │
+│ 2       │ 2       │         │ 1       │ <span style="color:#065f46;font-weight:700;">2</span>            │       │ <span style="color:#065f46;font-weight:700;">2</span>  │ <span style="color:#065f46;font-weight:700;">user:write</span>    │
+│ 3       │ 3       │         │ 1       │ <span style="color:#065f46;font-weight:700;">3</span>            │       │ <span style="color:#065f46;font-weight:700;">3</span>  │ <span style="color:#065f46;font-weight:700;">article:read</span>  │
+└─────────┴─────────┘         │ 1       │ <span style="color:#065f46;font-weight:700;">4</span>            │       │ <span style="color:#065f46;font-weight:700;">4</span>  │ <span style="color:#065f46;font-weight:700;">article:write</span> │
+                              │ 1       │ <span style="color:#065f46;font-weight:700;">5</span>            │       │ <span style="color:#065f46;font-weight:700;">5</span>  │ <span style="color:#065f46;font-weight:700;">article:delete</span>│
+                              └─────────┴──────────────┘       └────┴───────────────┘
+
+结果：[user:read, user:write, article:read, article:write, article:delete]</div>
+      <div class="diagram-caption">图 2：三表关联查询。从 sys_user_role 找到用户的角色 ID，再从 sys_role_permission 找到角色的权限 ID，最后从 sys_permission 拿到权限编码。</div>
+    </div>
+
+    <div class="step-header">
+      <span class="step-number">6</span>
+      <h2 style="margin-top:0; border:none; padding:0;">改造 UserDetailsService：从 RBAC 加载权限</h2>
+    </div>
+
+    <p>现在回到第 4 课的 <code>CustomUserDetailsService</code>。当时权限是硬编码的：</p>
+
+    <pre><code>// 第 4 课的写法（硬编码）
+return User.builder()
+    .username(sysUser.getUsername())
+    .password(sysUser.getPassword())
+    .authorities("ROLE_USER")  // ← 写死了
+    .build();</code></pre>
+
+    <p>现在有了 RBAC 数据库模型，我们要从数据库里查出这个用户的所有角色和权限，一起放进 authorities 里：</p>
+
+    <pre><code>@Service
+public class CustomUserDetailsService implements UserDetailsService {
+
+    @Autowired
+    private SysUserMapper userMapper;
+
+    @Autowired
+    private SysRoleMapper roleMapper;
+
+    @Autowired
+    private SysPermissionMapper permissionMapper;
+
+    @Override
+    public UserDetails loadUserByUsername(String username)
+            throws UsernameNotFoundException {
+
+        // 1. 查用户
+        SysUser sysUser = userMapper.selectOne(
+            new LambdaQueryWrapper&lt;SysUser&gt;()
+                .eq(SysUser::getUsername, username)
+        );
+        if (sysUser == null) {
+            throw new UsernameNotFoundException("用户不存在: " + username);
+        }
+
+        // 2. 查该用户的所有角色编码（如 ROLE_ADMIN, ROLE_EDITOR）
+        List&lt;String&gt; roleCodes = roleMapper.selectRoleCodesByUserId(sysUser.getId());
+
+        // 3. 查该用户的所有权限编码（如 user:read, article:write）
+        List&lt;String&gt; permCodes = permissionMapper.selectPermCodesByUserId(sysUser.getId());
+
+        // 4. 合并为 authorities 列表
+        List&lt;GrantedAuthority&gt; authorities = new ArrayList&lt;&gt;();
+        roleCodes.forEach(code -&gt;
+            authorities.add(new SimpleGrantedAuthority(code)));
+        permCodes.forEach(code -&gt;
+            authorities.add(new SimpleGrantedAuthority(code)));
+
+        return User.builder()
+            .username(sysUser.getUsername())
+            .password(sysUser.getPassword())
+            .disabled(!sysUser.getEnabled())
+            .authorities(authorities)
+            .build();
+    }
+}</code></pre>
+
+    <p>现在以 admin 用户登录为例，<code>loadUserByUsername("admin")</code> 返回的 UserDetails 包含的 authorities 是：</p>
+
+    <pre><code>[ROLE_ADMIN, user:read, user:write, article:read, article:write, article:delete]</code></pre>
+
+    <p>角色和权限混在一起，但 Spring Security 能区分它们——以 <code>ROLE_</code> 开头的是角色，其他的是权限。后续 <code>.hasRole("ADMIN")</code> 匹配角色，<code>.hasAuthority("user:read")</code> 匹配权限。</p>
+
+    <div class="callout callout-warning">
+      <div class="callout-title">角色 vs 权限：Spring Security 的区分方式</div>
+      <p>Spring Security 内部并不严格区分角色和权限——它们都是 <code>GrantedAuthority</code>。区分方式是约定：<code>hasRole("ADMIN")</code> 底层会自动加上 <code>ROLE_</code> 前缀，去匹配 <code>ROLE_ADMIN</code>。而 <code>hasAuthority("user:read")</code> 则精确匹配字符串。这就是为什么 role_code 必须以 <code>ROLE_</code> 开头。</p>
+    </div>
+
+    <div class="step-header">
+      <span class="step-number">7</span>
+      <h2 style="margin-top:0; border:none; padding:0;">验证：不同用户拿到不同权限</h2>
+    </div>
+
+    <p>写一个简单的接口来验证权限加载是否正确：</p>
+
+    <pre><code>@RestController
+@RequestMapping("/api")
+public class DebugController {
+
+    @GetMapping("/my-authorities")
+    public Map&lt;String, Object&gt; myAuthorities(
+            @AuthenticationPrincipal UserDetails user) {
+
+        List&lt;String&gt; roles = user.getAuthorities().stream()
+            .map(GrantedAuthority::getAuthority)
+            .filter(a -&gt; a.startsWith("ROLE_"))
+            .toList();
+
+        List&lt;String&gt; perms = user.getAuthorities().stream()
+            .map(GrantedAuthority::getAuthority)
+            .filter(a -&gt; !a.startsWith("ROLE_"))
+            .toList();
+
+        return Map.of(
+            "username", user.getUsername(),
+            "roles", roles,
+            "permissions", perms
+        );
+    }
+}</code></pre>
+
+    <div class="terminal">
+      <div class="terminal-header">
+        <span class="terminal-dot red"></span>
+        <span class="terminal-dot yellow"></span>
+        <span class="terminal-dot green"></span>
+      </div>
+      <div class="terminal-body">
+<span class="comment"># 用 admin 登录</span>
+<span class="prompt">$</span> TOKEN=$(curl -s -X POST http://localhost:8080/api/login \
+    -H "Content-Type: application/json" \
+    -d '{"username":"admin","password":"123456"}' | jq -r '.token')
+
+<span class="prompt">$</span> curl -s http://localhost:8080/api/my-authorities \
+    -H "Authorization: Bearer $TOKEN" | jq
+
+<span class="info">{
+  "username": "admin",
+  "roles": ["ROLE_ADMIN"],
+  "permissions": ["user:read", "user:write", "article:read", "article:write", "article:delete"]
+}</span>
+
+<span class="comment"># 用 editor 登录</span>
+<span class="prompt">$</span> TOKEN=$(curl -s -X POST http://localhost:8080/api/login \
+    -H "Content-Type: application/json" \
+    -d '{"username":"editor","password":"123456"}' | jq -r '.token')
+
+<span class="prompt">$</span> curl -s http://localhost:8080/api/my-authorities \
+    -H "Authorization: Bearer $TOKEN" | jq
+
+<span class="highlight">{
+  "username": "editor",
+  "roles": ["ROLE_EDITOR"],
+  "permissions": ["article:read", "article:write", "article:delete"]
+}</span>
+      </div>
+    </div>
+
+    <p>不同用户拿到了不同的角色和权限——RBAC 模型生效了。</p>
+
+    <h2>核心收获</h2>
+
+    <p>这节课设计了 RBAC 权限系统的数据库层。核心是三实体两关系：用户、角色、权限三个实体表，用户-角色和角色-权限两个关系表。用户通过角色间接获得权限，权限变更时只需修改角色，所有关联用户自动生效。</p>
+
+    <p>更重要的是，我们改造了 <code>CustomUserDetailsService</code>——从硬编码权限变为从数据库动态加载。这意味着 JWT Filter 每次请求调用 <code>UserDetailsService</code> 时，都能拿到最新的角色和权限。管理员刚刚修改了某个角色的权限，下一次请求就会生效。</p>
+
+    <p>数据库模型是地基，接下来两课要在它上面建楼：第 9 课用 <code>.hasRole()</code> 和 <code>.hasAuthority()</code> 做 URL 级鉴权，第 10 课用 <code>@PreAuthorize</code> 做更精细的方法级鉴权。</p>
+
+    <h2>动手挑战</h2>
+
+    <div class="quiz-container">
+      <h4>自检题：在 RBAC 模型中，为什么需要关系表（sys_user_role、sys_role_permission）？</h4>
+      <div class="quiz-option" data-correct="false" onclick="checkAnswer(this)">
+        A. 因为单表存储性能更好，分表后查询更快
+      </div>
+      <div class="quiz-option" data-correct="false" onclick="checkAnswer(this)">
+        B. 因为 Spring Security 要求必须有这两张表
+      </div>
+      <div class="quiz-option" data-correct="true" onclick="checkAnswer(this)">
+        C. 因为用户和角色、角色和权限都是多对多关系，需要中间表拆解
+      </div>
+      <div class="quiz-option" data-correct="false" onclick="checkAnswer(this)">
+        D. 因为一个用户只能有一个角色，关系表可以方便地扩展
+      </div>
+      <div class="quiz-feedback" id="quiz-feedback"></div>
+    </div>
+
+    <div class="callout callout-info">
+      <div class="callout-title">动手任务</div>
+      <p>在你的 security-lab 项目中完成以下练习：</p>
+      <p>1. 执行建表 SQL，创建五张表</p>
+      <p>2. 插入示例数据（三个用户、三个角色、五个权限）</p>
+      <p>3. 创建五个实体类和三个 Mapper 接口</p>
+      <p>4. 改造 <code>CustomUserDetailsService</code>，从数据库加载角色和权限</p>
+      <p>5. 创建 <code>/api/my-authorities</code> 调试接口</p>
+      <p>6. 用不同用户登录，验证返回的权限列表是否正确</p>
+      <p>7. 思考题：如果在 sys_user_role 表中给 editor 额外加上 ROLE_ADMIN 角色，重新登录后 <code>/api/my-authorities</code> 会返回什么？</p>
+    </div>
+
+    <div class="callout callout-info">
+      <div class="callout-title">推荐阅读</div>
+      <p><a href="https://docs.spring.io/spring-security/reference/servlet/authorization/architecture.html">Spring Security 官方文档 - Authorization Architecture</a>，理解 <code>GrantedAuthority</code> 的设计。另外推荐搜索「RBAC 模型」了解这个经典权限模型的变体（RBAC0 ~ RBAC3）。</p>
+    </div>
+
+    <div class="followup-reminder">
+      <strong>有疑问？随时追问</strong>
+      比如：「为什么不用 RBAC 的层级角色（子角色继承父角色）？」「perm_code 的命名有最佳实践吗？」「如果用户量很大，每次请求都三表联查性能怎么办？」——都可以问我。
+    </div>
+
+    <div class="lesson-footer">
+      <a href="0007-jwt-filter.html" class="prev-lesson">← 上一课：JWT 认证 Filter</a>
+      <a href="0009-authorization.html" class="next-lesson">下一课：Authorization 授权机制 →</a>
+    </div>
+
+  </div>
+
+  <script>
+    function checkAnswer(el) {
+      const container = el.closest('.quiz-container');
+      const options = container.querySelectorAll('.quiz-option');
+      const feedback = container.querySelector('#quiz-feedback');
+
+      if (container.dataset.answered) return;
+      container.dataset.answered = 'true';
+
+      const isCorrect = el.dataset.correct === 'true';
+
+      options.forEach(opt => {
+        if (opt.dataset.correct === 'true') {
+          opt.classList.add('correct');
+        } else if (opt === el && !isCorrect) {
+          opt.classList.add('wrong');
+        }
+        opt.style.pointerEvents = 'none';
+      });
+
+      feedback.style.display = 'block';
+      if (isCorrect) {
+        feedback.innerHTML = '✅ <strong>正确！</strong>用户和角色是多对多（一个用户可以有多个角色），角色和权限也是多对多（一个角色可以有多个权限）。关系型数据库无法直接表达多对多，必须通过中间表拆解为两个一对多。这就是 sys_user_role 和 sys_role_permission 存在的原因。';
+        feedback.style.color = '#065f46';
+      } else {
+        feedback.innerHTML = '❌ <strong>再想想。</strong>正确答案是 C。A 错在分表不是为了性能，而是数据模型的需要；B 错在 Spring Security 不关心你的表结构，它只关心 UserDetailsService 返回的 authorities；D 错在 RBAC 的核心就是一个用户可以有多个角色。';
+        feedback.style.color = '#991b1b';
+      }
+    }
+  </script>
+</body>
+</html>

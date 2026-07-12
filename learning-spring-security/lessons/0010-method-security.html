@@ -1,0 +1,566 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>第 10 课 · 方法级鉴权 @PreAuthorize</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    .terminal {
+      background: #1e1e2e;
+      color: #cdd6f4;
+      border-radius: 8px;
+      padding: 0;
+      margin: 1.5em 0;
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+      line-height: 1.6;
+      overflow: hidden;
+    }
+    .terminal-header {
+      background: #313244;
+      padding: 0.5rem 1rem;
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+    }
+    .terminal-dot { width: 10px; height: 10px; border-radius: 50%; }
+    .terminal-dot.red { background: #f38ba8; }
+    .terminal-dot.yellow { background: #f9e2af; }
+    .terminal-dot.green { background: #a6e3a1; }
+    .terminal-body { padding: 1rem 1.25rem; overflow-x: auto; }
+    .terminal .prompt { color: #a6e3a1; }
+    .terminal .comment { color: #6c7086; }
+    .terminal .highlight { color: #f9e2af; }
+    .terminal .error { color: #f38ba8; }
+    .terminal .info { color: #89b4fa; }
+
+    .step-number {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 1.6rem; height: 1.6rem;
+      background: var(--color-accent);
+      color: #fff;
+      border-radius: 50%;
+      font-family: var(--font-sans);
+      font-size: 0.8rem;
+      font-weight: 700;
+      margin-right: 0.5rem;
+      flex-shrink: 0;
+    }
+    .step-header {
+      display: flex;
+      align-items: center;
+      margin-top: 1.8em;
+    }
+    .step-header + p { margin-top: 0.5em; }
+
+    /* Comparison table */
+    .compare-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 1.5em 0;
+      font-size: 0.88rem;
+    }
+    .compare-table th {
+      background: #f1f5f9;
+      padding: 0.6rem 1rem;
+      text-align: left;
+      font-weight: 700;
+      border-bottom: 2px solid var(--color-border);
+      font-size: 0.82rem;
+    }
+    .compare-table td {
+      padding: 0.5rem 1rem;
+      border-bottom: 1px solid #f1f5f9;
+      vertical-align: top;
+    }
+    .compare-table td:first-child {
+      font-weight: 600;
+      width: 120px;
+    }
+    .compare-table tr:hover td { background: #f8fafc; }
+
+    /* SpEL reference */
+    .spel-ref {
+      margin: 1.5em 0;
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .spel-ref-header {
+      background: #1e1e2e;
+      color: #cdd6f4;
+      padding: 0.5rem 1rem;
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+      font-weight: 700;
+    }
+    .spel-ref-body {
+      padding: 0;
+    }
+    .spel-item {
+      padding: 0.6rem 1rem;
+      border-bottom: 1px solid #f1f5f9;
+      font-size: 0.88rem;
+    }
+    .spel-item:last-child { border-bottom: none; }
+    .spel-code {
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+      color: #0369a1;
+      background: #f0f9ff;
+      padding: 0.15rem 0.4rem;
+      border-radius: 3px;
+    }
+    .spel-desc {
+      color: #475569;
+      margin-top: 0.2rem;
+      font-size: 0.84rem;
+    }
+
+    .quiz-container {
+      background: #f8fafc;
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      padding: 1.25rem;
+      margin: 1.5em 0;
+    }
+    .quiz-container h4 { font-family: var(--font-sans); margin-top: 0; }
+    .quiz-option {
+      display: block;
+      padding: 0.6rem 1rem;
+      margin: 0.4rem 0;
+      background: #fff;
+      border: 1px solid var(--color-border);
+      border-radius: 6px;
+      cursor: pointer;
+      font-family: var(--font-sans);
+      font-size: 0.9rem;
+      transition: all 0.15s;
+    }
+    .quiz-option:hover { border-color: var(--color-accent); background: var(--color-accent-light); }
+    .quiz-option.correct { background: var(--color-success); border-color: var(--color-success-border); }
+    .quiz-option.wrong { background: #fee2e2; border-color: #ef4444; }
+    .quiz-feedback { margin-top: 0.75rem; font-family: var(--font-sans); font-size: 0.88rem; display: none; }
+  </style>
+</head>
+<body>
+  <div class="prose">
+
+    <div class="lesson-meta">
+      <span class="lesson-number">Lesson 10</span> · 方法级鉴权 @PreAuthorize · 约 30 分钟 · 需动手
+    </div>
+
+    <h1>把权限规则写在方法上</h1>
+
+    <p>上节课我们用 <code>authorizeHttpRequests()</code> 做了 URL 级鉴权。它能解决「谁能访问哪类接口」的问题，但遇到更细粒度的需求就力不从心了——比如「用户只能编辑自己创建的文章」。URL 都是 <code>/api/articles/{id}</code>，在 URL 层面无法区分「自己的文章」和「别人的文章」。</p>
+
+    <p>这节课我们学习 <code>@PreAuthorize</code>——直接在 Controller 方法上标注权限要求，用 SpEL 表达式写出复杂的鉴权逻辑。</p>
+
+    <div class="analogy-box">
+      <p><strong>前端类比：</strong>你写过权限指令吗？比如 Vue 里的 <code>v-if="hasPermission('article:write')"</code> 或 <code>v-if="article.authorId === currentUser.id"</code>。权限检查直接写在组件上，跟着业务逻辑走，而不是集中在一个路由配置文件里。<code>@PreAuthorize</code> 做的是同样的事——权限声明贴在方法上，和方法的业务逻辑在一起。</p>
+    </div>
+
+    <div class="step-header">
+      <span class="step-number">1</span>
+      <h2 style="margin-top:0; border:none; padding:0;">开启方法级鉴权</h2>
+    </div>
+
+    <p>Spring Security 的方法级鉴权默认关闭，需要手动开启。在配置类上加一个注解即可：</p>
+
+    <pre><code>@Configuration
+@EnableWebSecurity
+@EnableMethodSecurity  // ← 加上这个注解
+public class SecurityConfig {
+    // ...
+}</code></pre>
+
+    <p><code>@EnableMethodSecurity</code> 是 Spring Security 6 的统一注解，替代了旧版的 <code>@EnableGlobalMethodSecurity</code>。它同时开启了 <code>@PreAuthorize</code>、<code>@PostAuthorize</code>、<code>@Secured</code> 三组注解的支持。</p>
+
+    <div class="callout callout-tip">
+      <div class="callout-title">底层原理</div>
+      <p><code>@EnableMethodSecurity</code> 注册了一个 AOP 拦截器（<code>MethodSecurityInterceptor</code>）。每次调用被 <code>@PreAuthorize</code> 标注的方法时，拦截器先执行 SpEL 表达式做权限检查，通过后才执行方法体。如果权限不足，抛出 <code>AccessDeniedException</code>。</p>
+    </div>
+
+    <div class="step-header">
+      <span class="step-number">2</span>
+      <h2 style="margin-top:0; border:none; padding:0;">@PreAuthorize 基础用法</h2>
+    </div>
+
+    <p>最简单的用法：在 Controller 方法上加一个注解，声明这个方法需要什么权限。</p>
+
+    <pre><code>@RestController
+@RequestMapping("/api/articles")
+public class ArticleController {
+
+    @GetMapping
+    @PreAuthorize("hasAuthority('article:read')")
+    public List&lt;Article&gt; list() {
+        return articleService.list();
+    }
+
+    @PostMapping
+    @PreAuthorize("hasAuthority('article:write')")
+    public Article create(@RequestBody Article article) {
+        return articleService.save(article);
+    }
+
+    @DeleteMapping("/{id}")
+    @PreAuthorize("hasAuthority('article:delete')")
+    public void delete(@PathVariable Long id) {
+        articleService.removeById(id);
+    }
+}</code></pre>
+
+    <p>这和上节课的 URL 鉴权效果一样，但权限声明直接贴在方法上。好处是：打开 <code>ArticleController</code>，一眼就能看到每个方法需要什么权限，不用去 SecurityConfig 里翻规则。</p>
+
+    <div class="step-header">
+      <span class="step-number">3</span>
+      <h2 style="margin-top:0; border:none; padding:0;">SpEL 表达式：权限逻辑可以很复杂</h2>
+    </div>
+
+    <p><code>@PreAuthorize</code> 的值是一个 SpEL（Spring Expression Language）表达式。SpEL 是 Spring 的表达式引擎，可以在运行时求值。在安全注解中，SpEL 可以访问当前用户信息和方法参数。</p>
+
+    <p>先看几个内置变量：</p>
+
+    <div class="spel-ref">
+      <div class="spel-ref-header">SpEL 安全表达式常用变量</div>
+      <div class="spel-ref-body">
+        <div class="spel-item">
+          <span class="spel-code">authentication</span>
+          <div class="spel-desc">当前请求的 Authentication 对象。可以访问 .principal、.authorities 等属性。</div>
+        </div>
+        <div class="spel-item">
+          <span class="spel-code">principal</span>
+          <div class="spel-desc">Authentication.principal 的快捷方式，即当前用户的 UserDetails 对象。</div>
+        </div>
+        <div class="spel-item">
+          <span class="spel-code">#参数名</span>
+          <div class="spel-desc">方法的参数。如方法签名是 <code>update(Long id, ...)</code>，可以用 <code>#id</code> 访问。</div>
+        </div>
+        <div class="spel-item">
+          <span class="spel-code">hasRole('xxx')</span>
+          <div class="spel-desc">检查是否有某角色（自动加 ROLE_ 前缀）。</div>
+        </div>
+        <div class="spel-item">
+          <span class="spel-code">hasAuthority('xxx')</span>
+          <div class="spel-desc">检查是否有某权限。</div>
+        </div>
+        <div class="spel-item">
+          <span class="spel-code">hasAnyRole('A', 'B')</span>
+          <div class="spel-desc">检查是否有其中任一角色。</div>
+        </div>
+        <div class="spel-item">
+          <span class="spel-code">permitAll</span>
+          <div class="spel-desc">无条件放行（等同于 permitAll()）。</div>
+        </div>
+        <div class="spel-item">
+          <span class="spel-code">denyAll</span>
+          <div class="spel-desc">无条件拒绝。</div>
+        </div>
+      </div>
+    </div>
+
+    <p>有了这些变量，就可以写出复杂的鉴权逻辑了。让我们解决上节课留下的问题：「用户只能编辑自己创建的文章」。</p>
+
+    <div class="step-header">
+      <span class="step-number">4</span>
+      <h2 style="margin-top:0; border:none; padding:0;">数据级权限：只能操作自己的数据</h2>
+    </div>
+
+    <p>这是 URL 鉴权做不到的事。假设 Article 实体有一个 <code>authorId</code> 字段，表示文章作者。需求是：管理员可以编辑任何文章，普通用户只能编辑自己写的。</p>
+
+    <pre><code>@PutMapping("/{id}")
+@PreAuthorize(
+    "hasRole('ADMIN') or @articleService.getById(#id).authorId == authentication.principal.id"
+)
+public Article update(@PathVariable Long id, @RequestBody Article article) {
+    return articleService.updateById(id, article);
+}</code></pre>
+
+    <p>拆解这个表达式：</p>
+
+    <pre><code>hasRole('ADMIN')                                    // 条件 A：是管理员
+or                                                    // 或者
+@articleService.getById(#id).authorId                 // 从数据库查出文章，取作者 ID
+==                                                    // 等于
+authentication.principal.id                           // 当前登录用户的 ID</code></pre>
+
+    <p>翻译成人话：「如果你是管理员，或者这篇文章是你写的，就放行。」</p>
+
+    <p>这里用到了 <code>@beanName.method()</code> 语法来调用 Spring Bean 的方法。<code>@articleService</code> 引用的是 Spring 容器中的 <code>articleService</code> Bean。这意味着你可以在 SpEL 中调用任何 Service 方法来获取业务数据做判断。</p>
+
+    <div class="callout callout-warning">
+      <div class="callout-title">性能注意</div>
+      <p>上面的写法每次请求都会调用 <code>articleService.getById(#id)</code> 查一次数据库，然后 Controller 里又会再查一次。这是两次查询。优化方案：把查询结果缓存到方法参数中，或者在 Service 层做权限检查而不是 Controller 层。但对于大多数场景，这点性能开销可以接受。</p>
+    </div>
+
+    <div class="step-header">
+      <span class="step-number">5</span>
+      <h2 style="margin-top:0; border:none; padding:0;">更多实战场景</h2>
+    </div>
+
+    <p>让我们看几个常见的鉴权场景和对应的 <code>@PreAuthorize</code> 写法：</p>
+
+    <p><strong>场景 1：管理员或编辑可以操作</strong></p>
+    <pre><code>@PreAuthorize("hasAnyRole('ADMIN', 'EDITOR')")
+public List&lt;Article&gt; listArticles() { ... }</code></pre>
+
+    <p><strong>场景 2：用户只能查看自己的信息</strong></p>
+    <pre><code>@GetMapping("/{username}")
+@PreAuthorize("#username == authentication.name or hasRole('ADMIN')")
+public User getUser(@PathVariable String username) { ... }</code></pre>
+
+    <p>这个表达式的意思是：如果请求的用户名等于当前登录用户名，或者当前用户是管理员，就放行。<code>authentication.name</code> 返回的是用户名（String），和路径参数 <code>#username</code> 直接比较。</p>
+
+    <p><strong>场景 3：需要多个权限中的任一个</strong></p>
+    <pre><code>@PreAuthorize("hasAuthority('article:write') or hasAuthority('article:delete')")
+public void moderate(@PathVariable Long id) { ... }</code></pre>
+
+    <p><strong>场景 4：自定义权限检查方法</strong></p>
+
+    <p>当 SpEL 表达式太复杂时，可以把逻辑抽到一个 Service 方法里：</p>
+
+    <pre><code>// 自定义权限检查 Service
+@Service("perm")  // Bean 名称为 perm，SpEL 中用 @perm 引用
+public class PermissionService {
+
+    @Autowired
+    private ArticleService articleService;
+
+    // 检查当前用户是否可以编辑这篇文章
+    public boolean canEdit(Long articleId) {
+        // 从 SecurityContext 获取当前用户
+        String username = SecurityContextHolder.getContext()
+            .getAuthentication().getName();
+        Article article = articleService.getById(articleId);
+        // 管理员可以编辑，作者也可以编辑
+        return hasRole("ADMIN") || article.getAuthorName().equals(username);
+    }
+}
+
+// Controller 中使用
+@PutMapping("/{id}")
+@PreAuthorize("@perm.canEdit(#id)")
+public Article update(@PathVariable Long id, @RequestBody Article article) {
+    return articleService.updateById(id, article);
+}</code></pre>
+
+    <p>这样 Controller 上的注解保持简洁，复杂的鉴权逻辑集中在 <code>PermissionService</code> 里，方便测试和维护。</p>
+
+    <div class="step-header">
+      <span class="step-number">6</span>
+      <h2 style="margin-top:0; border:none; padding:0;">@PreAuthorize vs URL 鉴权：怎么选？</h2>
+    </div>
+
+    <table class="compare-table">
+      <thead>
+        <tr><th>维度</th><th>URL 鉴权 (authorizeHttpRequests)</th><th>方法鉴权 (@PreAuthorize)</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>声明位置</td>
+          <td>SecurityConfig 集中声明</td>
+          <td>Controller 方法上分散声明</td>
+        </tr>
+        <tr>
+          <td>粒度</td>
+          <td>URL 路径 + HTTP 方法</td>
+          <td>可以访问方法参数，做到数据级</td>
+        </tr>
+        <tr>
+          <td>复杂度</td>
+          <td>简单的角色/权限匹配</td>
+          <td>支持 SpEL，可以写复杂逻辑</td>
+        </tr>
+        <tr>
+          <td>可维护性</td>
+          <td>规则多时集中在一个文件，难维护</td>
+          <td>权限跟着方法走，一目了然</td>
+        </tr>
+        <tr>
+          <td>安全性</td>
+          <td>更底层，即使 Controller 忘了加注解也有保护</td>
+          <td>依赖开发者记得加注解，遗漏 = 漏洞</td>
+        </tr>
+        <tr>
+          <td>适用场景</td>
+          <td>粗粒度的接口保护（公开/登录/角色）</td>
+          <td>细粒度的业务权限（数据归属/复杂条件）</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>最佳实践是<strong>两者结合</strong>：用 URL 鉴权做粗粒度的兜底（公开接口、需要登录的接口），用 <code>@PreAuthorize</code> 做细粒度的业务权限。URL 鉴权是「大门」，方法鉴权是「房间里的锁」。</p>
+
+    <div class="callout callout-warning">
+      <div class="callout-title">安全兜底原则</div>
+      <p>永远不要完全依赖方法级鉴权作为唯一的安全层。如果某个 Controller 方法忘了加 <code>@PreAuthorize</code>，它就变成了公开接口。URL 鉴权中的 <code>anyRequest().authenticated()</code> 是必要的安全兜底——确保即使忘了加注解，至少也需要登录。</p>
+    </div>
+
+    <div class="step-header">
+      <span class="step-number">7</span>
+      <h2 style="margin-top:0; border:none; padding:0;">@PostAuthorize：方法执行后的检查</h2>
+    </div>
+
+    <p>除了 <code>@PreAuthorize</code>（方法执行前检查），Spring Security 还提供了 <code>@PostAuthorize</code>——在方法执行<strong>之后</strong>检查权限。它的典型场景是：需要用到方法的返回值来做权限判断。</p>
+
+    <pre><code>@GetMapping("/{id}")
+@PostAuthorize("returnObject.authorId == authentication.principal.id or hasRole('ADMIN')")
+public Article getArticle(@PathVariable Long id) {
+    return articleService.getById(id);
+}</code></pre>
+
+    <p>这个例子的含义是：查询文章后，检查返回的文章是否属于当前用户（或用户是管理员）。如果不满足，即使方法已经执行了，也会抛出 <code>AccessDeniedException</code>，响应不会返回给客户端。</p>
+
+    <p><code>@PostAuthorize</code> 中可以用 <code>returnObject</code> 引用方法的返回值。但它有一个明显的缺点：方法已经执行了（比如已经查了数据库），即使最终权限不足，数据库操作已经发生了。所以 <code>@PostAuthorize</code> 用得比 <code>@PreAuthorize</code> 少得多。</p>
+
+    <div class="step-header">
+      <span class="step-number">8</span>
+      <h2 style="margin-top:0; border:none; padding:0;">端到端测试</h2>
+    </div>
+
+    <p>让我们验证方法级鉴权是否生效。关键场景：editor 只能编辑自己的文章，不能编辑 admin 的。</p>
+
+    <div class="terminal">
+      <div class="terminal-header">
+        <span class="terminal-dot red"></span>
+        <span class="terminal-dot yellow"></span>
+        <span class="terminal-dot green"></span>
+      </div>
+      <div class="terminal-body">
+<span class="comment"># 假设文章 #1 的作者是 admin，文章 #2 的作者是 editor</span>
+
+<span class="comment"># editor 尝试编辑自己的文章 #2</span>
+<span class="prompt">$</span> EDITOR_TOKEN=$(curl -s -X POST http://localhost:8080/api/login \
+    -H "Content-Type: application/json" \
+    -d '{"username":"editor","password":"123456"}' | jq -r '.token')
+
+<span class="prompt">$</span> curl -s -X PUT http://localhost:8080/api/articles/2 \
+    -H "Authorization: Bearer $EDITOR_TOKEN" \
+    -H "Content-Type: application/json" \
+    -d '{"title":"更新后的标题"}'
+
+<span class="info">{"id":2,"title":"更新后的标题","authorName":"editor"}</span>
+<span class="comment"># editor 是文章 #2 的作者 → 200 ✓</span>
+
+<span class="comment"># editor 尝试编辑 admin 的文章 #1</span>
+<span class="prompt">$</span> curl -s -X PUT http://localhost:8080/api/articles/1 \
+    -H "Authorization: Bearer $EDITOR_TOKEN" \
+    -H "Content-Type: application/json" \
+    -d '{"title":"恶意修改"}'
+
+<span class="error">{"error":"Forbidden","message":"权限不足"}</span>
+<span class="comment"># editor 不是文章 #1 的作者，也不是管理员 → 403 ✗</span>
+
+<span class="comment"># admin 编辑 editor 的文章 #2（管理员可以操作任何文章）</span>
+<span class="prompt">$</span> ADMIN_TOKEN=$(curl -s -X POST http://localhost:8080/api/login \
+    -H "Content-Type: application/json" \
+    -d '{"username":"admin","password":"123456"}' | jq -r '.token')
+
+<span class="prompt">$</span> curl -s -X PUT http://localhost:8080/api/articles/2 \
+    -H "Authorization: Bearer $ADMIN_TOKEN" \
+    -H "Content-Type: application/json" \
+    -d '{"title":"管理员审核修改"}'
+
+<span class="highlight">{"id":2,"title":"管理员审核修改","authorName":"editor"}</span>
+<span class="comment"># admin 有 ROLE_ADMIN → 200 ✓</span>
+      </div>
+    </div>
+
+    <p>数据级权限完美生效：editor 能编辑自己的文章，不能编辑别人的；admin 可以编辑任何文章。</p>
+
+    <h2>核心收获</h2>
+
+    <p>这节课学习了方法级鉴权。<code>@PreAuthorize</code> 把权限声明贴在方法上，用 SpEL 表达式可以写出复杂的鉴权逻辑：角色检查、权限检查、数据归属判断、多条件组合。通过 <code>@beanName.method()</code> 可以调用 Service 方法做自定义权限检查，把复杂逻辑从 Controller 中抽离。</p>
+
+    <p>URL 鉴权和方法鉴权不是替代关系，而是互补关系。URL 鉴权做粗粒度的安全兜底，方法鉴权做细粒度的业务权限。两者结合，才是完整的授权方案。</p>
+
+    <p>至此，授权（Authorization）的主线也走完了。从第 8 课的 RBAC 数据库，到第 9 课的 URL 鉴权，到第 10 课的方法鉴权——你已经掌握了企业级权限系统的核心实现。</p>
+
+    <h2>动手挑战</h2>
+
+    <div class="quiz-container">
+      <h4>自检题：以下 @PreAuthorize 表达式中，viewer 用户访问 GET /api/users/editor 会返回什么？</h4>
+      <pre style="font-size:0.78rem;background:#f1f5f9;padding:0.6rem 1rem;border-radius:4px;margin:0.5rem 0;">
+@GetMapping("/{username}")
+@PreAuthorize("#username == authentication.name or hasRole('ADMIN')")
+public User getUser(@PathVariable String username) { ... }</pre>
+      <p style="font-size:0.85rem;color:#475569;">（viewer 的 authorities 包含：ROLE_VIEWER, user:read, article:read）</p>
+      <div class="quiz-option" data-correct="false" onclick="checkAnswer(this)">
+        A. 200 OK — 因为 viewer 有 user:read 权限
+      </div>
+      <div class="quiz-option" data-correct="true" onclick="checkAnswer(this)">
+        B. 403 Forbidden — 因为 viewer 既不是 admin 也没有 ROLE_ADMIN
+      </div>
+      <div class="quiz-option" data-correct="false" onclick="checkAnswer(this)">
+        C. 200 OK — 因为 @PreAuthorize 只检查是否登录
+      </div>
+      <div class="quiz-option" data-correct="false" onclick="checkAnswer(this)">
+        D. 401 Unauthorized — 因为 viewer 的 token 无效
+      </div>
+      <div class="quiz-feedback" id="quiz-feedback"></div>
+    </div>
+
+    <div class="callout callout-info">
+      <div class="callout-title">动手任务</div>
+      <p>在你的 security-lab 项目中完成以下练习：</p>
+      <p>1. 在 SecurityConfig 上添加 <code>@EnableMethodSecurity</code></p>
+      <p>2. 给 ArticleController 的方法加上 <code>@PreAuthorize</code> 注解</p>
+      <p>3. 实现「只能编辑自己的文章」逻辑（用 SpEL 比较 authorId）</p>
+      <p>4. 创建 <code>PermissionService</code>，把复杂的鉴权逻辑抽出来</p>
+      <p>5. 用 curl 测试：editor 编辑自己的文章（200）、编辑别人的文章（403）、admin 编辑任何文章（200）</p>
+      <p>6. 思考题：如果 SecurityConfig 中已经配了 <code>.requestMatchers("/api/articles/**").hasAuthority("article:write")</code>，Controller 上还需要 <code>@PreAuthorize</code> 吗？两者是什么关系？</p>
+    </div>
+
+    <div class="callout callout-info">
+      <div class="callout-title">推荐阅读</div>
+      <p><a href="https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html">Spring Security 官方文档 - Method Security</a>，完整了解 <code>@PreAuthorize</code>、<code>@PostAuthorize</code>、<code>@Secured</code> 的区别和 SpEL 表达式的全部语法。</p>
+    </div>
+
+    <div class="followup-reminder">
+      <strong>有疑问？随时追问</strong>
+      比如：「@PreAuthorize 能不能用在 Service 层？」「SpEL 里能调用静态方法吗？」「@Secured 和 @PreAuthorize 有什么区别？」——都可以问我。
+    </div>
+
+    <div class="lesson-footer">
+      <a href="0009-authorization.html" class="prev-lesson">← 上一课：Authorization 授权机制</a>
+      <a href="0011-global-exception.html" class="next-lesson">下一课：全局安全异常处理 →</a>
+    </div>
+
+  </div>
+
+  <script>
+    function checkAnswer(el) {
+      const container = el.closest('.quiz-container');
+      const options = container.querySelectorAll('.quiz-option');
+      const feedback = container.querySelector('#quiz-feedback');
+
+      if (container.dataset.answered) return;
+      container.dataset.answered = 'true';
+
+      const isCorrect = el.dataset.correct === 'true';
+
+      options.forEach(opt => {
+        if (opt.dataset.correct === 'true') {
+          opt.classList.add('correct');
+        } else if (opt === el && !isCorrect) {
+          opt.classList.add('wrong');
+        }
+        opt.style.pointerEvents = 'none';
+      });
+
+      feedback.style.display = 'block';
+      if (isCorrect) {
+        feedback.innerHTML = '✅ <strong>正确！</strong>表达式要求：请求的用户名等于当前登录用户名，或者当前用户有 ROLE_ADMIN。viewer 访问 /api/users/editor 时，#username 是 "editor"，authentication.name 是 "viewer"，不相等；viewer 也没有 ROLE_ADMIN（只有 ROLE_VIEWER）。两个条件都不满足，返回 403。注意：user:read 权限在这个表达式中没有被检查——SpEL 只执行你写的逻辑。';
+        feedback.style.color = '#065f46';
+      } else {
+        feedback.innerHTML = '❌ <strong>再想想。</strong>正确答案是 B。A 错在 SpEL 表达式只检查 #username == authentication.name 和 hasRole(\'ADMIN\')，不会自动检查 user:read 权限；C 错在 @PreAuthorize 执行的是你写的表达式，不是简单的「是否登录」检查；D 错在 viewer 已登录（有有效 token），不会返回 401。';
+        feedback.style.color = '#991b1b';
+      }
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,3 @@
+# 自定义登录接口与 JWT 签发
+
+通过第 6 课，用户完成了从 HTTP Basic 到生产级认证的跨越。核心认知：Session 依赖服务端存储（内存/Redis），JWT 自包含无需存储，前后端分离场景首选 JWT。JWT 三段式结构（header.payload.signature）——header 声明算法和类型，payload 存放 claims（subject/roles/过期时间），signature 用 HS256 防篡改。jjwt 库封装了生成和解析细节，JwtUtils 工具类提供 generateToken / parseUsername / validateToken 三个方法。登录接口通过 AuthenticationManager.authenticate() 复用框架认证能力，认证成功后调用 JwtUtils 签发 token。SecurityConfig 关键变化：禁用 httpBasic 和 formLogin，设置 SessionCreationPolicy.STATELESS 让 Spring Security 不创建 Session。AuthenticationManager 通过 AuthenticationConfiguration.getAuthenticationManager() 暴露为 Bean。全局异常处理用 @RestControllerAdvice 捕获 BadCredentialsException 返回统一 JSON 格式。当前缺口：JWT 已能签发，但后续请求携带 JWT 时框架还不认识——需要自定义 JWT Filter 来解析 token 并写入 SecurityContext（第 7 课）。

@@ -1,0 +1,617 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>第 12 课 · 安全工具类与最佳实践</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    .terminal {
+      background: #1e1e2e;
+      color: #cdd6f4;
+      border-radius: 8px;
+      padding: 0;
+      margin: 1.5em 0;
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+      line-height: 1.6;
+      overflow: hidden;
+    }
+    .terminal-header {
+      background: #313244;
+      padding: 0.5rem 1rem;
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+    }
+    .terminal-dot { width: 10px; height: 10px; border-radius: 50%; }
+    .terminal-dot.red { background: #f38ba8; }
+    .terminal-dot.yellow { background: #f9e2af; }
+    .terminal-dot.green { background: #a6e3a1; }
+    .terminal-body { padding: 1rem 1.25rem; overflow-x: auto; }
+    .terminal .prompt { color: #a6e3a1; }
+    .terminal .comment { color: #6c7086; }
+    .terminal .highlight { color: #f9e2af; }
+    .terminal .error { color: #f38ba8; }
+    .terminal .info { color: #89b4fa; }
+
+    /* Checklist */
+    .checklist {
+      margin: 1.5em 0;
+      padding: 0;
+      list-style: none;
+    }
+    .checklist li {
+      padding: 0.6rem 0 0.6rem 2rem;
+      position: relative;
+      border-bottom: 1px solid #f1f5f9;
+      font-size: 0.92rem;
+    }
+    .checklist li:last-child { border-bottom: none; }
+    .checklist li::before {
+      content: '';
+      position: absolute;
+      left: 0;
+      top: 0.75rem;
+      width: 1.1rem;
+      height: 1.1rem;
+      border: 2px solid var(--color-accent);
+      border-radius: 3px;
+    }
+    .checklist li.done::before {
+      background: var(--color-accent);
+      background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 16 16' fill='white' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M12.207 4.793a1 1 0 010 1.414l-5 5a1 1 0 01-1.414 0l-2-2a1 1 0 011.414-1.414L6.5 9.086l4.293-4.293a1 1 0 011.414 0z'/%3E%3C/svg%3E");
+      background-size: 0.8rem;
+      background-position: center;
+      background-repeat: no-repeat;
+      border-color: var(--color-accent);
+    }
+    .checklist li code {
+      font-size: 0.84rem;
+    }
+
+    /* Security headers table */
+    .headers-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 1.5em 0;
+      font-size: 0.88rem;
+    }
+    .headers-table th {
+      background: #f1f5f9;
+      padding: 0.6rem 1rem;
+      text-align: left;
+      font-weight: 700;
+      border-bottom: 2px solid var(--color-border);
+      font-size: 0.82rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: #475569;
+    }
+    .headers-table td {
+      padding: 0.5rem 1rem;
+      border-bottom: 1px solid #f1f5f9;
+      vertical-align: top;
+    }
+    .headers-table td:first-child {
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+      color: #1e40af;
+      white-space: nowrap;
+    }
+    .headers-table tr:hover td { background: #f8fafc; }
+
+    /* Architecture map */
+    .arch-map {
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      overflow: hidden;
+      margin: 1.5em 0;
+    }
+    .arch-layer {
+      display: flex;
+      border-bottom: 1px solid var(--color-border);
+    }
+    .arch-layer:last-child { border-bottom: none; }
+    .arch-label {
+      width: 120px;
+      padding: 0.7rem 0.8rem;
+      font-family: var(--font-sans);
+      font-weight: 700;
+      font-size: 0.78rem;
+      display: flex;
+      align-items: center;
+      flex-shrink: 0;
+      border-right: 1px solid var(--color-border);
+    }
+    .arch-content {
+      flex: 1;
+      padding: 0.7rem 1rem;
+      font-size: 0.85rem;
+      line-height: 1.6;
+    }
+    .arch-content code { font-size: 0.8rem; }
+    .layer-util { background: #f0fdf4; color: #166534; }
+    .layer-cors { background: #eff6ff; color: #1e40af; }
+    .layer-headers { background: #fefce8; color: #854d0e; }
+    .layer-password { background: #fdf2f8; color: #9d174d; }
+    .layer-token { background: #f5f3ff; color: #5b21b6; }
+  </style>
+</head>
+<body>
+  <div class="prose">
+
+    <div class="lesson-meta">
+      <span class="lesson-number">Lesson 12</span> · 安全工具类与最佳实践 · 约 30 分钟
+    </div>
+
+    <h1>把散落的拼图拼成完整的画面</h1>
+
+    <p>经过 11 课的学习，你已经掌握了 Spring Security 的核心机制：FilterChain、认证流程、JWT、RBAC、URL 鉴权、方法级鉴权、全局异常处理。但这些知识是分散在不同课程中的。这节课我们把它们整合起来，构建一个生产级的安全基础设施。</p>
+
+    <div class="analogy-box">
+      <p><strong>前端类比：</strong>想象你学完了 Vue Router、Pinia、Axios 拦截器、组件权限指令，但还没做过一个完整的项目。这节课就像那个「整合课」——把路由守卫、状态管理、请求拦截、权限组件串成一个完整的前端权限体系，同时加上 CORS 配置、安全 Headers、Token 刷新这些生产环境必备的基础设施。</p>
+    </div>
+
+    <h2>一、SecurityUtils：安全工具类</h2>
+
+    <p>第 5 课我们简单提过 SecurityUtils 的思路。现在你已经理解了所有底层机制，可以构建一个完整的工具类。这个类封装了 SecurityContext 的操作，让业务代码不需要直接和安全框架耦合。</p>
+
+    <pre><code>// com/securitylab/util/SecurityUtils.java
+public final class SecurityUtils {
+
+    private SecurityUtils() {} // 工具类不允许实例化
+
+    /**
+     * 获取当前登录用户名
+     * 未登录时返回 null（不抛异常）
+     */
+    public static String getCurrentUsername() {
+        Authentication auth = SecurityContextHolder.getContext()
+                                                    .getAuthentication();
+        if (auth == null || !auth.isAuthenticated()) {
+            return null;
+        }
+        Object principal = auth.getPrincipal();
+        if (principal instanceof UserDetails userDetails) {
+            return userDetails.getUsername();
+        }
+        return principal.toString();
+    }
+
+    /**
+     * 获取当前用户 ID（从 UserDetails 中取）
+     * 需要在 CustomUserDetailsService 中把 userId 存入 principal
+     */
+    public static Long getCurrentUserId() {
+        Authentication auth = SecurityContextHolder.getContext()
+                                                    .getAuthentication();
+        if (auth == null || !auth.isAuthenticated()) {
+            return null;
+        }
+        Object principal = auth.getPrincipal();
+        if (principal instanceof CustomUserDetails customUser) {
+            return customUser.getUserId();
+        }
+        return null;
+    }
+
+    /**
+     * 判断当前用户是否有某个角色
+     * 注意：传入的角色名不含 ROLE_ 前缀
+     */
+    public static boolean hasRole(String role) {
+        Authentication auth = SecurityContextHolder.getContext()
+                                                    .getAuthentication();
+        if (auth == null) return false;
+        String roleCode = role.startsWith("ROLE_") ? role : "ROLE_" + role;
+        return auth.getAuthorities().stream()
+            .anyMatch(a -> a.getAuthority().equals(roleCode));
+    }
+
+    /**
+     * 判断当前用户是否有某个权限
+     */
+    public static boolean hasAuthority(String authority) {
+        Authentication auth = SecurityContextHolder.getContext()
+                                                    .getAuthentication();
+        if (auth == null) return false;
+        return auth.getAuthorities().stream()
+            .anyMatch(a -> a.getAuthority().equals(authority));
+    }
+
+    /**
+     * 判断当前用户是否是管理员（快捷方法）
+     */
+    public static boolean isAdmin() {
+        return hasRole("ADMIN");
+    }
+
+    /**
+     * 检查当前用户是否已登录，未登录则抛出异常
+     */
+    public static void requireLogin() {
+        if (getCurrentUsername() == null) {
+            throw new AuthenticationCredentialsNotFoundException("用户未登录");
+        }
+    }
+
+    /**
+     * 检查当前用户是否有某个权限，没有则抛出异常
+     */
+    public static void requireAuthority(String authority) {
+        if (!hasAuthority(authority)) {
+            throw new AccessDeniedException("权限不足: " + authority);
+        }
+    }
+}</code></pre>
+
+    <p>使用方式很简洁：</p>
+
+    <pre><code>@Service
+public class ArticleService {
+
+    public Article createArticle(ArticleDTO dto) {
+        Long userId = SecurityUtils.getCurrentUserId();
+        Article article = new Article();
+        article.setAuthorId(userId);
+        article.setTitle(dto.getTitle());
+        article.setContent(dto.getContent());
+        articleMapper.insert(article);
+        return article;
+    }
+
+    public void deleteArticle(Long id) {
+        Article article = articleMapper.selectById(id);
+        if (article == null) {
+            throw new ResourceNotFoundException("文章不存在");
+        }
+        // 管理员可以删除任何文章，普通用户只能删除自己的
+        if (!SecurityUtils.isAdmin()
+                && !article.getAuthorId().equals(SecurityUtils.getCurrentUserId())) {
+            throw new AccessDeniedException("只能删除自己的文章");
+        }
+        articleMapper.deleteById(id);
+    }
+}</code></pre>
+
+    <div class="callout callout-tip">
+      <div class="callout-title">CustomUserDetails：扩展 UserDetails</div>
+      <p>注意 <code>getCurrentUserId()</code> 方法用到了 <code>CustomUserDetails</code>。Spring Security 默认的 <code>UserDetails</code> 不包含 userId，我们需要扩展它：</p>
+      <pre style="font-size:0.82rem;background:#f8fafc;padding:0.8rem 1rem;border-radius:4px;margin-top:0.5rem;"><code>public class CustomUserDetails implements UserDetails {
+    private final Long userId;
+    private final String username;
+    private final String password;
+    private final Collection&lt;? extends GrantedAuthority&gt; authorities;
+
+    // 构造器、getter、isAccountNonExpired 等实现...
+}</code></pre>
+      <p>然后在 <code>CustomUserDetailsService</code> 中返回 <code>CustomUserDetails</code> 而不是默认的 <code>User</code>。这样 JWT Filter 每次请求加载的用户信息中就包含了 userId。</p>
+    </div>
+
+    <h2>二、CORS 配置</h2>
+
+    <p>前后端分离项目的必考题。前端跑在 <code>localhost:5173</code>（Vite），后端跑在 <code>localhost:8080</code>（Spring Boot），端口不同就会触发浏览器的 CORS 限制。</p>
+
+    <div class="analogy-box">
+      <p><strong>前端类比：</strong>你在开发时一定遇到过 CORS 报错吧？浏览器阻止了跨域请求。解决方案是在 Vite 配置 <code>server.proxy</code>，或者在后端设置 <code>Access-Control-Allow-Origin</code> 响应头。Spring Security 的 CORS 配置就是后者的正式方案——告诉浏览器「我允许这个前端域名访问我」。</p>
+    </div>
+
+    <p>关键点：<strong>CORS 配置必须在 Spring Security 中做</strong>，而不是用 <code>@CrossOrigin</code> 注解。因为 CORS 预检请求（OPTIONS）需要被 Security 放行，否则还没到 Controller 就被 FilterChain 拦截了。</p>
+
+    <pre><code>// com/securitylab/config/CorsConfig.java
+@Configuration
+public class CorsConfig implements WebMvcConfigurer {
+
+    @Override
+    public void addCorsMappings(CorsRegistry registry) {
+        registry.addMapping("/api/**")                    // 只对 /api 路径生效
+            .allowedOrigins("http://localhost:5173")      // 前端地址（开发环境）
+            .allowedMethods("GET", "POST", "PUT", "DELETE", "OPTIONS")
+            .allowedHeaders("*")                          // 允许所有请求头
+            .allowCredentials(true)                       // 允许携带 Cookie
+            .maxAge(3600);                                // 预检结果缓存 1 小时
+    }
+}</code></pre>
+
+    <p>然后在 SecurityConfig 中启用 CORS：</p>
+
+    <pre><code>@Bean
+public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
+    http
+        .cors(Customizer.withDefaults())  // 启用 CORS，使用 WebMvcConfigurer 的配置
+        // ... 其他配置 ...
+        ;
+    return http.build();
+}</code></pre>
+
+    <div class="callout callout-warning">
+      <div class="callout-title">生产环境的 CORS 配置</div>
+      <p>开发环境写死 <code>localhost:5173</code> 没问题，但生产环境不能用 <code>*</code> 或写死域名。推荐把允许的域名放到配置文件中：</p>
+      <pre style="font-size:0.82rem;background:#f8fafc;padding:0.8rem 1rem;border-radius:4px;margin:0.5rem 0;"><code># application.yml
+app:
+  cors:
+    allowed-origins: https://your-domain.com,https://admin.your-domain.com</code></pre>
+      <p>然后在 CorsConfig 中用 <code>@Value</code> 读取。这样不同环境可以用不同的配置。</p>
+    </div>
+
+    <h2>三、安全响应头</h2>
+
+    <p>浏览器有很多安全机制是通过 HTTP 响应头控制的。Spring Security 默认添加了一组安全头，但你需要了解它们的作用：</p>
+
+    <table class="headers-table">
+      <thead>
+        <tr><th>响应头</th><th>作用</th><th>默认值</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>X-Content-Type-Options</td>
+          <td>禁止浏览器猜测 Content-Type，防止 MIME 类型嗅探攻击</td>
+          <td><code>nosniff</code></td>
+        </tr>
+        <tr>
+          <td>X-Frame-Options</td>
+          <td>防止点击劫持（Clickjacking），禁止页面被 iframe 嵌套</td>
+          <td><code>DENY</code></td>
+        </tr>
+        <tr>
+          <td>X-XSS-Protection</td>
+          <td>启用浏览器内置的 XSS 过滤器</td>
+          <td><code>1; mode=block</code></td>
+        </tr>
+        <tr>
+          <td>Cache-Control</td>
+          <td>禁止缓存敏感响应（防止浏览器缓存 token）</td>
+          <td><code>no-cache, no-store</code></td>
+        </tr>
+        <tr>
+          <td>Strict-Transport-Security</td>
+          <td>强制 HTTPS（HSTS），生产环境必须开启</td>
+          <td>默认未开启</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>这些头是 Spring Security 默认添加的——你不需要做任何配置。但如果你需要自定义（比如允许特定页面使用 iframe），可以通过 <code>headers()</code> 配置：</p>
+
+    <pre><code>.headers(headers -> headers
+    .frameOptions(frame -> frame.sameOrigin())  // 允许同源 iframe
+    .cacheControl(cache -> cache.disable())      // 某些接口需要缓存
+)</code></pre>
+
+    <div class="analogy-box">
+      <p><strong>前端类比：</strong>安全响应头相当于 HTML 中的 <code>&lt;meta http-equiv&gt;</code> 标签和 CSP 策略。你在前端设置 <code>Content-Security-Policy</code> 防止 XSS，设置 <code>X-Frame-Options</code> 防止被恶意嵌套——Spring Security 在后端做同样的事，只是通过响应头告诉浏览器该怎么做。</p>
+    </div>
+
+    <h2>四、密码与 Token 管理</h2>
+
+    <p>两个容易在生产环境踩坑的地方。</p>
+
+    <h3>密码策略</h3>
+
+    <p>BCrypt 是默认选择，但你可以调整 cost factor 来平衡安全性和性能：</p>
+
+    <pre><code>@Bean
+public PasswordEncoder passwordEncoder() {
+    // cost=10 是默认值，每增加 1 计算时间翻倍
+    // 生产环境建议 12，开发环境用 10 就够了
+    return new BCryptPasswordEncoder(12);
+}</code></pre>
+
+    <p>密码强度校验不应该只靠前端。在后端加一个校验器：</p>
+
+    <pre><code>public class PasswordValidator {
+    private static final int MIN_LENGTH = 8;
+    private static final int MAX_LENGTH = 64;
+
+    public static void validate(String password) {
+        if (password == null || password.length() < MIN_LENGTH) {
+            throw new IllegalArgumentException("密码至少 8 位");
+        }
+        if (password.length() > MAX_LENGTH) {
+            throw new IllegalArgumentException("密码最长 64 位");
+        }
+        // 可以加更多规则：大小写、数字、特殊字符
+    }
+}</code></pre>
+
+    <h3>Token 管理策略</h3>
+
+    <p>第 6 课我们实现了 JWT 签发，但生产环境还需要考虑几个问题：</p>
+
+    <div class="arch-map">
+      <div class="arch-layer">
+        <div class="arch-label layer-token">Access Token</div>
+        <div class="arch-content">
+          <strong>短期有效</strong>（15-30 分钟）。存在前端内存或 sessionStorage 中。每次请求携带在 Authorization 头。过期后用 Refresh Token 换取新的。
+        </div>
+      </div>
+      <div class="arch-layer">
+        <div class="arch-label layer-token">Refresh Token</div>
+        <div class="arch-content">
+          <strong>长期有效</strong>（7-30 天）。存在 httpOnly Cookie 中（不用 localStorage！）。只在 <code>/api/refresh</code> 接口使用。支持主动吊销（存入数据库黑名单）。
+        </div>
+      </div>
+      <div class="arch-layer">
+        <div class="arch-label layer-token">Token 吊销</div>
+        <div class="arch-content">
+          JWT 本身无法吊销（无状态）。解决方案：维护一个 Redis 黑名单，存储已注销但未过期的 token。JwtAuthenticationFilter 解析 token 后检查是否在黑名单中。
+        </div>
+      </div>
+    </div>
+
+    <pre><code>// JwtAuthenticationFilter 中增加黑名单检查
+String token = extractToken(request);
+if (token != null && jwtUtils.validateToken(token)) {
+    // 检查是否在黑名单中
+    if (tokenBlacklistService.isBlacklisted(token)) {
+        // 不设置 SecurityContext → 后续返回 401
+        filterChain.doFilter(request, response);
+        return;
+    }
+    // ... 正常解析 token ...
+}</code></pre>
+
+    <div class="callout callout-warning">
+      <div class="callout-title">为什么不用 localStorage 存 Token？</div>
+      <p>localStorage 对任何 JavaScript 都可读——如果页面有 XSS 漏洞，攻击者可以直接读取 token。更安全的方案：Access Token 存在 JavaScript 变量中（页面刷新就丢失，但配合 Refresh Token 可以无感续期），Refresh Token 存在 httpOnly Cookie 中（JavaScript 无法读取）。</p>
+    </div>
+
+    <h2>五、生产环境安全检查清单</h2>
+
+    <p>把前 11 课的内容整合起来，这是一份完整的安全配置检查清单：</p>
+
+    <ul class="checklist">
+      <li class="done"><code>httpBasic.disable()</code> + <code>formLogin.disable()</code> — 关闭默认认证方式</li>
+      <li class="done"><code>csrf.disable()</code> — 前后端分离 + JWT 方案下关闭 CSRF</li>
+      <li class="done"><code>sessionManagement(STATELESS)</code> — 无状态 Session</li>
+      <li class="done"><code>cors(Customizer.withDefaults())</code> — 启用 CORS 配置</li>
+      <li class="done"><code>addFilterBefore(jwtFilter, ...)</code> — JWT 认证 Filter</li>
+      <li class="done"><code>authorizeHttpRequests(...)</code> — URL 级权限规则</li>
+      <li class="done"><code>@EnableMethodSecurity</code> + <code>@PreAuthorize</code> — 方法级权限</li>
+      <li class="done"><code>exceptionHandling(...)</code> — 统一 JSON 异常响应</li>
+      <li class="done"><code>@RestControllerAdvice</code> — Controller 层全局异常处理</li>
+      <li class="done"><code>BCryptPasswordEncoder</code> — 密码哈希（cost ≥ 10）</li>
+      <li>安全响应头 — Spring Security 默认开启，检查是否需要自定义</li>
+      <li>Token 黑名单机制 — 支持用户注销后 token 立即失效</li>
+      <li>HTTPS — 生产环境必须开启（配置 HSTS 响应头）</li>
+      <li>日志与监控 — 记录认证失败、权限拒绝事件</li>
+    </ul>
+
+    <p>前 10 项是我们这 12 课已经实现的。后 4 项是生产环境的补充——Token 黑名单需要 Redis，HTTPS 需要运维配合，日志监控需要接入日志系统。但架构已经搭好了，添加这些只是填充细节。</p>
+
+    <h2>六、项目结构回顾</h2>
+
+    <p>经过 12 课的增量开发，security-lab 项目的结构应该是这样的：</p>
+
+    <pre><code>security-lab/
+├── src/main/java/com/securitylab/
+│   ├── SecurityLabApplication.java
+│   ├── config/
+│   │   ├── SecurityConfig.java          ← FilterChain + 权限规则 + 异常处理
+│   │   └── CorsConfig.java              ← CORS 配置
+│   ├── handler/
+│   │   ├── RestAuthenticationEntryPoint.java  ← 401 处理
+│   │   ├── RestAccessDeniedHandler.java       ← 403 处理
+│   │   └── GlobalExceptionHandler.java        ← @RestControllerAdvice
+│   ├── filter/
+│   │   └── JwtAuthenticationFilter.java       ← JWT 解析 + SecurityContext 填充
+│   ├── util/
+│   │   ├── JwtUtils.java                ← JWT 生成/解析
+│   │   └── SecurityUtils.java           ← 获取当前用户/权限检查
+│   ├── controller/
+│   │   ├── LoginController.java         ← POST /api/login
+│   │   ├── ArticleController.java       ← 文章 CRUD + @PreAuthorize
+│   │   └── UserController.java          ← 用户管理 + hasRole("ADMIN")
+│   ├── service/
+│   │   ├── CustomUserDetailsService.java ← 从数据库加载用户+角色+权限
+│   │   └── ArticleService.java          ← 业务逻辑 + 数据级权限
+│   ├── mapper/
+│   │   ├── SysUserMapper.java
+│   │   ├── SysRoleMapper.java
+│   │   ├── SysPermissionMapper.java
+│   │   └── ArticleMapper.java
+│   ├── entity/
+│   │   ├── SysUser.java
+│   │   ├── SysRole.java
+│   │   ├── SysPermission.java
+│   │   ├── CustomUserDetails.java       ← 扩展 UserDetails，包含 userId
+│   │   └── Article.java
+│   └── dto/
+│       ├── LoginRequest.java
+│       └── LoginResponse.java
+├── src/main/resources/
+│   └── application.yml
+└── sql/
+    └── init.sql                         ← 建表 + 示例数据</code></pre>
+
+    <p>这个结构清晰地分成了六层：配置层（config）、异常处理层（handler）、过滤层（filter）、工具层（util）、接口层（controller）、业务层（service + mapper）。每层各司其职，和你熟悉的前端项目结构（config / middleware / utils / pages / services）异曲同工。</p>
+
+    <h2>核心收获</h2>
+
+    <p>这节课做了三件事：构建了 SecurityUtils 工具类封装 SecurityContext 操作，配置了 CORS 解决前后端分离的跨域问题，梳理了生产环境的安全最佳实践（安全响应头、密码策略、Token 管理、检查清单）。</p>
+
+    <p>更重要的是，这节课把所有零散的知识点拼成了完整的画面。从第 1 课的安全全景图开始，到第 12 课的项目结构回顾，我们走完了 Spring Security 的核心路径。你已经具备搭建一个完整的前后端分离认证鉴权系统的能力。</p>
+
+    <p>接下来的两课是进阶内容：第 13 课深入 SecurityContext 的线程传递机制（异步场景），第 14 课回顾整个课程并规划下一步学习路线。</p>
+
+    <h2>动手挑战</h2>
+
+    <div class="quiz-container">
+      <h4>自检题：为什么 JWT 方案中通常要关闭 CSRF 保护？</h4>
+      <div class="quiz-option" data-correct="false" onclick="checkAnswer(this)">
+        A. 因为 CSRF 保护和 JWT 不兼容，同时开启会报错
+      </div>
+      <div class="quiz-option" data-correct="true" onclick="checkAnswer(this)">
+        B. 因为 JWT 存在 JavaScript 变量中而非 Cookie，不受 CSRF 攻击影响
+      </div>
+      <div class="quiz-option" data-correct="false" onclick="checkAnswer(this)">
+        C. 因为 CSRF 保护会阻止 OPTIONS 预检请求，导致 CORS 失败
+      </div>
+      <div class="quiz-option" data-correct="false" onclick="checkAnswer(this)">
+        D. 因为关闭 CSRF 可以提升 API 性能
+      </div>
+      <div class="quiz-feedback" id="quiz-feedback"></div>
+    </div>
+
+    <div class="callout callout-info">
+      <div class="callout-title">动手任务</div>
+      <p>在你的 security-lab 项目中完成以下练习：</p>
+      <p>1. 创建完整的 <code>SecurityUtils</code> 工具类</p>
+      <p>2. 创建 <code>CustomUserDetails</code>，把 userId 存入 principal</p>
+      <p>3. 配置 CORS，允许前端开发服务器跨域</p>
+      <p>4. 在 SecurityConfig 中启用 <code>.cors(Customizer.withDefaults())</code></p>
+      <p>5. 用前端（或 curl 模拟跨域请求）验证 CORS 配置</p>
+      <p>6. 对照安全检查清单，逐项确认你的项目配置</p>
+      <p>7. 思考题：如果 Refresh Token 存在 httpOnly Cookie 中，CSRF 保护还需要关闭吗？</p>
+    </div>
+
+    <div class="callout callout-info">
+      <div class="callout-title">推荐阅读</div>
+      <p><a href="https://docs.spring.io/spring-security/reference/servlet/exploits.html">Spring Security 官方文档 - Security Exploits</a>，了解 Spring Security 防御的各种攻击类型。另外推荐 <a href="https://cheatsheetseries.owasp.org/cheatsheets/JSON_Web_Token_for_Java_Cheat_Sheet.html">OWASP JWT Cheat Sheet</a>，JWT 安全最佳实践的权威指南。</p>
+    </div>
+
+    <div class="followup-reminder">
+      <strong>有疑问？随时追问</strong>
+      比如：「Refresh Token 的具体实现方案？」「Redis 黑名单怎么做？」「CORS 预检请求的详细流程？」——都可以问我。
+    </div>
+
+    <div class="lesson-footer">
+      <a href="0011-global-exception.html" class="prev-lesson">← 上一课：全局安全异常处理</a>
+      <a href="0013-security-context-advanced.html" class="next-lesson">下一课：SecurityContext 进阶 →</a>
+    </div>
+
+  </div>
+
+  <script>
+    function checkAnswer(el) {
+      const container = el.closest('.quiz-container');
+      const options = container.querySelectorAll('.quiz-option');
+      const feedback = container.querySelector('#quiz-feedback');
+
+      if (container.dataset.answered) return;
+      container.dataset.answered = 'true';
+
+      const isCorrect = el.dataset.correct === 'true';
+
+      options.forEach(opt => {
+        if (opt.dataset.correct === 'true') {
+          opt.classList.add('correct');
+        } else if (opt === el && !isCorrect) {
+          opt.classList.add('wrong');
+        }
+        opt.style.pointerEvents = 'none';
+      });
+
+      feedback.style.display = 'block';
+      if (isCorrect) {
+        feedback.innerHTML = '✅ <strong>正确！</strong>CSRF 攻击的原理是：恶意网站诱导浏览器自动携带目标网站的 Cookie 发送请求。JWT 方案中，token 存在 JavaScript 变量中（不在 Cookie 里），浏览器不会自动携带它——所以 CSRF 攻击无效。关闭 CSRF 保护是合理的。但如果 Refresh Token 存在 httpOnly Cookie 中，那 Refresh Token 就面临 CSRF 风险，此时需要重新考虑 CSRF 保护。';
+        feedback.style.color = '#065f46';
+      } else {
+        feedback.innerHTML = '❌ <strong>再想想。</strong>正确答案是 B。CSRF 攻击依赖浏览器自动携带 Cookie。JWT 存在 JavaScript 变量中，请求时手动设置 Authorization 头——浏览器不会自动携带，CSRF 攻击无法成功。A 错在两者不会报错，只是没必要；C 错在 CSRF 保护不影响 OPTIONS 请求；D 错在性能差异可以忽略不计，关闭 CSRF 的原因是安全性上不需要。';
+        feedback.style.color = '#991b1b';
+      }
+    }
+  </script>
+</body>
+</html>

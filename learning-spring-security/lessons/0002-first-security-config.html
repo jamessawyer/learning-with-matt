@@ -1,0 +1,453 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>第 2 课 · 第一个安全配置</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    .terminal {
+      background: #1e1e2e;
+      color: #cdd6f4;
+      border-radius: 8px;
+      padding: 0;
+      margin: 1.5em 0;
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+      line-height: 1.6;
+      overflow: hidden;
+    }
+    .terminal-header {
+      background: #313244;
+      padding: 0.5rem 1rem;
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+    }
+    .terminal-dot {
+      width: 10px; height: 10px; border-radius: 50%;
+    }
+    .terminal-dot.red { background: #f38ba8; }
+    .terminal-dot.yellow { background: #f9e2af; }
+    .terminal-dot.green { background: #a6e3a1; }
+    .terminal-body {
+      padding: 1rem 1.25rem;
+      overflow-x: auto;
+    }
+    .terminal .prompt { color: #a6e3a1; }
+    .terminal .comment { color: #6c7086; }
+    .terminal .highlight { color: #f9e2af; }
+    .terminal .error { color: #f38ba8; }
+    .terminal .info { color: #89b4fa; }
+
+    .step-number {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 1.6rem; height: 1.6rem;
+      background: var(--color-accent);
+      color: #fff;
+      border-radius: 50%;
+      font-family: var(--font-sans);
+      font-size: 0.8rem;
+      font-weight: 700;
+      margin-right: 0.5rem;
+      flex-shrink: 0;
+    }
+    .step-header {
+      display: flex;
+      align-items: center;
+      margin-top: 1.8em;
+    }
+    .step-header + p { margin-top: 0.5em; }
+
+    .before-after {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 1rem;
+      margin: 1.5em 0;
+    }
+    .before-after .panel {
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .before-after .panel-label {
+      font-family: var(--font-sans);
+      font-size: 0.75rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      padding: 0.4rem 0.8rem;
+      text-align: center;
+    }
+    .before-after .panel-label.before { background: #fee2e2; color: #991b1b; }
+    .before-after .panel-label.after { background: #d1fae5; color: #065f46; }
+    .before-after .panel-body {
+      padding: 0.8rem;
+      font-family: var(--font-mono);
+      font-size: 0.8rem;
+      line-height: 1.5;
+    }
+    @media (max-width: 700px) {
+      .before-after { grid-template-columns: 1fr; }
+    }
+
+    .quiz-container {
+      background: #f8fafc;
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      padding: 1.25rem;
+      margin: 1.5em 0;
+    }
+    .quiz-container h4 { font-family: var(--font-sans); margin-top: 0; }
+    .quiz-option {
+      display: block;
+      padding: 0.6rem 1rem;
+      margin: 0.4rem 0;
+      background: #fff;
+      border: 1px solid var(--color-border);
+      border-radius: 6px;
+      cursor: pointer;
+      font-family: var(--font-sans);
+      font-size: 0.9rem;
+      transition: all 0.15s;
+    }
+    .quiz-option:hover { border-color: var(--color-accent); background: var(--color-accent-light); }
+    .quiz-option.correct { background: var(--color-success); border-color: var(--color-success-border); }
+    .quiz-option.wrong { background: #fee2e2; border-color: #ef4444; }
+    .quiz-feedback { margin-top: 0.75rem; font-family: var(--font-sans); font-size: 0.88rem; display: none; }
+  </style>
+</head>
+<body>
+  <div class="prose">
+
+    <div class="lesson-meta">
+      <span class="lesson-number">Lesson 02</span> · 第一个安全配置 · 约 30 分钟 · 需动手
+    </div>
+
+    <h1>加一行依赖，所有接口被锁</h1>
+
+    <p>上节课我们建立了全局心智模型：请求到达 Controller 之前，要经过 SecurityFilterChain 中一系列 Filter 的安全检查。这节课我们要亲手触发这条链——体验 Spring Security 最「暴力」的默认行为。</p>
+
+    <div class="analogy-box">
+      <p><strong>前端类比：</strong>想象你给 Vue 项目装了 ESLint，什么都没配置，一保存文件就报了一堆红。这不是 bug，是 ESLint 的 <code>recommended</code> 预设帮你开启了所有基础规则。Spring Security 也一样——只要加了依赖，它就帮你开启一整套安全默认值：所有接口需要认证、开启 CSRF 防护、写入安全响应头。你还没写一行配置代码，它已经帮你锁好了门。</p>
+    </div>
+
+    <div class="step-header">
+      <span class="step-number">1</span>
+      <h2 style="margin-top:0; border:none; padding:0;">创建项目</h2>
+    </div>
+
+    <p>用你习惯的方式创建一个 Spring Boot 3.x 项目。如果用 Spring Initializr，选择以下依赖：</p>
+
+    <pre><code>Project:        Maven
+Language:       Java
+Spring Boot:    3.3.x (最新稳定版)
+Dependencies:   - Spring Web
+                - Spring Security
+                - MySQL Driver
+                - MyBatis-Plus (后续手动添加)</code></pre>
+
+    <p>或者直接在已有的 <code>pom.xml</code> 中加上安全依赖：</p>
+
+    <pre><code>&lt;dependency&gt;
+    &lt;groupId&gt;org.springframework.boot&lt;/groupId&gt;
+    &lt;artifactId&gt;spring-boot-starter-security&lt;/artifactId&gt;
+&lt;/dependency&gt;
+
+&lt;dependency&gt;
+    &lt;groupId&gt;org.springframework.boot&lt;/groupId&gt;
+    &lt;artifactId&gt;spring-boot-starter-web&lt;/artifactId&gt;
+&lt;/dependency&gt;</code></pre>
+
+    <p>然后写一个最简单的 Controller，用来测试：</p>
+
+    <pre><code>@RestController
+@RequestMapping("/api")
+public class HelloController {
+
+    @GetMapping("/hello")
+    public String hello() {
+        return "Hello, Security!";
+    }
+}</code></pre>
+
+    <div class="callout callout-tip">
+      <div class="callout-title">暂时不加 MySQL 和 MyBatis-Plus</div>
+      <p>这节课我们只观察 Spring Security 的默认行为，不需要数据库。先让项目跑起来，后面再逐步加入数据层。</p>
+    </div>
+
+    <div class="step-header">
+      <span class="step-number">2</span>
+      <h2 style="margin-top:0; border:none; padding:0;">启动，观察日志</h2>
+    </div>
+
+    <p>直接启动项目。注意看控制台日志，你会看到一行关键信息：</p>
+
+    <div class="terminal">
+      <div class="terminal-header">
+        <span class="terminal-dot red"></span>
+        <span class="terminal-dot yellow"></span>
+        <span class="terminal-dot green"></span>
+      </div>
+      <div class="terminal-body">
+<span class="comment">  .   ____          _            __ _ _</span>
+<span class="comment"> /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \</span>
+<span class="comment">( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \</span>
+<span class="comment"> \\/  ___)| |_)| | | | | || (_| |  ) ) ) )</span>
+<span class="comment">  '  |____| .__|_| |_|_| |_\__, | / / / /</span>
+<span class="comment"> =========|_|==============|___/=/_/_/_/</span>
+
+<span class="info">Tomcat started on port 8080</span>
+
+<span class="highlight">Using generated security password: a3c8f1e2-7d4b-4f9a-b6e1-9c2d3e4f5a6b</span>
+      </div>
+    </div>
+
+    <p>这行 <span style="background:#f9e2af;color:#1e1e2e;padding:0 0.3em;border-radius:3px;">Using generated security password</span> 就是 Spring Security 的默认行为之一：它自动生成了一个密码，用户名默认是 <code>user</code>。这意味着——你什么都没配，Spring Security 已经帮你建好了一个「内存用户」，并且要求所有请求都必须携带这个用户名密码。</p>
+
+    <div class="step-header">
+      <span class="step-number">3</span>
+      <h2 style="margin-top:0; border:none; padding:0;">体验默认保护</h2>
+    </div>
+
+    <p>打开终端，用 curl 访问你刚才写的接口：</p>
+
+    <div class="terminal">
+      <div class="terminal-header">
+        <span class="terminal-dot red"></span>
+        <span class="terminal-dot yellow"></span>
+        <span class="terminal-dot green"></span>
+      </div>
+      <div class="terminal-body">
+<span class="prompt">$</span> curl -i http://localhost:8080/api/hello
+
+<span class="error">HTTP/1.1 401 </span>
+WWW-Authenticate: Basic realm="Realm"
+Content-Type: application/json
+{"timestamp":"2026-07-09T...","status":401,"error":"Unauthorized","path":"/api/hello"}
+      </div>
+    </div>
+
+    <p>返回 <strong>401 Unauthorized</strong>。你的接口被锁了。注意响应头里的 <code>WWW-Authenticate: Basic realm="Realm"</code>——这告诉客户端：「请用 HTTP Basic 认证方式，带上用户名和密码再来。」</p>
+
+    <p>现在用日志里的用户名密码试试：</p>
+
+    <div class="terminal">
+      <div class="terminal-header">
+        <span class="terminal-dot red"></span>
+        <span class="terminal-dot yellow"></span>
+        <span class="terminal-dot green"></span>
+      </div>
+      <div class="terminal-body">
+<span class="prompt">$</span> curl -i -u user:a3c8f1e2-7d4b-4f9a-b6e1-9c2d3e4f5a6b http://localhost:8080/api/hello
+
+<span class="info">HTTP/1.1 200 </span>
+Hello, Security!
+      </div>
+    </div>
+
+    <p>带上凭据后，请求通过了。这就是 Spring Security 默认配置下的完整流程。</p>
+
+    <div class="step-header">
+      <span class="step-number">4</span>
+      <h2 style="margin-top:0; border:none; padding:0;">发生了什么</h2>
+    </div>
+
+    <p>让我们把刚才的体验和第一课的全景图对应起来：</p>
+
+    <div class="diagram">
+      <div style="font-family:var(--font-mono);font-size:0.82rem;line-height:1.6;text-align:left;white-space:pre;display:inline-block;background:#fafafa;padding:1.25rem 1.5rem;border-radius:6px;border:1px solid var(--color-border);">请求 GET /api/hello
+  │
+  ├─ DelegatingFilterProxy          ← Servlet 容器注册
+  │   └─ FilterChainProxy           ← Spring Security 入口
+  │       └─ SecurityFilterChain    ← 默认 chain
+  │           ├─ ...前置 Filter...
+  │           ├─ <span style="color:#0369a1;font-weight:600;">BasicAuthenticationFilter</span>  ← 解析 Basic Auth 头
+  │           │   └─ 没有凭据 → 返回 401
+  │           │   └─ 有凭据 → 调用 AuthenticationManager 验证
+  │           ├─ ...后续 Filter...
+  │           └─ <span style="color:#0369a1;font-weight:600;">AuthorizationFilter</span>       ← 检查权限
+  │
+  └─ HelloController                ← 你的业务代码</div>
+      <div class="diagram-caption">图 1：默认配置下，BasicAuthenticationFilter 是认证的主力。没有凭据就直接返回 401。</div>
+    </div>
+
+    <p>这里有一个关键概念：<strong>Auto-Configuration（自动配置）</strong>。</p>
+
+    <p>你没有写任何安全配置代码，但 Spring Security 已经帮你配好了一条完整的 FilterChain。这要归功于 <code>SecurityAutoConfiguration</code>——Spring Boot 的自动配置机制检测到 classpath 下有 Spring Security 的 jar，就自动注册了一套默认安全规则。</p>
+
+    <div class="sidenote">
+      <span class="sidenote-label">深入理解</span>
+      自动配置的本质是 <code>@ConditionalOnClass</code> 注解。Spring Boot 启动时检查 classpath 是否有 <code>SecurityFilterChain</code> 类，如果有，就加载 <code>SecurityAutoConfiguration</code>。这就是 Spring Boot 的「约定优于配置」哲学。
+    </div>
+
+    <p>默认配置具体做了什么？三件事：</p>
+
+    <p>第一，启用 HTTP Basic 认证。这是最简单的认证方式——每次请求都在 HTTP 头里带上 <code>Authorization: Basic base64(user:password)</code>。适合 API 调试，不适合生产环境。</p>
+
+    <p>第二，生成内存用户。用户名 <code>user</code>，密码随机生成并打印在日志里。这个用户信息存在内存中，应用重启就变了。</p>
+
+    <p>第三，保护所有接口。任何请求都需要认证，没有例外。</p>
+
+    <div class="step-header">
+      <span class="step-number">5</span>
+      <h2 style="margin-top:0; border:none; padding:0;">第一次自定义</h2>
+    </div>
+
+    <p>默认行为演示完了，现在我们来改它。创建一个配置类，放开 <code>/api/hello</code> 接口：</p>
+
+    <pre><code>@Configuration
+@EnableWebSecurity
+public class SecurityConfig {
+
+    @Bean
+    public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
+        http
+            .csrf(csrf -> csrf.disable())
+            .authorizeHttpRequests(auth -> auth
+                .requestMatchers("/api/hello").permitAll()  // 放行
+                .anyRequest().authenticated()               // 其余都要认证
+            )
+            .httpBasic(Customizer.withDefaults());          // 保留 Basic Auth
+
+        return http.build();
+    }
+}</code></pre>
+
+    <p>重启项目，再试一次：</p>
+
+    <div class="terminal">
+      <div class="terminal-header">
+        <span class="terminal-dot red"></span>
+        <span class="terminal-dot yellow"></span>
+        <span class="terminal-dot green"></span>
+      </div>
+      <div class="terminal-body">
+<span class="prompt">$</span> curl -i http://localhost:8080/api/hello
+
+<span class="info">HTTP/1.1 200 </span>
+Hello, Security!
+
+<span class="comment"># 不需要用户名密码了！</span>
+      </div>
+    </div>
+
+    <p>注意两件事：第一，日志里不再有 <code>Using generated security password</code>——因为一旦你定义了自己的 <code>SecurityFilterChain</code> Bean，Spring Boot 的自动配置就退出了，不再帮你生成默认用户。第二，<code>/api/hello</code> 现在是公开的，但如果你新建一个 <code>/api/secret</code> 接口，它仍然需要认证。</p>
+
+    <div class="before-after">
+      <div class="panel">
+        <div class="panel-label before">加依赖，不写配置</div>
+        <div class="panel-body">
+          所有接口 → 401<br>
+          用户名: user<br>
+          密码: 日志里随机生成<br>
+          认证方式: HTTP Basic<br>
+          用户存储: 内存
+        </div>
+      </div>
+      <div class="panel">
+        <div class="panel-label after">写了 SecurityFilterChain</div>
+        <div class="panel-body">
+          /api/hello → 200（公开）<br>
+          其他接口 → 401<br>
+          用户名/密码: 未定义（需后续配置）<br>
+          认证方式: HTTP Basic<br>
+          自动配置: 已退出
+        </div>
+      </div>
+    </div>
+
+    <div class="callout callout-warning">
+      <div class="callout-title">为什么密码没了？</div>
+      <p>这是一个重要的机制：<strong>自动配置和你的自定义配置是互斥的</strong>。当你定义了自己的 <code>SecurityFilterChain</code> Bean，Spring Boot 的 <code>SecurityAutoConfiguration</code> 中的用户配置就不再生效。后续我们需要自己定义用户信息来源（数据库），这是第 4 课的内容。</p>
+    </div>
+
+    <h2>核心收获</h2>
+
+    <p>这节课你亲手验证了三件事：</p>
+
+    <p>一、Spring Security 的「零配置」不是没有配置，而是自动配置帮你写了一套默认规则。这背后是 Spring Boot 的 <code>@ConditionalOnClass</code> 机制在起作用。</p>
+
+    <p>二、默认规则的行为是：所有接口需要认证，认证方式是 HTTP Basic，用户信息存在内存中。这在开发调试时很方便，但生产环境远远不够。</p>
+
+    <p>三、一旦你定义了自己的 <code>SecurityFilterChain</code> Bean，自动配置就退出了。你获得了完全的控制权，但也承担了全部的配置责任。</p>
+
+    <h2>动手挑战</h2>
+
+    <div class="quiz-container">
+      <h4>自检题：关于 Spring Security 的默认行为，以下哪个说法是正确的？</h4>
+      <div class="quiz-option" data-correct="false" onclick="checkAnswer(this)">
+        A. 不加任何配置时，所有接口都是公开的，需要手动开启保护
+      </div>
+      <div class="quiz-option" data-correct="true" onclick="checkAnswer(this)">
+        B. 加了 spring-boot-starter-security 依赖后，所有接口默认需要认证
+      </div>
+      <div class="quiz-option" data-correct="false" onclick="checkAnswer(this)">
+        C. 定义自己的 SecurityFilterChain 后，自动配置生成的默认用户仍然可用
+      </div>
+      <div class="quiz-option" data-correct="false" onclick="checkAnswer(this)">
+        D. HTTP Basic 认证是最安全的认证方式，适合生产环境使用
+      </div>
+      <div class="quiz-feedback" id="quiz-feedback"></div>
+    </div>
+
+    <div class="callout callout-info">
+      <div class="callout-title">动手任务</div>
+      <p>在完成 quiz 之后，请完成以下练习：</p>
+      <p>1. 创建项目，加上 Spring Security 依赖，启动观察日志中的默认密码</p>
+      <p>2. 用 curl 测试：不带凭据（401）→ 带凭据（200）</p>
+      <p>3. 写一个 SecurityConfig，放行一个接口，锁定另一个接口</p>
+      <p>4. 思考：如果我把 <code>.httpBasic()</code> 也去掉，会发生什么？试试看。</p>
+    </div>
+
+    <div class="callout callout-info">
+      <div class="callout-title">推荐阅读</div>
+      <p><a href="https://docs.spring.io/spring-security/reference/servlet/authentication/index.html">Spring Security 官方文档 - Authentication</a>，重点看「What is Authentication?」和「What is Authorization?」两个小节，配合本课的体验来理解。</p>
+    </div>
+
+    <div class="followup-reminder">
+      <strong>有疑问？随时追问</strong>
+      比如：「为什么 csrf 要 disable？」「HttpSecurity 的链式调用是怎么实现的？」「自动配置退出的具体判断逻辑是什么？」——都可以问我。
+    </div>
+
+    <div class="lesson-footer">
+      <a href="0001-spring-security-landscape.html" class="prev-lesson">← 上一课：全景图</a>
+      <a href="0003-filterchain-deep-dive.html" class="next-lesson">下一课：FilterChain 深入拆解 →</a>
+    </div>
+
+  </div>
+
+  <script>
+    function checkAnswer(el) {
+      const container = el.closest('.quiz-container');
+      const options = container.querySelectorAll('.quiz-option');
+      const feedback = container.querySelector('.quiz-feedback');
+
+      if (container.dataset.answered) return;
+      container.dataset.answered = 'true';
+
+      const isCorrect = el.dataset.correct === 'true';
+
+      options.forEach(opt => {
+        if (opt.dataset.correct === 'true') {
+          opt.classList.add('correct');
+        } else if (opt === el && !isCorrect) {
+          opt.classList.add('wrong');
+        }
+        opt.style.pointerEvents = 'none';
+      });
+
+      feedback.style.display = 'block';
+      if (isCorrect) {
+        feedback.innerHTML = '✅ <strong>正确！</strong>加了 spring-boot-starter-security 后，SecurityAutoConfiguration 自动注册了一条保护所有接口的 FilterChain。这就是 Spring Security「零配置即安全」的含义。';
+        feedback.style.color = '#065f46';
+      } else {
+        feedback.innerHTML = '❌ <strong>再想想。</strong>正确答案是 B。A 错在默认是全部保护的，不是全部公开；C 错在自定义 SecurityFilterChain 后自动配置退出，默认用户消失；D 错在 HTTP Basic 每次传输明文密码（仅 Base64 编码），不适合生产环境。';
+        feedback.style.color = '#991b1b';
+      }
+    }
+  </script>
+</body>
+</html>
