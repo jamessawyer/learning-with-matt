@@ -1,0 +1,594 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>第 4 课 — 构建生命周期：从 mvn compile 到 mvn deploy</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    .quiz { background: #f8fafc; border: 2px solid var(--color-accent); border-radius: 10px; padding: 1.5rem; margin: 2em 0; }
+    .quiz-title { font-family: var(--font-sans); font-weight: 700; font-size: 0.95rem; color: var(--color-accent); margin-bottom: 1rem; }
+    .quiz-option { display: block; padding: 0.6rem 1rem; margin: 0.4rem 0; border: 1px solid var(--color-border); border-radius: 6px; cursor: pointer; font-family: var(--font-sans); font-size: 0.9rem; transition: all 0.2s; background: #fff; }
+    .quiz-option:hover { border-color: var(--color-accent); background: var(--color-accent-light); }
+    .quiz-option.correct { border-color: var(--color-success-border); background: var(--color-success); }
+    .quiz-option.wrong { border-color: #dc3545; background: #f8d7da; }
+    .quiz-feedback { font-family: var(--font-sans); font-size: 0.85rem; margin-top: 0.75rem; padding: 0.5rem 0.75rem; border-radius: 4px; display: none; }
+    .quiz-feedback.show { display: block; }
+    .cmd-output { background: #1e1e1e; color: #d4d4d4; border-radius: 6px; padding: 1rem 1.25rem; font-family: var(--font-mono); font-size: 0.82rem; line-height: 1.6; overflow-x: auto; margin: 1em 0; white-space: pre; }
+    .cmd-output .prompt { color: #6a9955; }
+    .cmd-output .highlight { color: #dcdcaa; }
+    .cmd-output .comment { color: #6a9955; }
+    .cmd-output .phase { color: #569cd6; }
+    .cmd-output .plugin { color: #dcdcaa; }
+    .cmd-output .success { color: #4ec9b0; }
+    /* Phase timeline */
+    .phase-timeline { display: flex; flex-wrap: wrap; gap: 0; margin: 1.5em 0; align-items: stretch; }
+    .phase-item { font-family: var(--font-sans); font-size: 0.78rem; padding: 0.5rem 0.6rem; border: 1px solid var(--color-border); background: #fff; text-align: center; position: relative; flex: 0 0 auto; min-width: 80px; }
+    .phase-item.core { border-color: var(--color-accent); background: var(--color-accent-light); font-weight: 600; }
+    .phase-item .phase-plugin { display: block; font-size: 0.68rem; color: var(--color-text-secondary); margin-top: 0.2rem; font-weight: 400; }
+    .phase-connector { display: flex; align-items: center; font-size: 1rem; color: var(--color-text-secondary); padding: 0 0.15rem; }
+    /* Phase detail cards */
+    .phase-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1.5em 0; }
+    .phase-card { border: 1px solid var(--color-border); border-radius: 8px; padding: 1rem 1.25rem; background: #fff; }
+    .phase-card .phase-name { font-family: var(--font-mono); font-weight: 700; font-size: 0.9rem; color: var(--color-accent); margin-bottom: 0.3rem; }
+    .phase-card .phase-desc { font-family: var(--font-sans); font-size: 0.82rem; color: var(--color-text-secondary); line-height: 1.5; }
+    .phase-card .phase-plugin-name { font-family: var(--font-mono); font-size: 0.75rem; color: #6d28d9; background: #f3f0ff; padding: 0.15rem 0.4rem; border-radius: 3px; display: inline-block; margin-top: 0.4rem; }
+    .phase-card .phase-frontend { font-family: var(--font-sans); font-size: 0.75rem; color: #0369a1; margin-top: 0.3rem; }
+    @media (max-width: 768px) { .phase-cards { grid-template-columns: 1fr; } .phase-timeline { flex-direction: column; } .phase-connector { justify-content: center; transform: rotate(90deg); } }
+    /* Lifecycle comparison */
+    .lifecycle-table { width: 100%; border-collapse: collapse; margin: 1.5em 0; font-size: 0.88rem; }
+    .lifecycle-table th { background: var(--color-code-bg); font-family: var(--font-sans); font-weight: 600; padding: 0.6rem 0.8rem; border-bottom: 2px solid var(--color-border); }
+    .lifecycle-table td { padding: 0.5rem 0.8rem; border-bottom: 1px solid var(--color-border); vertical-align: top; }
+    .lifecycle-table .lc-name { font-family: var(--font-mono); font-weight: 600; color: var(--color-accent); white-space: nowrap; }
+    .lifecycle-table .lc-phases { font-family: var(--font-mono); font-size: 0.8rem; color: var(--color-text-secondary); }
+    /* Command breakdown */
+    .cmd-breakdown { margin: 1.5em 0; }
+    .cmd-row { display: flex; align-items: center; gap: 0.75rem; padding: 0.6rem 0; border-bottom: 1px solid var(--color-border); }
+    .cmd-row:last-child { border-bottom: none; }
+    .cmd-label { font-family: var(--font-mono); font-weight: 700; font-size: 0.85rem; color: var(--color-accent); min-width: 140px; flex-shrink: 0; }
+    .cmd-chain { font-family: var(--font-mono); font-size: 0.78rem; color: var(--color-text-secondary); line-height: 1.6; }
+    .cmd-chain .active-phase { color: var(--color-accent); font-weight: 600; }
+  </style>
+</head>
+<body>
+
+<div class="lesson-meta">
+  <span class="lesson-number">Lesson 04</span> &middot; 构建生命周期：从 mvn compile 到 mvn deploy &middot; 预计阅读 30 分钟
+</div>
+
+<div class="prose">
+
+<h1>构建生命周期：从 mvn compile 到 mvn deploy</h1>
+
+<p>前三课建立了 Maven 的基础认知：它是什么、pom.xml 怎么读、依赖怎么管理。这节课进入 Maven 的"引擎室"——构建生命周期。你会理解当你敲下 <code>mvn package</code> 时，Maven 内部到底发生了什么。这是从"会用 Maven"到"理解 Maven"的关键一步。</p>
+
+<div class="analogy-box">
+  <p>前端的 <code>npm run build</code> 背后是你在 <code>package.json</code> 的 <code>scripts</code> 里定义的一系列命令。Maven 的构建生命周期也是类似的概念，但更标准化——你不需要自己定义步骤，Maven 内置了一套完整的流水线，每个阶段（phase）都有明确的职责。</p>
+  <p>如果说 npm scripts 是"你自己写流水线"，Maven 生命周期就是"流水线已经写好，你只管调用"。</p>
+</div>
+
+<h2>三条内置生命周期</h2>
+
+<p>Maven 定义了三条独立的生命周期（lifecycle），每条是一组有序的 phase：</p>
+
+<table class="lifecycle-table">
+  <tr><th>生命周期</th><th>职责</th><th>包含的 phase</th><th>前端类比</th></tr>
+  <tr>
+    <td class="lc-name">clean</td>
+    <td>清理上次构建产物</td>
+    <td class="lc-phases">pre-clean → clean → post-clean</td>
+    <td><code>rm -rf dist/</code></td>
+  </tr>
+  <tr>
+    <td class="lc-name">default</td>
+    <td>编译、测试、打包、部署</td>
+    <td class="lc-phases">validate → initialize → ... → deploy（23 个 phase）</td>
+    <td><code>npm run build && npm publish</code></td>
+  </tr>
+  <tr>
+    <td class="lc-name">site</td>
+    <td>生成项目文档站点</td>
+    <td class="lc-phases">pre-site → site → post-site → site-deploy</td>
+    <td><code>npm run docs:build && npm run docs:deploy</code></td>
+  </tr>
+</table>
+
+<div class="sidenote">
+  <span class="sidenote-label">实用提示</span>
+  99% 的时间你只会用到 clean 和 default。site 生命周期在实际开发中很少使用（大多数项目用 Javadoc 或 Swagger 生成文档）。
+</div>
+
+<h2>Clean 生命周期：最简单的开始</h2>
+
+<p>clean 生命周期只有 3 个 phase，作用就是删除 <code>target/</code> 目录：</p>
+
+<table>
+  <tr><th>Phase</th><th>作用</th><th>前端类比</th></tr>
+  <tr><td><code>pre-clean</code></td><td>清理前的准备工作（很少用）</td><td>—</td></tr>
+  <tr><td><code>clean</code></td><td>删除 <code>target/</code> 目录</td><td><code>rm -rf dist/</code></td></tr>
+  <tr><td><code>post-clean</code></td><td>清理后的收尾工作（很少用）</td><td>—</td></tr>
+</table>
+
+<p>你平时用的 <code>mvn clean</code> 就是触发了这条生命周期的 <code>clean</code> phase。</p>
+
+<h2>Default 生命周期：核心中的核心</h2>
+
+<p>这是 Maven 最重要的生命周期，包含 23 个 phase。但别被数字吓到——你日常只需要关注其中 8 个。下面是完整流程图，核心 phase 用蓝色标注：</p>
+
+<div class="phase-timeline">
+  <div class="phase-item">validate<span class="phase-plugin">校验 pom.xml</span></div>
+  <div class="phase-connector">→</div>
+  <div class="phase-item">initialize<span class="phase-plugin">初始化属性</span></div>
+  <div class="phase-connector">→</div>
+  <div class="phase-item core">process-resources<span class="phase-plugin">resources:resources</span></div>
+  <div class="phase-connector">→</div>
+  <div class="phase-item core">compile<span class="phase-plugin">compiler:compile</span></div>
+  <div class="phase-connector">→</div>
+  <div class="phase-item">process-classes<span class="phase-plugin">后处理</span></div>
+  <div class="phase-connector">→</div>
+  <div class="phase-item core">test<span class="phase-plugin">surefire:test</span></div>
+  <div class="phase-connector">→</div>
+  <div class="phase-item">prepare-package<span class="phase-plugin">打包准备</span></div>
+  <div class="phase-connector">→</div>
+  <div class="phase-item core">package<span class="phase-plugin">jar:jar</span></div>
+  <div class="phase-connector">→</div>
+  <div class="phase-item">verify<span class="phase-plugin">集成测试</span></div>
+  <div class="phase-connector">→</div>
+  <div class="phase-item core">install<span class="phase-plugin">install:install</span></div>
+  <div class="phase-connector">→</div>
+  <div class="phase-item core">deploy<span class="phase-plugin">deploy:deploy</span></div>
+</div>
+
+<h3>8 个核心 Phase 详解</h3>
+
+<div class="phase-cards">
+  <div class="phase-card">
+    <div class="phase-name">compile</div>
+    <div class="phase-desc">编译 <code>src/main/java</code> 下的所有 .java 文件，输出到 <code>target/classes/</code></div>
+    <div class="phase-plugin-name">maven-compiler-plugin</div>
+    <div class="phase-frontend">≈ tsc / babel src/ → dist/</div>
+  </div>
+  <div class="phase-card">
+    <div class="phase-name">test</div>
+    <div class="phase-desc">运行 <code>src/test/java</code> 下的单元测试。失败则构建中断</div>
+    <div class="phase-plugin-name">maven-surefire-plugin</div>
+    <div class="phase-frontend">≈ npm test / jest</div>
+  </div>
+  <div class="phase-card">
+    <div class="phase-name">package</div>
+    <div class="phase-desc">将编译产物打包成 jar/war/ear 文件，输出到 <code>target/</code></div>
+    <div class="phase-plugin-name">maven-jar-plugin</div>
+    <div class="phase-frontend">≈ npm pack / webpack --mode production</div>
+  </div>
+  <div class="phase-card">
+    <div class="phase-name">install</div>
+    <div class="phase-desc">将打包好的 artifact 安装到本地仓库 <code>~/.m2/repository/</code></div>
+    <div class="phase-plugin-name">maven-install-plugin</div>
+    <div class="phase-frontend">≈ npm link（让其他项目可以引用）</div>
+  </div>
+  <div class="phase-card">
+    <div class="phase-name">deploy</div>
+    <div class="phase-desc">将 artifact 发布到远程仓库（私服 / Maven Central）</div>
+    <div class="phase-plugin-name">maven-deploy-plugin</div>
+    <div class="phase-frontend">≈ npm publish</div>
+  </div>
+  <div class="phase-card">
+    <div class="phase-name">process-resources</div>
+    <div class="phase-desc">处理 <code>src/main/resources</code> 下的配置文件（过滤变量、复制到 target）</div>
+    <div class="phase-plugin-name">maven-resources-plugin</div>
+    <div class="phase-frontend">≈ copy public/ → dist/ + 环境变量替换</div>
+  </div>
+  <div class="phase-card">
+    <div class="phase-name">validate</div>
+    <div class="phase-desc">校验 pom.xml 的正确性。如果有 XML 语法错误或必填字段缺失，在这里就会报错</div>
+    <div class="phase-plugin-name">（内置，无插件）</div>
+    <div class="phase-frontend">≈ npm 校验 package.json 格式</div>
+  </div>
+  <div class="phase-card">
+    <div class="phase-name">verify</div>
+    <div class="phase-desc">运行集成测试和代码质量检查（Checkstyle、SpotBugs 等）</div>
+    <div class="phase-plugin-name">（由用户配置插件）</div>
+    <div class="phase-frontend">≈ npm run lint && npm run e2e</div>
+  </div>
+</div>
+
+<div class="callout callout-info">
+  <div class="callout-title">关键理解：Phase 是顺序执行的</div>
+  <p>当你执行 <code>mvn package</code>，Maven 不是只跑 package 这一步。它会从 default 生命周期的第一个 phase 开始，<strong>依次执行到 package</strong>。也就是说 <code>mvn package</code> 实际执行了：validate → initialize → process-resources → compile → process-classes → test → prepare-package → package。</p>
+  <p>这就是为什么你不需要先 <code>mvn compile</code> 再 <code>mvn package</code>——package 已经包含了 compile。</p>
+</div>
+
+<h2>命令与 Phase 的关系</h2>
+
+<p>理解这个关系是掌握 Maven 命令行的关键。下面展示常用命令实际触发了哪些 phase：</p>
+
+<div class="cmd-breakdown">
+  <div class="cmd-row">
+    <div class="cmd-label">mvn compile</div>
+    <div class="cmd-chain">validate → initialize → process-resources → <span class="active-phase">compile</span></div>
+  </div>
+  <div class="cmd-row">
+    <div class="cmd-label">mvn test</div>
+    <div class="cmd-chain">... → process-resources → compile → process-classes → <span class="active-phase">test</span></div>
+  </div>
+  <div class="cmd-row">
+    <div class="cmd-label">mvn package</div>
+    <div class="cmd-chain">... → compile → test → prepare-package → <span class="active-phase">package</span></div>
+  </div>
+  <div class="cmd-row">
+    <div class="cmd-label">mvn install</div>
+    <div class="cmd-chain">... → compile → test → package → verify → <span class="active-phase">install</span></div>
+  </div>
+  <div class="cmd-row">
+    <div class="cmd-label">mvn deploy</div>
+    <div class="cmd-chain">... → compile → test → package → verify → install → <span class="active-phase">deploy</span></div>
+  </div>
+  <div class="cmd-row">
+    <div class="cmd-label">mvn clean</div>
+    <div class="cmd-chain">（clean 生命周期）pre-clean → <span class="active-phase">clean</span> → post-clean</div>
+  </div>
+  <div class="cmd-row">
+    <div class="cmd-label">mvn clean install</div>
+    <div class="cmd-chain">（clean 生命周期）clean → （default 生命周期）validate → ... → <span class="active-phase">install</span></div>
+  </div>
+</div>
+
+<div class="sidenote">
+  <span class="sidenote-label">前端类比</span>
+  这就像 npm 的 lifecycle scripts：当你运行 <code>npm publish</code>，npm 会自动先执行 <code>prepublishOnly</code> → <code>prepare</code> → <code>prepack</code> → <code>pack</code> → <code>postpack</code>。Maven 的 phase 也是这种"跑一步就带上前面所有步骤"的设计。
+</div>
+
+<h3>组合命令的奥秘</h3>
+
+<p>你可以把多条命令写在一起：</p>
+
+<pre><code>mvn clean package</code></pre>
+
+<p>这会先执行 clean 生命周期的所有 phase（删除 target/），再执行 default 生命周期从 validate 到 package 的所有 phase。等价于前端的：</p>
+
+<pre><code>rm -rf dist/ && npm run build</code></pre>
+
+<div class="callout callout-tip">
+  <div class="callout-title">最佳实践</div>
+  <p>日常开发中最常用的命令是 <code>mvn clean package -DskipTests</code>——清理后重新编译打包，跳过测试（快速验证编译是否通过）。部署前用 <code>mvn clean install</code> 确保完整构建。</p>
+</div>
+
+<h2>每个 Phase 背后绑定了什么插件？</h2>
+
+<p>Phase 本身不做任何事情——它只是一个"钩子"（hook）。真正干活的是绑定在 phase 上的<strong>插件</strong>（plugin）。</p>
+
+<div class="analogy-box">
+  <p>把 phase 想象成 Git Hooks：<code>pre-commit</code> 这个 hook 本身不检查代码，是绑定在它上面的 <code>husky</code> + <code>lint-staged</code> 在干活。Maven 的 phase 也一样——<code>compile</code> phase 本身不编译代码，是绑定在它上面的 <code>maven-compiler-plugin</code> 在编译。</p>
+</div>
+
+<p>不同 <code>packaging</code> 类型（jar/war/pom）会绑定不同的默认插件。以最常见的 <code>jar</code> 打包为例：</p>
+
+<table>
+  <tr><th>Phase</th><th>绑定的插件</th><th>插件做什么</th></tr>
+  <tr>
+    <td><code>process-resources</code></td>
+    <td><code>maven-resources-plugin:resources</code></td>
+    <td>复制 <code>src/main/resources</code> 到 <code>target/classes</code>，支持变量过滤</td>
+  </tr>
+  <tr>
+    <td><code>compile</code></td>
+    <td><code>maven-compiler-plugin:compile</code></td>
+    <td>调用 javac 编译 Java 源码</td>
+  </tr>
+  <tr>
+    <td><code>process-test-resources</code></td>
+    <td><code>maven-resources-plugin:testResources</code></td>
+    <td>复制测试资源到 <code>target/test-classes</code></td>
+  </tr>
+  <tr>
+    <td><code>test-compile</code></td>
+    <td><code>maven-compiler-plugin:testCompile</code></td>
+    <td>编译测试代码</td>
+  </tr>
+  <tr>
+    <td><code>test</code></td>
+    <td><code>maven-surefire-plugin:test</code></td>
+    <td>运行 JUnit/TestNG 单元测试</td>
+  </tr>
+  <tr>
+    <td><code>package</code></td>
+    <td><code>maven-jar-plugin:jar</code></td>
+    <td>将 target/classes 打成 .jar 文件</td>
+  </tr>
+  <tr>
+    <td><code>install</code></td>
+    <td><code>maven-install-plugin:install</code></td>
+    <td>复制 jar 到本地仓库 <code>~/.m2/repository/</code></td>
+  </tr>
+  <tr>
+    <td><code>deploy</code></td>
+    <td><code>maven-deploy-plugin:deploy</code></td>
+    <td>上传 jar 到远程 Maven 仓库</td>
+  </tr>
+</table>
+
+<div class="sidenote">
+  <span class="sidenote-label">Super POM 的馈赠</span>
+  这些默认绑定来自 Super POM（第 2 课讲过）。这就是为什么你新建一个 Maven 项目，不需要配置任何插件就能编译——Super POM 已经帮你绑好了。
+</div>
+
+<h2>查看 Phase 的实际执行过程</h2>
+
+<p>Maven 提供了一个参数让你看到完整的 phase 流转：</p>
+
+<pre><code>mvn package -X</code></pre>
+
+<p><code>-X</code> 是 debug 模式，会输出海量日志。如果只想看 phase 级别的信息，用：</p>
+
+<pre><code>mvn package -e</code></pre>
+
+<p>但最实用的方式是直接观察终端输出。一次正常的 <code>mvn install</code> 输出类似这样：</p>
+
+<div class="cmd-output"><span class="prompt">$</span> mvn install
+
+<span class="phase">[INFO]</span> --- <span class="plugin">maven-clean-plugin:3.2.0:clean</span> (default-clean) ---
+<span class="phase">[INFO]</span> Deleting /Users/lucia/projects/demo/target
+<span class="phase">[INFO]</span>
+<span class="phase">[INFO]</span> --- <span class="plugin">maven-resources-plugin:3.3.1:resources</span> (default-resources) ---
+<span class="phase">[INFO]</span> Copying 3 resources from src/main/resources to target/classes
+<span class="phase">[INFO]</span>
+<span class="phase">[INFO]</span> --- <span class="plugin">maven-compiler-plugin:3.11.0:compile</span> (default-compile) ---
+<span class="phase">[INFO]</span> Compiling 15 source files with javac [debug release 17] to target/classes
+<span class="phase">[INFO]</span>
+<span class="phase">[INFO]</span> --- <span class="plugin">maven-resources-plugin:3.3.1:testResources</span> (default-testResources) ---
+<span class="phase">[INFO]</span> Copying 1 resource from src/test/resources to target/test-classes
+<span class="phase">[INFO]</span>
+<span class="phase">[INFO]</span> --- <span class="plugin">maven-compiler-plugin:3.11.0:testCompile</span> (default-testCompile) ---
+<span class="phase">[INFO]</span> Compiling 8 source files with javac [debug release 17] to target/test-classes
+<span class="phase">[INFO]</span>
+<span class="phase">[INFO]</span> --- <span class="plugin">maven-surefire-plugin:3.1.2:test</span> (default-test) ---
+<span class="phase">[INFO]</span> Tests are skipped.
+<span class="phase">[INFO]</span>
+<span class="phase">[INFO]</span> --- <span class="plugin">maven-jar-plugin:3.3.0:jar</span> (default-jar) ---
+<span class="phase">[INFO]</span> Building jar: /Users/lucia/projects/demo/target/demo-1.0-SNAPSHOT.jar
+<span class="phase">[INFO]</span>
+<span class="phase">[INFO]</span> --- <span class="plugin">maven-install-plugin:3.1.1:install</span> (default-install) ---
+<span class="phase">[INFO]</span> Installing demo-1.0-SNAPSHOT.jar to ~/.m2/repository/...
+<span class="phase">[INFO]</span> <span class="success">BUILD SUCCESS</span></div>
+
+<p>注意每一行的格式：<code>[phase 名] --- 插件:版本:目标 ---</code>。这就是"哪个 phase 调用了哪个插件"的直接证据。</p>
+
+<h2>常用命令行参数速查</h2>
+
+<p>配合生命周期，这些参数能帮你精确控制构建行为：</p>
+
+<table>
+  <tr><th>参数</th><th>作用</th><th>前端类比</th></tr>
+  <tr>
+    <td><code>-DskipTests</code></td>
+    <td>跳过测试执行（但仍会编译测试代码）</td>
+    <td><code>npm test -- --passWithNoTests</code>（不完全等价，但效果类似）</td>
+  </tr>
+  <tr>
+    <td><code>-Dmaven.test.skip=true</code></td>
+    <td>完全跳过测试（不编译也不执行）</td>
+    <td>—</td>
+  </tr>
+  <tr>
+    <td><code>-q</code></td>
+    <td>安静模式，只输出错误信息</td>
+    <td><code>npm run build --silent</code></td>
+  </tr>
+  <tr>
+    <td><code>-X</code></td>
+    <td>Debug 模式，输出所有细节</td>
+    <td><code>DEBUG=* npm run build</code></td>
+  </tr>
+  <tr>
+    <td><code>-o</code></td>
+    <td>离线模式，不访问远程仓库</td>
+    <td>—</td>
+  </tr>
+  <tr>
+    <td><code>-T 4</code></td>
+    <td>4 线程并行构建（多模块时有用）</td>
+    <td>—</td>
+  </tr>
+  <tr>
+    <td><code>-pl module-name</code></td>
+    <td>只构建指定模块</td>
+    <td><code>npm run build --workspace=module-name</code></td>
+  </tr>
+  <tr>
+    <td><code>-am</code></td>
+    <td>同时构建依赖的模块（also-make）</td>
+    <td>—</td>
+  </tr>
+</table>
+
+<div class="callout callout-warning">
+  <div class="callout-title">-DskipTests vs -Dmaven.test.skip</div>
+  <p><code>-DskipTests</code>：编译测试代码，但不运行测试。安全，推荐日常使用。</p>
+  <p><code>-Dmaven.test.skip=true</code>：连测试代码都不编译。如果测试代码有编译错误你不会知道。只在极端场景使用。</p>
+  <p>前端类比：<code>-DskipTests</code> 相当于 <code>tsc --noEmit</code> 只检查不运行；<code>-Dmaven.test.skip</code> 相当于连类型检查都跳过了。</p>
+</div>
+
+<h2>实操：观察一次完整构建的 Phase 流转</h2>
+
+<h3>Step 1：创建一个实验项目</h3>
+
+<pre><code>mvn archetype:generate \
+  -DgroupId=com.example \
+  -DartifactId=lifecycle-demo \
+  -DarchetypeArtifactId=maven-archetype-quickstart \
+  -DinteractiveMode=false
+cd lifecycle-demo</code></pre>
+
+<h3>Step 2：逐步执行，观察每个 Phase</h3>
+
+<p>先单独运行 compile，观察输出：</p>
+
+<div class="cmd-output"><span class="prompt">$</span> mvn compile
+
+<span class="phase">[INFO]</span> --- <span class="plugin">maven-resources-plugin:3.3.1:resources</span> (default-resources) ---
+<span class="phase">[INFO]</span> Copying 1 resource from src/main/resources to target/classes
+<span class="phase">[INFO]</span>
+<span class="phase">[INFO]</span> --- <span class="plugin">maven-compiler-plugin:3.11.0:compile</span> (default-compile) ---
+<span class="phase">[INFO]</span> Compiling 1 source file with javac [debug release 17] to target/classes
+<span class="phase">[INFO]</span> <span class="success">BUILD SUCCESS</span></div>
+
+<p>注意：只有 <code>process-resources</code> 和 <code>compile</code> 两个插件被调用。Maven 从 validate 开始，但 validate 和 initialize 没有绑定插件，所以没有输出。</p>
+
+<h3>Step 3：运行 package，观察完整链路</h3>
+
+<div class="cmd-output"><span class="prompt">$</span> mvn package
+
+<span class="phase">[INFO]</span> --- <span class="plugin">maven-resources-plugin:3.3.1:resources</span> (default-resources) ---
+<span class="phase">[INFO]</span> ...
+<span class="phase">[INFO]</span> --- <span class="plugin">maven-compiler-plugin:3.11.0:compile</span> (default-compile) ---
+<span class="phase">[INFO]</span> ...
+<span class="phase">[INFO]</span> --- <span class="plugin">maven-resources-plugin:3.3.1:testResources</span> (default-testResources) ---
+<span class="phase">[INFO]</span> ...
+<span class="phase">[INFO]</span> --- <span class="plugin">maven-compiler-plugin:3.11.0:testCompile</span> (default-testCompile) ---
+<span class="phase">[INFO]</span> ...
+<span class="phase">[INFO]</span> --- <span class="plugin">maven-surefire-plugin:3.1.2:test</span> (default-test) ---
+<span class="phase">[INFO]</span> Running com.example.AppTest
+<span class="phase">[INFO]</span> Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+<span class="phase">[INFO]</span>
+<span class="phase">[INFO]</span> --- <span class="plugin">maven-jar-plugin:3.3.0:jar</span> (default-jar) ---
+<span class="phase">[INFO]</span> Building jar: .../target/lifecycle-demo-1.0-SNAPSHOT.jar
+<span class="phase">[INFO]</span> <span class="success">BUILD SUCCESS</span></div>
+
+<p>看到了吗？从 resources → compile → testResources → testCompile → test → jar，一共 6 个插件依次执行。这就是 <code>mvn package</code> 的完整链路。</p>
+
+<h3>Step 4：加上 -DskipTests 对比</h3>
+
+<div class="cmd-output"><span class="prompt">$</span> mvn package -DskipTests
+
+<span class="phase">[INFO]</span> --- <span class="plugin">maven-resources-plugin:3.3.1:resources</span> ---
+<span class="phase">[INFO]</span> --- <span class="plugin">maven-compiler-plugin:3.11.0:compile</span> ---
+<span class="phase">[INFO]</span> --- <span class="plugin">maven-resources-plugin:3.3.1:testResources</span> ---
+<span class="phase">[INFO]</span> --- <span class="plugin">maven-compiler-plugin:3.11.0:testCompile</span> ---
+<span class="phase">[INFO]</span> --- <span class="plugin">maven-surefire-plugin:3.1.2:test</span> ---
+<span class="phase">[INFO]</span> <span class="comment">Tests are skipped.</span>           <span class="comment">← 注意这里</span>
+<span class="phase">[INFO]</span> --- <span class="plugin">maven-jar-plugin:3.3.0:jar</span> ---
+<span class="phase">[INFO]</span> <span class="success">BUILD SUCCESS</span></div>
+
+<p>surefire 插件仍然被调用了，但它检测到 <code>-DskipTests</code> 参数后跳过了测试执行。测试代码仍然被编译了（testCompile 阶段正常执行）。</p>
+
+<h3>Step 5：用 clean install 观察两条生命周期的串联</h3>
+
+<div class="cmd-output"><span class="prompt">$</span> mvn clean install
+
+<span class="comment"># —— clean 生命周期 ——</span>
+<span class="phase">[INFO]</span> --- <span class="plugin">maven-clean-plugin:3.2.0:clean</span> (default-clean) ---
+<span class="phase">[INFO]</span> Deleting .../target
+
+<span class="comment"># —— default 生命周期 ——</span>
+<span class="phase">[INFO]</span> --- <span class="plugin">maven-resources-plugin:3.3.1:resources</span> ---
+<span class="phase">[INFO]</span> --- <span class="plugin">maven-compiler-plugin:3.11.0:compile</span> ---
+<span class="phase">[INFO]</span> --- <span class="plugin">maven-surefire-plugin:3.1.2:test</span> ---
+<span class="phase">[INFO]</span> --- <span class="plugin">maven-jar-plugin:3.3.0:jar</span> ---
+<span class="phase">[INFO]</span> --- <span class="plugin">maven-install-plugin:3.1.1:install</span> ---
+<span class="phase">[INFO]</span> Installing .../lifecycle-demo-1.0-SNAPSHOT.jar to ~/.m2/repository/...
+<span class="phase">[INFO]</span> <span class="success">BUILD SUCCESS</span></div>
+
+<p>先 clean（删除 target/），然后从 validate 一路走到 install。最后 install 插件把 jar 复制到了本地仓库。</p>
+
+<h2>生命周期与前端构建的完整对照</h2>
+
+<p>把所有概念串起来，做一个最终对照：</p>
+
+<table>
+  <tr><th>Maven</th><th>前端（npm/webpack）</th><th>做什么</th></tr>
+  <tr><td><code>mvn clean</code></td><td><code>rm -rf dist/</code></td><td>删除构建产物</td></tr>
+  <tr><td><code>process-resources</code></td><td>copy-webpack-plugin</td><td>复制静态资源到输出目录</td></tr>
+  <tr><td><code>mvn compile</code></td><td><code>tsc</code> / <code>babel src/ -d dist/</code></td><td>编译源码</td></tr>
+  <tr><td><code>mvn test</code></td><td><code>npm test</code> / <code>jest</code></td><td>运行单元测试</td></tr>
+  <tr><td><code>mvn package</code></td><td><code>npm run build</code> / <code>webpack --mode production</code></td><td>打包成可分发格式</td></tr>
+  <tr><td><code>mvn install</code></td><td><code>npm link</code> / <code>yarn link</code></td><td>注册到本地全局环境</td></tr>
+  <tr><td><code>mvn deploy</code></td><td><code>npm publish</code></td><td>发布到远程仓库</td></tr>
+</table>
+
+<h2>交互式测验</h2>
+
+<div class="quiz" id="quiz1">
+  <div class="quiz-title">Q1: 执行 mvn package 时，以下哪个 phase 不会被执行？</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz1', this, false)">A. compile</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz1', this, false)">B. test</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz1', this, true)">C. install</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz1', this, false)">D. process-resources</div>
+  <div class="quiz-feedback" id="quiz1-feedback"></div>
+</div>
+
+<div class="quiz" id="quiz2">
+  <div class="quiz-title">Q2: mvn clean package 的执行顺序是什么？</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz2', this, false)">A. 只执行 clean 和 package 两个 phase</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz2', this, true)">B. 先执行 clean 生命周期所有 phase，再执行 default 生命周期从 validate 到 package</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz2', this, false)">C. 先执行 package，再执行 clean</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz2', this, false)">D. 并行执行 clean 和 package</div>
+  <div class="quiz-feedback" id="quiz2-feedback"></div>
+</div>
+
+<div class="quiz" id="quiz3">
+  <div class="quiz-title">Q3: -DskipTests 和 -Dmaven.test.skip=true 的区别是什么？</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz3', this, false)">A. 没有区别，效果完全一样</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz3', this, true)">B. -DskipTests 编译测试代码但不运行；-Dmaven.test.skip 连编译都跳过</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz3', this, false)">C. -DskipTests 只跳过集成测试；-Dmaven.test.skip 跳过所有测试</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz3', this, false)">D. -DskipTests 是 Maven 3 才支持的参数</div>
+  <div class="quiz-feedback" id="quiz3-feedback"></div>
+</div>
+
+<h2>本课小结</h2>
+
+<p>这节课解构了 Maven 构建生命周期的核心机制。关键收获：</p>
+
+<p><strong>三条生命周期各司其职：</strong>clean 负责清理，default 负责构建（最重要），site 负责文档。日常只用前两条。</p>
+
+<p><strong>Phase 是顺序执行的：</strong>执行任何一个 phase，前面所有 phase 都会先执行。这就是为什么 <code>mvn package</code> 不需要你先 compile——它自动包含了。</p>
+
+<p><strong>Phase 是钩子，插件才是执行者：</strong>phase 定义了"什么时候做"，plugin 定义了"做什么"。Super POM 为每种 packaging 类型预设了默认插件绑定。</p>
+
+<p><strong>常用命令速记：</strong><code>mvn clean package -DskipTests</code> 是日常开发最高频的命令。部署用 <code>mvn clean install</code>。排查问题加 <code>-X</code>。</p>
+
+<h2>课后练习</h2>
+
+<ol>
+  <li>在你的 Spring Boot 项目中运行 <code>mvn clean package</code>，逐行阅读输出，标注每个 plugin 对应哪个 phase</li>
+  <li>分别运行 <code>mvn compile</code>、<code>mvn test</code>、<code>mvn package</code>，对比三者的输出差异，感受 phase 的递进关系</li>
+  <li>运行 <code>mvn compile -DskipTests</code> 和 <code>mvn compile -Dmaven.test.skip=true</code>，观察输出是否相同（提示：compile 阶段还没到 test，所以这两个参数在 compile 时没有区别）</li>
+  <li>故意写一个编译错误的 Java 文件，运行 <code>mvn package</code>，观察构建在哪个 phase 失败</li>
+</ol>
+
+<div class="followup-reminder">
+  <strong>有疑问？随时提问</strong>
+  比如"怎么自定义插件绑定到某个 phase？""Spring Boot 的 repackage 是怎么工作的？""怎么跳过某个特定 phase？"——下节课会讲插件机制，也可以现在就问。
+</div>
+
+</div>
+
+<div class="lesson-footer">
+  <span><a href="0003-dependency-management.html">← 上一课</a></span>
+  <span>下一课：<a href="0005-repository-settings.html" class="next-lesson">仓库与 settings.xml →</a></span>
+  <a href="../GLOSSARY.md">术语表</a>
+</div>
+
+<script>
+function checkAnswer(quizId, el, isCorrect) {
+  const quiz = document.getElementById(quizId);
+  const options = quiz.querySelectorAll('.quiz-option');
+  const feedback = document.getElementById(quizId + '-feedback');
+  if (quiz.dataset.answered) return;
+  quiz.dataset.answered = 'true';
+  options.forEach(opt => { opt.style.cursor = 'default'; opt.style.opacity = '0.6'; });
+  if (isCorrect) {
+    el.classList.add('correct'); el.style.opacity = '1';
+    feedback.textContent = '正确！你已经理解了 Maven 构建生命周期的核心机制。';
+    feedback.style.background = '#d4edda'; feedback.style.color = '#155724';
+  } else {
+    el.classList.add('wrong'); el.style.opacity = '1';
+    options.forEach(opt => { if (opt.onclick.toString().includes('true')) { opt.classList.add('correct'); opt.style.opacity = '1'; } });
+    feedback.textContent = '不太对。回顾一下对应章节，理解 phase 的顺序执行逻辑。';
+    feedback.style.background = '#f8d7da'; feedback.style.color = '#721c24';
+  }
+  feedback.classList.add('show');
+}
+</script>
+
+</body>
+</html>

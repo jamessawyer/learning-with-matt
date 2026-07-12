@@ -1,0 +1,818 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>第 12 课 — 最佳实践与问题排查</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    .quiz { background: #f8fafc; border: 2px solid var(--color-accent); border-radius: 10px; padding: 1.5rem; margin: 2em 0; }
+    .quiz-title { font-family: var(--font-sans); font-weight: 700; font-size: 0.95rem; color: var(--color-accent); margin-bottom: 1rem; }
+    .quiz-option { display: block; padding: 0.6rem 1rem; margin: 0.4rem 0; border: 1px solid var(--color-border); border-radius: 6px; cursor: pointer; font-family: var(--font-sans); font-size: 0.9rem; transition: all 0.2s; background: #fff; }
+    .quiz-option:hover { border-color: var(--color-accent); background: var(--color-accent-light); }
+    .quiz-option.correct { border-color: var(--color-success-border); background: var(--color-success); }
+    .quiz-option.wrong { border-color: #dc3545; background: #f8d7da; }
+    .quiz-feedback { font-family: var(--font-sans); font-size: 0.85rem; margin-top: 0.75rem; padding: 0.5rem 0.75rem; border-radius: 4px; display: none; }
+    .quiz-feedback.show { display: block; }
+    .cmd-output { background: #1e1e1e; color: #d4d4d4; border-radius: 6px; padding: 1rem 1.25rem; font-family: var(--font-mono); font-size: 0.82rem; line-height: 1.6; overflow-x: auto; margin: 1em 0; white-space: pre; }
+    .cmd-output .prompt { color: #6a9955; }
+    .cmd-output .highlight { color: #dcdcaa; }
+    .cmd-output .comment { color: #6a9955; }
+    .cmd-output .error { color: #f44747; }
+    .cmd-output .success { color: #4ec9b0; }
+    .cmd-output .warn { color: #ce9178; }
+    /* Error card */
+    .error-cards { display: grid; grid-template-columns: 1fr; gap: 1.25rem; margin: 1.5em 0; }
+    .error-card { border: 1px solid var(--color-border); border-radius: 8px; overflow: hidden; background: #fff; }
+    .error-card .ec-header { padding: 0.75rem 1.25rem; font-family: var(--font-mono); font-size: 0.85rem; font-weight: 700; color: #dc2626; background: #fef2f2; border-bottom: 1px solid var(--color-border); }
+    .error-card .ec-body { padding: 1rem 1.25rem; }
+    .error-card .ec-cause { font-family: var(--font-sans); font-size: 0.82rem; color: var(--color-text-secondary); margin-bottom: 0.5rem; }
+    .error-card .ec-fix { font-family: var(--font-sans); font-size: 0.82rem; color: #059669; }
+    .error-card .ec-fix strong { color: #059669; }
+    /* Version timeline */
+    .version-timeline { display: flex; flex-direction: column; gap: 0; margin: 1.5em 0; }
+    .vt-item { display: flex; align-items: flex-start; gap: 1rem; padding: 0.75rem 0; border-left: 2px solid var(--color-border); margin-left: 1rem; padding-left: 1.5rem; position: relative; }
+    .vt-item::before { content: ''; position: absolute; left: -6px; top: 1rem; width: 10px; height: 10px; border-radius: 50%; background: var(--color-accent); border: 2px solid #fff; }
+    .vt-item .vt-ver { font-family: var(--font-mono); font-weight: 700; font-size: 0.85rem; min-width: 140px; }
+    .vt-item .vt-desc { font-family: var(--font-sans); font-size: 0.82rem; color: var(--color-text-secondary); }
+    .vt-item .vt-tag { font-family: var(--font-mono); font-size: 0.72rem; padding: 0.1rem 0.4rem; border-radius: 3px; display: inline-block; margin-left: 0.5rem; }
+    .vt-item .vt-tag.snapshot { background: #fef3c7; color: #d97706; }
+    .vt-item .vt-tag.release { background: #d1fae5; color: #059669; }
+    /* Perf tips */
+    .perf-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1.5em 0; }
+    .perf-item { border: 1px solid var(--color-border); border-radius: 8px; padding: 1rem 1.25rem; background: #fff; }
+    .perf-item .pi-title { font-family: var(--font-sans); font-weight: 700; font-size: 0.85rem; margin-bottom: 0.3rem; }
+    .perf-item .pi-cmd { font-family: var(--font-mono); font-size: 0.78rem; color: var(--color-accent); margin-bottom: 0.3rem; }
+    .perf-item .pi-desc { font-family: var(--font-sans); font-size: 0.78rem; color: var(--color-text-secondary); line-height: 1.5; }
+    .perf-item .pi-gain { font-family: var(--font-sans); font-size: 0.75rem; color: #059669; font-weight: 600; margin-top: 0.3rem; }
+    @media (max-width: 768px) { .perf-grid { grid-template-columns: 1fr; } }
+    /* Maven vs Gradle */
+    .mvsg { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; margin: 1.5em 0; }
+    .mvsg-col { border: 1px solid var(--color-border); border-radius: 8px; padding: 1.25rem; background: #fff; }
+    .mvsg-col h4 { font-family: var(--font-sans); font-size: 0.9rem; margin: 0 0 0.75rem 0; padding-bottom: 0.5rem; border-bottom: 2px solid; }
+    .mvsg-col.maven h4 { color: #2563eb; border-color: #2563eb; }
+    .mvsg-col.gradle h4 { color: #059669; border-color: #059669; }
+    @media (max-width: 768px) { .mvsg { grid-template-columns: 1fr; } }
+    /* Checklist */
+    .checklist { margin: 1.5em 0; padding: 1.25rem 1.5rem; background: #f0fdf4; border: 1px solid #86efac; border-radius: 8px; }
+    .checklist-item { font-family: var(--font-sans); font-size: 0.85rem; padding: 0.4rem 0; display: flex; align-items: flex-start; gap: 0.5rem; }
+    .checklist-item::before { content: '✓'; color: #059669; font-weight: 700; flex-shrink: 0; }
+    /* Course complete banner */
+    .complete-banner { text-align: center; padding: 2rem; margin: 2em 0; background: linear-gradient(135deg, #dbeafe 0%, #ede9fe 100%); border-radius: 12px; border: 2px solid var(--color-accent); }
+    .complete-banner h2 { font-family: var(--font-sans); color: var(--color-accent); margin-bottom: 0.5rem; }
+    .complete-banner p { font-family: var(--font-sans); font-size: 0.9rem; color: var(--color-text-secondary); }
+  </style>
+</head>
+<body>
+
+<div class="lesson-meta">
+  <span class="lesson-number">Lesson 12</span> &middot; 最佳实践与问题排查 &middot; 预计阅读 40 分钟
+</div>
+
+<div class="prose">
+
+<h1>最佳实践与问题排查</h1>
+
+<p>这是课程的最后一课。前 11 课建立了 Maven 的完整知识体系——从基础概念到插件系统，从多模块项目到 Profile 配置。这节课把所有知识凝聚为可操作的实践指南：项目结构怎么组织、版本号怎么管理、常见报错怎么排查、构建性能怎么优化。最后通过一个综合演练，从零搭建一个完整的 Spring Boot 多模块项目。</p>
+
+<div class="analogy-box">
+  <p>前端的 ESLint 配置有一组 <code>recommended</code> 规则——遵循它们不会让你成为最好的开发者，但能避免 90% 的常见问题。Maven 的最佳实践也是同样的角色：不是强制规则，而是经过无数项目验证的"经验共识"。遵循它们，你的 Maven 项目会更稳定、更可维护、更少踩坑。</p>
+</div>
+
+<h2>项目结构最佳实践</h2>
+
+<p>好的项目结构是团队协作的基础。以下是经过大量生产项目验证的 Maven 项目组织原则：</p>
+
+<h3>标准目录结构</h3>
+
+<pre><code>my-project/
+├── pom.xml                          <span class="comment">← 父 POM（多模块）或项目 POM（单模块）</span>
+├── src/
+│   ├── main/
+│   │   ├── java/                    <span class="comment">← Java 源码</span>
+│   │   │   └── com/example/myapp/
+│   │   │       ├── controller/      <span class="comment">← 按功能分包，不按技术分层</span>
+│   │   │       ├── service/
+│   │   │       ├── repository/
+│   │   │       └── config/
+│   │   └── resources/               <span class="comment">← 配置文件、静态资源</span>
+│   │       ├── application.yml
+│   │       └── mapper/              <span class="comment">← MyBatis XML 映射文件</span>
+│   └── test/
+│       ├── java/                    <span class="comment">← 测试代码，镜像 main 的包结构</span>
+│       │   └── com/example/myapp/
+│       └── resources/               <span class="comment">← 测试专用配置</span>
+│           └── application-test.yml
+└── .mvn/                            <span class="comment">← Maven Wrapper（可选但推荐）</span>
+    ├── maven-wrapper.jar
+    └── maven-wrapper.properties</code></pre>
+
+<div class="callout callout-tip">
+  <div class="callout-title">Maven Wrapper：团队一致性</div>
+  <p><code>mvn wrapper:wrapper</code> 会在项目中生成 Maven Wrapper。之后团队成员不需要自己安装 Maven——运行 <code>./mvnw</code>（而非 <code>mvn</code>）会自动下载并使用指定版本的 Maven。</p>
+  <p>前端类比：类似于 <code>corepack</code> 或 <code>.nvmrc</code>——锁定 Node.js 版本，确保团队成员使用相同版本。Maven Wrapper 锁定的是 Maven 版本。</p>
+</div>
+
+<h3>命名规范</h3>
+
+<table>
+  <tr><th>元素</th><th>规范</th><th>示例</th></tr>
+  <tr>
+    <td>groupId</td>
+    <td>反向域名，全小写</td>
+    <td><code>com.example.myshop</code></td>
+  </tr>
+  <tr>
+    <td>artifactId</td>
+    <td>全小写，短横线分隔</td>
+    <td><code>my-shop-service</code></td>
+  </tr>
+  <tr>
+    <td>包名</td>
+    <td>与 groupId 一致，全小写</td>
+    <td><code>com.example.myshop.service</code></td>
+  </tr>
+  <tr>
+    <td>多模块命名</td>
+    <td>共享前缀 + 功能后缀</td>
+    <td><code>my-shop-common</code>, <code>my-shop-api</code></td>
+  </tr>
+</table>
+
+<div class="sidenote">
+  <span class="sidenote-label">前端类比</span>
+  这类似于 npm 的 <code>@scope/package-name</code> 命名规范。groupId 相当于 scope，artifactId 相当于 package name。保持一致的命名让项目更容易被理解和维护。
+</div>
+
+<h2>版本号管理规范</h2>
+
+<p>版本号不是随便写的。它传递了重要的信息：兼容性、稳定性、发布状态。</p>
+
+<h3>语义化版本（Semantic Versioning）</h3>
+
+<p>Maven 遵循语义化版本：<code>MAJOR.MINOR.PATCH</code></p>
+
+<div class="version-timeline">
+  <div class="vt-item">
+    <div class="vt-ver">1.0.0</div>
+    <div class="vt-desc">首个稳定版本 <span class="vt-tag release">RELEASE</span></div>
+  </div>
+  <div class="vt-item">
+    <div class="vt-ver">1.0.1</div>
+    <div class="vt-desc">修复 bug，向后兼容 <span class="vt-tag release">PATCH</span></div>
+  </div>
+  <div class="vt-item">
+    <div class="vt-ver">1.1.0</div>
+    <div class="vt-desc">新增功能，向后兼容 <span class="vt-tag release">MINOR</span></div>
+  </div>
+  <div class="vt-item">
+    <div class="vt-ver">2.0.0</div>
+    <div class="vt-desc">破坏性变更，不向后兼容 <span class="vt-tag release">MAJOR</span></div>
+  </div>
+  <div class="vt-item">
+    <div class="vt-ver">2.1.0-SNAPSHOT</div>
+    <div class="vt-desc">正在开发中的版本，不稳定 <span class="vt-tag snapshot">SNAPSHOT</span></div>
+  </div>
+</div>
+
+<h3>SNAPSHOT 的含义</h3>
+
+<p><code>-SNAPSHOT</code> 后缀表示"开发中的版本"。它在 Maven 生态中有特殊含义：</p>
+
+<pre><code><span class="comment"># SNAPSHOT 版本的行为</span>
+
+<span class="highlight">1. 每次构建都会检查远程仓库是否有更新的 SNAPSHOT</span>
+   → 如果远程有时间戳更新的 SNAPSHOT，会自动下载
+
+<span class="highlight">2. 本地 install 到仓库时，文件名包含时间戳</span>
+   → my-app-1.0.0-20260713.123456-1.jar
+
+<span class="highlight">3. 其他项目依赖 SNAPSHOT 时，每次构建都会检查更新</span>
+   → 确保使用最新的开发版本</span>
+
+<span class="comment"># 对比 RELEASE 版本</span>
+<span class="highlight">RELEASE 版本一旦发布就不可变</span>
+   → my-app-1.0.0.jar 永远是同一个文件
+   → Maven 不会重复下载已存在的 RELEASE 版本</code></pre>
+
+<div class="callout callout-info">
+  <div class="callout-title">SNAPSHOT vs RELEASE 的工作流</div>
+  <p>开发阶段使用 <code>1.0.0-SNAPSHOT</code>：团队成员每次 <code>mvn install</code> 都会发布最新的 SNAPSHOT 到本地仓库，其他模块依赖它时能获取到最新代码。</p>
+  <p>发布时去掉 <code>-SNAPSHOT</code> 后缀变成 <code>1.0.0</code>：<code>mvn deploy</code> 发布到远程仓库，这个版本就固定了，不可再修改。</p>
+  <p>前端类比：SNAPSHOT 类似于 <code>npm publish --tag next</code> 发布的 beta 版本，RELEASE 类似于 <code>npm publish --tag latest</code> 的稳定版本。</p>
+</div>
+
+<h3>版本管理最佳实践</h3>
+
+<pre><code><span class="comment"># 推荐的做法</span>
+
+<span class="highlight">1. 开发阶段始终使用 SNAPSHOT</span>
+   &lt;version&gt;1.0.0-SNAPSHOT&lt;/version&gt;
+
+<span class="highlight">2. 使用 ${revision} 统一管理多模块版本</span>
+   &lt;properties&gt;
+     &lt;revision&gt;1.0.0-SNAPSHOT&lt;/revision&gt;
+   &lt;/properties&gt;
+
+<span class="highlight">3. 发布时通过 CI 参数去掉 -SNAPSHOT</span>
+   mvn deploy -Drevision=1.0.0
+
+<span class="highlight">4. 发布后立即升级版本号</span>
+   1.0.0 → 1.1.0-SNAPSHOT（开始下一轮开发）
+
+<span class="comment"># 不推荐的做法</span>
+
+<span class="error">✗ 手动修改每个子模块的 version</span>
+<span class="error">✗ 在 RELEASE 版本上继续开发（应该升级版本号）</span>
+<span class="error">✗ 使用日期作为版本号（除非是 SNAPSHOT 的自动时间戳）</span></code></pre>
+
+<h2>常见报错排查指南</h2>
+
+<p>Maven 的报错信息有时很晦涩。以下是开发者最常遇到的错误和解决方案：</p>
+
+<div class="error-cards">
+  <div class="error-card">
+    <div class="ec-header">Could not resolve dependencies / Could not find artifact</div>
+    <div class="ec-body">
+      <div class="ec-cause"><strong>原因：</strong>Maven 在本地仓库和远程仓库中都找不到指定的依赖。</div>
+      <div class="ec-fix"><strong>排查步骤：</strong><br>
+      1. 检查 GAV 坐标是否拼写正确（groupId、artifactId、version）<br>
+      2. 运行 <code>mvn dependency:tree</code> 看是哪个依赖引入了问题<br>
+      3. 如果是公司内部依赖，检查 settings.xml 的仓库配置<br>
+      4. 尝试 <code>mvn clean install -U</code> 强制更新 SNAPSHOT<br>
+      5. 删除本地仓库中对应的目录，让 Maven 重新下载</div>
+    </div>
+  </div>
+
+  <div class="error-card">
+    <div class="ec-header">Could not transfer artifact / Connection refused</div>
+    <div class="ec-body">
+      <div class="ec-cause"><strong>原因：</strong>网络问题，无法连接到远程仓库（Maven Central 或私有仓库）。</div>
+      <div class="ec-fix"><strong>排查步骤：</strong><br>
+      1. 检查网络连接<br>
+      2. 检查 settings.xml 的 proxy 配置<br>
+      3. 如果使用公司代理，检查是否需要配置认证<br>
+      4. 配置国内镜像加速（阿里云、腾讯云）<br>
+      5. 临时使用 <code>-o</code>（离线模式）跳过远程仓库</div>
+    </div>
+  </div>
+
+  <div class="error-card">
+    <div class="ec-header">Compilation failure / package does not exist</div>
+    <div class="ec-body">
+      <div class="ec-cause"><strong>原因：</strong>Java 版本不匹配，或依赖的 jar 没有正确引入。</div>
+      <div class="ec-fix"><strong>排查步骤：</strong><br>
+      1. 检查 <code>java -version</code> 和 pom.xml 的 <code>maven.compiler.source</code> 是否一致<br>
+      2. 运行 <code>mvn dependency:tree</code> 确认依赖是否存在<br>
+      3. 检查 import 语句的包名是否正确<br>
+      4. 如果是多模块项目，确认依赖的模块已经 <code>mvn install</code></div>
+    </div>
+  </div>
+
+  <div class="error-card">
+    <div class="ec-header">Plugin execution not covered by lifecycle configuration</div>
+    <div class="ec-body">
+      <div class="ec-cause"><strong>原因：</strong>插件版本与 Maven 版本不兼容，或插件绑定到了错误的 phase。</div>
+      <div class="ec-fix"><strong>排查步骤：</strong><br>
+      1. 检查插件版本是否是最新的稳定版<br>
+      2. 检查 <code>&lt;executions&gt;</code> 中的 phase 是否正确<br>
+      3. 如果是 IDE 报错但命令行正常，这是 IDE 的 Maven 集成问题，可以忽略<br>
+      4. 运行 <code>mvn help:describe -Dplugin=xxx</code> 查看插件的可用 goal</div>
+    </div>
+  </div>
+
+  <div class="error-card">
+    <div class="ec-header">The build could not read the POM / Non-parseable POM</div>
+    <div class="ec-body">
+      <div class="ec-cause"><strong>原因：</strong>pom.xml 的 XML 格式错误——标签未闭合、特殊字符未转义、缩进问题。</div>
+      <div class="ec-fix"><strong>排查步骤：</strong><br>
+      1. 用 IDE 或 XML 验证工具检查 pom.xml 格式<br>
+      2. 检查是否有未转义的 <code>&lt;</code> <code>&gt;</code> <code>&amp;</code> 字符<br>
+      3. 检查标签是否正确嵌套和闭合<br>
+      4. 运行 <code>mvn help:effective-pom</code> 看 Maven 是否能解析</div>
+    </div>
+  </div>
+
+  <div class="error-card">
+    <div class="ec-header">Circular dependency / ReactorParseException</div>
+    <div class="ec-body">
+      <div class="ec-cause"><strong>原因：</strong>多模块项目中存在循环依赖——A 依赖 B，B 又依赖 A。</div>
+      <div class="ec-fix"><strong>排查步骤：</strong><br>
+      1. 运行 <code>mvn dependency:tree</code> 找出循环路径<br>
+      2. 重新设计模块依赖关系，提取公共代码到独立模块<br>
+      3. 检查是否不小心在两个模块中互相引用了对方的类</div>
+    </div>
+  </div>
+</div>
+
+<div class="callout callout-tip">
+  <div class="callout-title">万能排查命令</div>
+  <p>遇到任何 Maven 问题，先运行这三个命令获取信息：</p>
+  <p><code>mvn help:effective-pom</code> — 查看最终生效的完整 POM 配置</p>
+  <p><code>mvn dependency:tree</code> — 查看完整的依赖树</p>
+  <p><code>mvn help:active-profiles</code> — 查看当前激活的 Profile</p>
+  <p>加上 <code>-X</code> 参数可以开启调试模式，输出详细的执行过程：<code>mvn compile -X</code></p>
+</div>
+
+<h2>性能优化</h2>
+
+<p>Maven 构建速度是开发者最常抱怨的问题。以下策略可以显著加速构建：</p>
+
+<div class="perf-grid">
+  <div class="perf-item">
+    <div class="pi-title">1. 离线模式</div>
+    <div class="pi-cmd">mvn compile -o</div>
+    <div class="pi-desc">跳过远程仓库检查。当所有依赖已在本地仓库时使用。</div>
+    <div class="pi-gain">加速效果：每次构建节省 2-5 秒网络检查</div>
+  </div>
+  <div class="perf-item">
+    <div class="pi-title">2. 并行模块构建</div>
+    <div class="pi-cmd">mvnd clean install</div>
+    <div class="pi-desc">使用 Maven Daemon 并行构建无依赖关系的模块。</div>
+    <div class="pi-gain">加速效果：多模块项目构建时间减少 40-60%</div>
+  </div>
+  <div class="perf-item">
+    <div class="pi-title">3. 选择性构建</div>
+    <div class="pi-cmd">mvn install -pl my-module -am</div>
+    <div class="pi-desc">只构建变更模块及其依赖，跳过未变更的模块。</div>
+    <div class="pi-gain">加速效果：大项目中节省 50-80% 构建时间</div>
+  </div>
+  <div class="perf-item">
+    <div class="pi-title">4. 跳过测试</div>
+    <div class="pi-cmd">mvn install -DskipTests</div>
+    <div class="pi-desc">编译测试代码但不执行。快速验证编译是否通过。</div>
+    <div class="pi-gain">加速效果：测试较多时节省 30-60% 时间</div>
+  </div>
+  <div class="perf-item">
+    <div class="pi-title">5. 增量编译</div>
+    <div class="pi-cmd">mvnd（内置支持）</div>
+    <div class="pi-desc">Maven Daemon 会缓存编译结果，只重编变更的源文件。</div>
+    <div class="pi-gain">加速效果：小改动时编译时间减少 70-90%</div>
+  </div>
+  <div class="perf-item">
+    <div class="pi-title">6. 配置国内镜像</div>
+    <div class="pi-cmd">settings.xml → mirrors</div>
+    <div class="pi-desc">使用阿里云镜像替代 Maven Central，大幅加速依赖下载。</div>
+    <div class="pi-gain">加速效果：首次构建依赖下载速度提升 5-10 倍</div>
+  </div>
+</div>
+
+<pre><code><span class="comment"># 推荐的日常开发命令</span>
+
+<span class="comment"># 快速编译验证（离线 + 跳过测试）</span>
+<span class="prompt">$</span> mvn compile -o -DskipTests
+
+<span class="comment"># 完整构建但跳过测试（发布前检查）</span>
+<span class="prompt">$</span> mvn clean install -DskipTests
+
+<span class="comment"># 只构建变更的模块</span>
+<span class="prompt">$</span> mvn install -pl my-shop-service -am
+
+<span class="comment"># 使用 mvnd 并行构建（推荐安装）</span>
+<span class="prompt">$</span> mvnd clean install
+
+<span class="comment"># CI 环境的生产构建</span>
+<span class="prompt">$</span> mvn clean deploy -P prod -Drevision=1.0.0</code></pre>
+
+<div class="analogy-box">
+  <p>前端类比：这些优化策略和前端构建工具（Vite、webpack）的优化思路完全一致。离线模式 ≈ <code>--offline</code>，选择性构建 ≈ Turborepo 的 <code>--filter</code>，增量编译 ≈ Vite 的 HMR 只更新变更模块，跳过测试 ≈ <code>vitest --run</code> 只运行不监听。</p>
+</div>
+
+<h2>从 Maven 到 Gradle：何时考虑迁移</h2>
+
+<p>Gradle 是 Maven 的主要替代品。了解两者的差异有助于做出正确的技术选型。</p>
+
+<div class="mvsg">
+  <div class="mvsg-col maven">
+    <h4>Maven 的优势</h4>
+    <p style="font-family: var(--font-sans); font-size: 0.85rem; color: var(--color-text-secondary); line-height: 1.6;">
+    <strong>标准化：</strong>约定优于配置，项目结构高度一致，新人容易上手。<br>
+    <strong>稳定性：</strong>向后兼容性极好，10 年前的 pom.xml 今天仍然能用。<br>
+    <strong>生态成熟：</strong>插件丰富，文档完善，Stack Overflow 上答案多。<br>
+    <strong>XML 声明式：</strong>配置即文档，不需要编程能力就能理解和修改。
+    </p>
+  </div>
+  <div class="mvsg-col gradle">
+    <h4>Gradle 的优势</h4>
+    <p style="font-family: var(--font-sans); font-size: 0.85rem; color: var(--color-text-secondary); line-height: 1.6;">
+    <strong>构建速度：</strong>增量构建 + 构建缓存 + Daemon 进程，比 Maven 快 2-10 倍。<br>
+    <strong>灵活性：</strong>Groovy/Kotlin DSL，可以写任意构建逻辑，不受插件限制。<br>
+    <strong>Android 标准：</strong>Android 项目几乎都用 Gradle。<br>
+    <strong>脚本简洁：</strong>同样的配置，Gradle 的 build.gradle 通常比 pom.xml 短很多。
+    </p>
+  </div>
+</div>
+
+<div class="callout callout-info">
+  <div class="callout-title">什么时候考虑 Gradle？</div>
+  <p><strong>继续使用 Maven：</strong>大部分 Spring Boot 项目、团队已有 Maven 经验、项目结构标准化、不需要复杂的自定义构建逻辑。</p>
+  <p><strong>考虑迁移到 Gradle：</strong>Android 项目、构建速度成为严重瓶颈、需要高度定制化的构建流程、团队已有 Gradle 经验。</p>
+  <p>对于正在学习 Spring Boot 的你，<strong>先把 Maven 学扎实</strong>。Spring 生态的大部分项目（Spring Boot、Spring Cloud、MyBatis-Plus）都以 Maven 为主要构建工具。等你对 Maven 足够熟悉后，迁移到 Gradle 只需要一两天——核心概念（依赖、生命周期、插件）是相通的。</p>
+</div>
+
+<h2>综合演练：从零搭建 Spring Boot 多模块项目</h2>
+
+<p>最后，把 12 课学到的所有知识综合应用，从零搭建一个完整的 Spring Boot 多模块电商项目。</p>
+
+<h3>项目设计</h3>
+
+<pre><code>my-shop/                              <span class="comment">← 父模块（聚合 + 配置管理）</span>
+├── pom.xml                           <span class="comment">← 父 POM</span>
+├── my-shop-common/                   <span class="comment">← 公共工具模块</span>
+│   ├── pom.xml
+│   └── src/main/java/
+│       └── com/example/shop/common/
+│           ├── Result.java           <span class="comment">← 统一响应格式</span>
+│           └── JsonUtil.java         <span class="comment">← JSON 工具</span>
+├── my-shop-dao/                      <span class="comment">← 数据访问模块</span>
+│   ├── pom.xml
+│   └── src/main/java/
+│       └── com/example/shop/dao/
+│           ├── entity/
+│           │   └── Product.java      <span class="comment">← 商品实体</span>
+│           └── mapper/
+│               └── ProductMapper.java <span class="comment">← MyBatis Mapper</span>
+├── my-shop-api/                      <span class="comment">← API 接口模块</span>
+│   ├── pom.xml
+│   └── src/main/java/
+│       └── com/example/shop/api/
+│           ├── dto/
+│           │   └── ProductDTO.java   <span class="comment">← 数据传输对象</span>
+│           └── vo/
+│               └── ProductVO.java    <span class="comment">← 视图对象</span>
+└── my-shop-service/                  <span class="comment">← 业务服务模块（Spring Boot 入口）</span>
+    ├── pom.xml
+    └── src/main/java/
+        └── com/example/shop/
+            ├── ShopApplication.java  <span class="comment">← Spring Boot 启动类</span>
+            ├── controller/
+            │   └── ProductController.java
+            └── service/
+                └── ProductService.java</code></pre>
+
+<h3>Step 1：父 POM</h3>
+
+<pre><code><span class="xml-comment">&lt;!-- my-shop/pom.xml --&gt;</span>
+<span class="xml-tag">&lt;project</span> xmlns="http://maven.apache.org/POM/4.0.0"<span class="xml-tag">&gt;</span>
+  <span class="xml-tag">&lt;modelVersion&gt;</span>4.0.0<span class="xml-tag">&lt;/modelVersion&gt;</span>
+
+  <span class="xml-comment">&lt;!-- 继承 Spring Boot Parent --&gt;</span>
+  <span class="xml-tag">&lt;parent&gt;</span>
+    <span class="xml-tag">&lt;groupId&gt;</span>org.springframework.boot<span class="xml-tag">&lt;/groupId&gt;</span>
+    <span class="xml-tag">&lt;artifactId&gt;</span>spring-boot-starter-parent<span class="xml-tag">&lt;/artifactId&gt;</span>
+    <span class="xml-tag">&lt;version&gt;</span>3.2.0<span class="xml-tag">&lt;/version&gt;</span>
+  <span class="xml-tag">&lt;/parent&gt;</span>
+
+  <span class="xml-tag">&lt;groupId&gt;</span>com.example<span class="xml-tag">&lt;/groupId&gt;</span>
+  <span class="xml-tag">&lt;artifactId&gt;</span>my-shop<span class="xml-tag">&lt;/artifactId&gt;</span>
+  <span class="xml-tag">&lt;version&gt;</span>${revision}<span class="xml-tag">&lt;/version&gt;</span>
+  <span class="xml-tag">&lt;packaging&gt;</span>pom<span class="xml-tag">&lt;/packaging&gt;</span>
+
+  <span class="xml-tag">&lt;modules&gt;</span>
+    <span class="xml-tag">&lt;module&gt;</span>my-shop-common<span class="xml-tag">&lt;/module&gt;</span>
+    <span class="xml-tag">&lt;module&gt;</span>my-shop-dao<span class="xml-tag">&lt;/module&gt;</span>
+    <span class="xml-tag">&lt;module&gt;</span>my-shop-api<span class="xml-tag">&lt;/module&gt;</span>
+    <span class="xml-tag">&lt;module&gt;</span>my-shop-service<span class="xml-tag">&lt;/module&gt;</span>
+  <span class="xml-tag">&lt;/modules&gt;</span>
+
+  <span class="xml-tag">&lt;properties&gt;</span>
+    <span class="xml-comment">&lt;!-- CI-Friendly 版本号 --&gt;</span>
+    <span class="xml-tag">&lt;revision&gt;</span>1.0.0-SNAPSHOT<span class="xml-tag">&lt;/revision&gt;</span>
+    <span class="xml-tag">&lt;java.version&gt;</span>17<span class="xml-tag">&lt;/java.version&gt;</span>
+    <span class="xml-tag">&lt;mybatis-plus.version&gt;</span>3.5.5<span class="xml-tag">&lt;/mybatis-plus.version&gt;</span>
+    <span class="xml-tag">&lt;gson.version&gt;</span>2.10.1<span class="xml-tag">&lt;/gson.version&gt;</span>
+  <span class="xml-tag">&lt;/properties&gt;</span>
+
+  <span class="xml-comment">&lt;!-- 统一管理所有依赖版本 --&gt;</span>
+  <span class="xml-tag">&lt;dependencyManagement&gt;</span>
+    <span class="xml-tag">&lt;dependencies&gt;</span>
+      <span class="xml-comment">&lt;!-- 内部模块 --&gt;</span>
+      <span class="xml-tag">&lt;dependency&gt;</span>
+        <span class="xml-tag">&lt;groupId&gt;</span>com.example<span class="xml-tag">&lt;/groupId&gt;</span>
+        <span class="xml-tag">&lt;artifactId&gt;</span>my-shop-common<span class="xml-tag">&lt;/artifactId&gt;</span>
+        <span class="xml-tag">&lt;version&gt;</span>${revision}<span class="xml-tag">&lt;/version&gt;</span>
+      <span class="xml-tag">&lt;/dependency&gt;</span>
+      <span class="xml-tag">&lt;dependency&gt;</span>
+        <span class="xml-tag">&lt;groupId&gt;</span>com.example<span class="xml-tag">&lt;/groupId&gt;</span>
+        <span class="xml-tag">&lt;artifactId&gt;</span>my-shop-dao<span class="xml-tag">&lt;/artifactId&gt;</span>
+        <span class="xml-tag">&lt;version&gt;</span>${revision}<span class="xml-tag">&lt;/version&gt;</span>
+      <span class="xml-tag">&lt;/dependency&gt;</span>
+      <span class="xml-tag">&lt;dependency&gt;</span>
+        <span class="xml-tag">&lt;groupId&gt;</span>com.example<span class="xml-tag">&lt;/groupId&gt;</span>
+        <span class="xml-tag">&lt;artifactId&gt;</span>my-shop-api<span class="xml-tag">&lt;/artifactId&gt;</span>
+        <span class="xml-tag">&lt;version&gt;</span>${revision}<span class="xml-tag">&lt;/version&gt;</span>
+      <span class="xml-tag">&lt;/dependency&gt;</span>
+
+      <span class="xml-comment">&lt;!-- 第三方依赖 --&gt;</span>
+      <span class="xml-tag">&lt;dependency&gt;</span>
+        <span class="xml-tag">&lt;groupId&gt;</span>com.baomidou<span class="xml-tag">&lt;/groupId&gt;</span>
+        <span class="xml-tag">&lt;artifactId&gt;</span>mybatis-plus-boot-starter<span class="xml-tag">&lt;/artifactId&gt;</span>
+        <span class="xml-tag">&lt;version&gt;</span>${mybatis-plus.version}<span class="xml-tag">&lt;/version&gt;</span>
+      <span class="xml-tag">&lt;/dependency&gt;</span>
+      <span class="xml-tag">&lt;dependency&gt;</span>
+        <span class="xml-tag">&lt;groupId&gt;</span>com.google.code.gson<span class="xml-tag">&lt;/groupId&gt;</span>
+        <span class="xml-tag">&lt;artifactId&gt;</span>gson<span class="xml-tag">&lt;/artifactId&gt;</span>
+        <span class="xml-tag">&lt;version&gt;</span>${gson.version}<span class="xml-tag">&lt;/version&gt;</span>
+      <span class="xml-tag">&lt;/dependency&gt;</span>
+    <span class="xml-tag">&lt;/dependencies&gt;</span>
+  <span class="xml-tag">&lt;/dependencyManagement&gt;</span>
+
+  <span class="xml-comment">&lt;!-- 所有子模块公共依赖 --&gt;</span>
+  <span class="xml-tag">&lt;dependencies&gt;</span>
+    <span class="xml-tag">&lt;dependency&gt;</span>
+      <span class="xml-tag">&lt;groupId&gt;</span>org.projectlombok<span class="xml-tag">&lt;/groupId&gt;</span>
+      <span class="xml-tag">&lt;artifactId&gt;</span>lombok<span class="xml-tag">&lt;/artifactId&gt;</span>
+      <span class="xml-tag">&lt;scope&gt;</span>provided<span class="xml-tag">&lt;/scope&gt;</span>
+    <span class="xml-tag">&lt;/dependency&gt;</span>
+  <span class="xml-tag">&lt;/dependencies&gt;</span>
+
+  <span class="xml-tag">&lt;build&gt;</span>
+    <span class="xml-tag">&lt;plugins&gt;</span>
+      <span class="xml-comment">&lt;!-- flatten-maven-plugin 处理 ${revision} --&gt;</span>
+      <span class="xml-tag">&lt;plugin&gt;</span>
+        <span class="xml-tag">&lt;groupId&gt;</span>org.codehaus.mojo<span class="xml-tag">&lt;/groupId&gt;</span>
+        <span class="xml-tag">&lt;artifactId&gt;</span>flatten-maven-plugin<span class="xml-tag">&lt;/artifactId&gt;</span>
+        <span class="xml-tag">&lt;version&gt;</span>1.5.0<span class="xml-tag">&lt;/version&gt;</span>
+        <span class="xml-tag">&lt;configuration&gt;</span>
+          <span class="xml-tag">&lt;updatePomFile&gt;</span>true<span class="xml-tag">&lt;/updatePomFile&gt;</span>
+          <span class="xml-tag">&lt;flattenMode&gt;</span>resolveCiFriendliesOnly<span class="xml-tag">&lt;/flattenMode&gt;</span>
+        <span class="xml-tag">&lt;/configuration&gt;</span>
+        <span class="xml-tag">&lt;executions&gt;</span>
+          <span class="xml-tag">&lt;execution&gt;</span>
+            <span class="xml-tag">&lt;id&gt;</span>flatten<span class="xml-tag">&lt;/id&gt;</span>
+            <span class="xml-tag">&lt;phase&gt;</span>process-resources<span class="xml-tag">&lt;/phase&gt;</span>
+            <span class="xml-tag">&lt;goals&gt;</span><span class="xml-tag">&lt;goal&gt;</span>flatten<span class="xml-tag">&lt;/goal&gt;</span><span class="xml-tag">&lt;/goals&gt;</span>
+          <span class="xml-tag">&lt;/execution&gt;</span>
+          <span class="xml-tag">&lt;execution&gt;</span>
+            <span class="xml-tag">&lt;id&gt;</span>flatten.clean<span class="xml-tag">&lt;/id&gt;</span>
+            <span class="xml-tag">&lt;phase&gt;</span>clean<span class="xml-tag">&lt;/phase&gt;</span>
+            <span class="xml-tag">&lt;goals&gt;</span><span class="xml-tag">&lt;goal&gt;</span>clean<span class="xml-tag">&lt;/goal&gt;</span><span class="xml-tag">&lt;/goals&gt;</span>
+          <span class="xml-tag">&lt;/execution&gt;</span>
+        <span class="xml-tag">&lt;/executions&gt;</span>
+      <span class="xml-tag">&lt;/plugin&gt;</span>
+    <span class="xml-tag">&lt;/plugins&gt;</span>
+  <span class="xml-tag">&lt;/build&gt;</span>
+
+  <span class="xml-comment">&lt;!-- Profile 配置 --&gt;</span>
+  <span class="xml-tag">&lt;profiles&gt;</span>
+    <span class="xml-tag">&lt;profile&gt;</span>
+      <span class="xml-tag">&lt;id&gt;</span>dev<span class="xml-tag">&lt;/id&gt;</span>
+      <span class="xml-tag">&lt;activation&gt;</span>
+        <span class="xml-tag">&lt;activeByDefault&gt;</span>true<span class="xml-tag">&lt;/activeByDefault&gt;</span>
+      <span class="xml-tag">&lt;/activation&gt;</span>
+      <span class="xml-tag">&lt;properties&gt;</span>
+        <span class="xml-tag">&lt;spring.profiles.active&gt;</span>dev<span class="xml-tag">&lt;/spring.profiles.active&gt;</span>
+      <span class="xml-tag">&lt;/properties&gt;</span>
+    <span class="xml-tag">&lt;/profile&gt;</span>
+    <span class="xml-tag">&lt;profile&gt;</span>
+      <span class="xml-tag">&lt;id&gt;</span>prod<span class="xml-tag">&lt;/id&gt;</span>
+      <span class="xml-tag">&lt;properties&gt;</span>
+        <span class="xml-tag">&lt;spring.profiles.active&gt;</span>prod<span class="xml-tag">&lt;/spring.profiles.active&gt;</span>
+      <span class="xml-tag">&lt;/properties&gt;</span>
+      <span class="xml-tag">&lt;build&gt;</span>
+        <span class="xml-tag">&lt;plugins&gt;</span>
+          <span class="xml-tag">&lt;plugin&gt;</span>
+            <span class="xml-tag">&lt;artifactId&gt;</span>maven-surefire-plugin<span class="xml-tag">&lt;/artifactId&gt;</span>
+            <span class="xml-tag">&lt;configuration&gt;</span>
+              <span class="xml-tag">&lt;skipTests&gt;</span>true<span class="xml-tag">&lt;/skipTests&gt;</span>
+            <span class="xml-tag">&lt;/configuration&gt;</span>
+          <span class="xml-tag">&lt;/plugin&gt;</span>
+        <span class="xml-tag">&lt;/plugins&gt;</span>
+      <span class="xml-tag">&lt;/build&gt;</span>
+    <span class="xml-tag">&lt;/profile&gt;</span>
+  <span class="xml-tag">&lt;/profiles&gt;</span>
+<span class="xml-tag">&lt;/project&gt;</span></code></pre>
+
+<h3>Step 2：子模块 POM（以 service 为例）</h3>
+
+<pre><code><span class="xml-comment">&lt;!-- my-shop-service/pom.xml --&gt;</span>
+<span class="xml-tag">&lt;project&gt;</span>
+  <span class="xml-tag">&lt;parent&gt;</span>
+    <span class="xml-tag">&lt;groupId&gt;</span>com.example<span class="xml-tag">&lt;/groupId&gt;</span>
+    <span class="xml-tag">&lt;artifactId&gt;</span>my-shop<span class="xml-tag">&lt;/artifactId&gt;</span>
+    <span class="xml-tag">&lt;version&gt;</span>${revision}<span class="xml-tag">&lt;/version&gt;</span>
+  <span class="xml-tag">&lt;/parent&gt;</span>
+  <span class="xml-tag">&lt;artifactId&gt;</span>my-shop-service<span class="xml-tag">&lt;/artifactId&gt;</span>
+
+  <span class="xml-tag">&lt;dependencies&gt;</span>
+    <span class="xml-comment">&lt;!-- 内部模块依赖 --&gt;</span>
+    <span class="xml-tag">&lt;dependency&gt;</span>
+      <span class="xml-tag">&lt;groupId&gt;</span>com.example<span class="xml-tag">&lt;/groupId&gt;</span>
+      <span class="xml-tag">&lt;artifactId&gt;</span>my-shop-api<span class="xml-tag">&lt;/artifactId&gt;</span>
+    <span class="xml-tag">&lt;/dependency&gt;</span>
+    <span class="xml-tag">&lt;dependency&gt;</span>
+      <span class="xml-tag">&lt;groupId&gt;</span>com.example<span class="xml-tag">&lt;/groupId&gt;</span>
+      <span class="xml-tag">&lt;artifactId&gt;</span>my-shop-dao<span class="xml-tag">&lt;/artifactId&gt;</span>
+    <span class="xml-tag">&lt;/dependency&gt;</span>
+
+    <span class="xml-comment">&lt;!-- Spring Boot Starters --&gt;</span>
+    <span class="xml-tag">&lt;dependency&gt;</span>
+      <span class="xml-tag">&lt;groupId&gt;</span>org.springframework.boot<span class="xml-tag">&lt;/groupId&gt;</span>
+      <span class="xml-tag">&lt;artifactId&gt;</span>spring-boot-starter-web<span class="xml-tag">&lt;/artifactId&gt;</span>
+    <span class="xml-tag">&lt;/dependency&gt;</span>
+    <span class="xml-tag">&lt;dependency&gt;</span>
+      <span class="xml-tag">&lt;groupId&gt;</span>com.baomidou<span class="xml-tag">&lt;/groupId&gt;</span>
+      <span class="xml-tag">&lt;artifactId&gt;</span>mybatis-plus-boot-starter<span class="xml-tag">&lt;/artifactId&gt;</span>
+    <span class="xml-tag">&lt;/dependency&gt;</span>
+    <span class="xml-tag">&lt;dependency&gt;</span>
+      <span class="xml-tag">&lt;groupId&gt;</span>com.mysql<span class="xml-tag">&lt;/groupId&gt;</span>
+      <span class="xml-tag">&lt;artifactId&gt;</span>mysql-connector-j<span class="xml-tag">&lt;/artifactId&gt;</span>
+      <span class="xml-tag">&lt;scope&gt;</span>runtime<span class="xml-tag">&lt;/scope&gt;</span>
+    <span class="xml-tag">&lt;/dependency&gt;</span>
+
+    <span class="xml-comment">&lt;!-- 测试 --&gt;</span>
+    <span class="xml-tag">&lt;dependency&gt;</span>
+      <span class="xml-tag">&lt;groupId&gt;</span>org.springframework.boot<span class="xml-tag">&lt;/groupId&gt;</span>
+      <span class="xml-tag">&lt;artifactId&gt;</span>spring-boot-starter-test<span class="xml-tag">&lt;/artifactId&gt;</span>
+      <span class="xml-tag">&lt;scope&gt;</span>test<span class="xml-tag">&lt;/scope&gt;</span>
+    <span class="xml-tag">&lt;/dependency&gt;</span>
+  <span class="xml-tag">&lt;/dependencies&gt;</span>
+
+  <span class="xml-tag">&lt;build&gt;</span>
+    <span class="xml-tag">&lt;plugins&gt;</span>
+      <span class="xml-comment">&lt;!-- Spring Boot 打包插件 --&gt;</span>
+      <span class="xml-tag">&lt;plugin&gt;</span>
+        <span class="xml-tag">&lt;groupId&gt;</span>org.springframework.boot<span class="xml-tag">&lt;/groupId&gt;</span>
+        <span class="xml-tag">&lt;artifactId&gt;</span>spring-boot-maven-plugin<span class="xml-tag">&lt;/artifactId&gt;</span>
+      <span class="xml-tag">&lt;/plugin&gt;</span>
+    <span class="xml-tag">&lt;/plugins&gt;</span>
+  <span class="xml-tag">&lt;/build&gt;</span>
+<span class="xml-tag">&lt;/project&gt;</span></code></pre>
+
+<h3>Step 3：构建与运行</h3>
+
+<div class="cmd-output"><span class="prompt">$</span> <span class="comment"># 完整构建（开发环境）</span>
+<span class="prompt">$</span> mvn clean install
+
+<span class="comment">[INFO] Reactor Build Order:</span>
+<span class="comment">[INFO]   My Shop [pom]</span>
+<span class="comment">[INFO]   my-shop-common [jar]</span>
+<span class="comment">[INFO]   my-shop-dao [jar]</span>
+<span class="comment">[INFO]   my-shop-api [jar]</span>
+<span class="comment">[INFO]   my-shop-service [jar]</span>
+
+<span class="success">[INFO] BUILD SUCCESS</span>
+<span class="success">[INFO] Total time:  8.234 s</span>
+
+<span class="prompt">$</span> <span class="comment"># 生产环境构建</span>
+<span class="prompt">$</span> mvn clean package <span class="profile">-P prod</span> -Drevision=1.0.0
+
+<span class="comment">[INFO] Active Profiles: prod</span>
+<span class="comment">[INFO] Tests are skipped.</span>
+
+<span class="success">[INFO] BUILD SUCCESS</span>
+
+<span class="prompt">$</span> <span class="comment"># 运行 Spring Boot 应用</span>
+<span class="prompt">$</span> java -jar my-shop-service/target/my-shop-service-1.0.0.jar</code></pre>
+
+<h3>完整项目检查清单</h3>
+
+<div class="checklist">
+  <div class="checklist-item">父 POM 使用 <code>packaging=pom</code>，继承 <code>spring-boot-starter-parent</code></div>
+  <div class="checklist-item">使用 <code>${revision}</code> 管理版本号，配合 flatten-maven-plugin</div>
+  <div class="checklist-item"><code>dependencyManagement</code> 统一管理所有内部模块和第三方依赖版本</div>
+  <div class="checklist-item">公共依赖（Lombok）放在父 POM 的 <code>&lt;dependencies&gt;</code> 中</div>
+  <div class="checklist-item">模块依赖方向正确：service → api/dao → common，无循环依赖</div>
+  <div class="checklist-item">配置 dev/prod Profile，支持环境切换</div>
+  <div class="checklist-item">service 模块配置 <code>spring-boot-maven-plugin</code> 打 fat jar</div>
+  <div class="checklist-item">添加 Maven Wrapper（<code>mvn wrapper:wrapper</code>）锁定 Maven 版本</div>
+</div>
+
+<div class="complete-banner">
+  <h2>恭喜你完成了全部 12 课！</h2>
+  <p>从 npm 到 Maven，从单模块到多模块，从基础概念到最佳实践——你已经建立了 Maven 的完整知识体系。接下来在实际的 Spring Boot 项目中运用这些知识，它们会成为你全栈之路的坚实基石。</p>
+</div>
+
+<h2>交互式测验</h2>
+
+<div class="quiz" id="quiz1">
+  <div class="quiz-title">Q1: SNAPSHOT 版本的特点是什么？</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz1', this, false)">A. SNAPSHOT 版本一旦发布就不可修改</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz1', this, true)">B. SNAPSHOT 表示开发中的版本，Maven 每次构建都会检查远程仓库是否有更新</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz1', this, false)">C. SNAPSHOT 版本只能用于测试，不能被其他项目依赖</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz1', this, false)">D. SNAPSHOT 和 RELEASE 在 Maven 中没有任何区别</div>
+  <div class="quiz-feedback" id="quiz1-feedback"></div>
+</div>
+
+<div class="quiz" id="quiz2">
+  <div class="quiz-title">Q2: 遇到 "Could not resolve dependencies" 错误，以下哪个不是正确的排查步骤？</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz2', this, false)">A. 检查 GAV 坐标是否拼写正确</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz2', this, false)">B. 运行 mvn dependency:tree 查看依赖树</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz2', this, true)">C. 删除整个项目重新创建</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz2', this, false)">D. 检查 settings.xml 的仓库配置</div>
+  <div class="quiz-feedback" id="quiz2-feedback"></div>
+</div>
+
+<div class="quiz" id="quiz3">
+  <div class="quiz-title">Q3: 以下哪种方式不能加速 Maven 构建？</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz3', this, false)">A. 使用 mvnd（Maven Daemon）并行构建</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz3', this, false)">B. 使用 -pl 选择性构建部分模块</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz3', this, true)">C. 使用 mvn help:effective-pom 查看完整配置</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz3', this, false)">D. 使用 -o 离线模式跳过远程仓库检查</div>
+  <div class="quiz-feedback" id="quiz3-feedback"></div>
+</div>
+
+<h2>课程总结：12 课知识图谱</h2>
+
+<p>回顾一下整个课程的知识结构：</p>
+
+<table>
+  <tr><th>部分</th><th>课程</th><th>核心知识</th></tr>
+  <tr>
+    <td rowspan="3"><strong>地基</strong><br>（第 1-3 课）</td>
+    <td>1. 全景图</td>
+    <td>Maven 是什么，核心概念对照表</td>
+  </tr>
+  <tr>
+    <td>2. POM 解析</td>
+    <td>pom.xml 结构，Super POM，effective-pom</td>
+  </tr>
+  <tr>
+    <td>3. 依赖管理</td>
+    <td>GAV 坐标，传递依赖，依赖冲突，BOM</td>
+  </tr>
+  <tr>
+    <td rowspan="3"><strong>核心机制</strong><br>（第 4-6 课）</td>
+    <td>4. 生命周期</td>
+    <td>三条生命周期，23 个 phase，默认绑定</td>
+  </tr>
+  <tr>
+    <td>5. 仓库</td>
+    <td>三类仓库，settings.xml，镜像配置</td>
+  </tr>
+  <tr>
+    <td>6. 作用域</td>
+    <td>六种 scope，optional 依赖</td>
+  </tr>
+  <tr>
+    <td rowspan="2"><strong>插件系统</strong><br>（第 7-8 课）</td>
+    <td>7. 插件机制</td>
+    <td>四层架构，核心插件，配置与绑定</td>
+  </tr>
+  <tr>
+    <td>8. 常用插件</td>
+    <td>resources/shade/assembly/exec/spring-boot</td>
+  </tr>
+  <tr>
+    <td rowspan="2"><strong>多模块</strong><br>（第 9-10 课）</td>
+    <td>9. 多模块项目</td>
+    <td>parent+modules，继承vs聚合，dependencyManagement</td>
+  </tr>
+  <tr>
+    <td>10. 依赖与构建顺序</td>
+    <td>Reactor，依赖传递，${revision}，选择性构建</td>
+  </tr>
+  <tr>
+    <td rowspan="2"><strong>高级技巧</strong><br>（第 11-12 课）</td>
+    <td>11. Profiles</td>
+    <td>五种激活方式，资源过滤，多环境配置</td>
+  </tr>
+  <tr>
+    <td>12. 最佳实践</td>
+    <td>项目结构，版本管理，问题排查，性能优化</td>
+  </tr>
+</table>
+
+<h2>后续学习建议</h2>
+
+<p>Maven 课程结束了，但学习才刚刚开始。以下是接下来的学习路径建议：</p>
+
+<p><strong>1. 在真实项目中练习：</strong>用这个课程的知识搭建你的第一个 Spring Boot 多模块项目。遇到问题时回来查阅对应课程。</p>
+
+<p><strong>2. 学习 Spring Boot 核心：</strong>Maven 是构建工具，Spring Boot 是框架。接下来深入学习 Spring Boot 的自动配置、IoC、AOP 等核心概念。</p>
+
+<p><strong>3. 了解微服务生态：</strong>当你的 Spring Boot 项目变成分布式系统时，Spring Cloud Alibaba（Nacos、Sentinel、RocketMQ）会成为下一个学习目标。Maven 的多模块和依赖管理能力在微服务项目中至关重要。</p>
+
+<p><strong>4. 持续参考：</strong>这个课程的 HTML 文件会一直保留在你的 learning-maven 目录中。随时可以回来复习任何一课的内容。GLOSSARY.md 的术语对照表也是日常开发中的快速参考。</p>
+
+</div>
+
+<div class="lesson-footer">
+  <span><a href="0011-profiles.html">← 上一课</a></span>
+  <span>课程完成！<a href="../GLOSSARY.md">术语表</a> · <a href="../RESOURCES.md">资源列表</a></span>
+</div>
+
+<script>
+function checkAnswer(quizId, el, isCorrect) {
+  const quiz = document.getElementById(quizId);
+  const options = quiz.querySelectorAll('.quiz-option');
+  const feedback = document.getElementById(quizId + '-feedback');
+  if (quiz.dataset.answered) return;
+  quiz.dataset.answered = 'true';
+  options.forEach(opt => { opt.style.cursor = 'default'; opt.style.opacity = '0.6'; });
+  if (isCorrect) {
+    el.classList.add('correct'); el.style.opacity = '1';
+    feedback.textContent = '正确！你已经掌握了 Maven 的最佳实践和问题排查能力。';
+    feedback.style.background = '#d4edda'; feedback.style.color = '#155724';
+  } else {
+    el.classList.add('wrong'); el.style.opacity = '1';
+    options.forEach(opt => { if (opt.onclick.toString().includes('true')) { opt.classList.add('correct'); opt.style.opacity = '1'; } });
+    feedback.textContent = '不太对。回顾一下对应章节，理解 SNAPSHOT 的行为、排查步骤和构建优化策略。';
+    feedback.style.background = '#f8d7da'; feedback.style.color = '#721c24';
+  }
+  feedback.classList.add('show');
+}
+</script>
+
+</body>
+</html>

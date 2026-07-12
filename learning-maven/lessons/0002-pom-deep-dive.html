@@ -1,0 +1,623 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>第 2 课 — POM 深度解析：读懂 pom.xml</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    /* Lesson-specific: tag anatomy */
+    .tag-anatomy { background: #fff; border: 1px solid var(--color-border); border-radius: 8px; padding: 1.5rem; margin: 1.5em 0; }
+    .tag-anatomy-title { font-family: var(--font-sans); font-weight: 700; font-size: 0.9rem; color: var(--color-accent); margin-bottom: 0.75rem; }
+    .tag-anatomy pre { margin: 0.5em 0; }
+    .tag-anatomy .tag-note { font-family: var(--font-sans); font-size: 0.82rem; color: var(--color-text-secondary); margin-top: 0.5rem; padding-left: 1rem; border-left: 2px solid var(--color-border); }
+    /* XML syntax highlighting */
+    .xml-tag { color: #2563eb; }
+    .xml-attr { color: #7c3aed; }
+    .xml-val { color: #059669; }
+    .xml-comment { color: #6a9955; font-style: italic; }
+    .xml-required { background: #fef3c7; padding: 0 2px; border-radius: 2px; }
+    .xml-optional { background: #e0f2fe; padding: 0 2px; border-radius: 2px; }
+    /* Legend */
+    .legend { display: flex; gap: 1.5rem; font-family: var(--font-sans); font-size: 0.8rem; margin: 1em 0; }
+    .legend-item { display: flex; align-items: center; gap: 0.4rem; }
+    .legend-dot { width: 12px; height: 12px; border-radius: 3px; }
+    .legend-dot.required { background: #fef3c7; border: 1px solid #f59e0b; }
+    .legend-dot.optional { background: #e0f2fe; border: 1px solid #7dd3fc; }
+    /* Hierarchy tree */
+    .hierarchy { font-family: var(--font-mono); font-size: 0.82rem; line-height: 1.8; white-space: pre; background: var(--color-code-bg); border: 1px solid var(--color-code-border); border-radius: 6px; padding: 1.25rem 1.5rem; margin: 1em 0; overflow-x: auto; }
+    .hierarchy .required { background: #fef3c7; padding: 0 3px; border-radius: 2px; }
+    .hierarchy .optional { background: #e0f2fe; padding: 0 3px; border-radius: 2px; }
+    /* Quiz */
+    .quiz { background: #f8fafc; border: 2px solid var(--color-accent); border-radius: 10px; padding: 1.5rem; margin: 2em 0; }
+    .quiz-title { font-family: var(--font-sans); font-weight: 700; font-size: 0.95rem; color: var(--color-accent); margin-bottom: 1rem; }
+    .quiz-option { display: block; padding: 0.6rem 1rem; margin: 0.4rem 0; border: 1px solid var(--color-border); border-radius: 6px; cursor: pointer; font-family: var(--font-sans); font-size: 0.9rem; transition: all 0.2s; background: #fff; }
+    .quiz-option:hover { border-color: var(--color-accent); background: var(--color-accent-light); }
+    .quiz-option.correct { border-color: var(--color-success-border); background: var(--color-success); }
+    .quiz-option.wrong { border-color: #dc3545; background: #f8d7da; }
+    .quiz-feedback { font-family: var(--font-sans); font-size: 0.85rem; margin-top: 0.75rem; padding: 0.5rem 0.75rem; border-radius: 4px; display: none; }
+    .quiz-feedback.show { display: block; }
+    /* Command output */
+    .cmd-output { background: #1e1e1e; color: #d4d4d4; border-radius: 6px; padding: 1rem 1.25rem; font-family: var(--font-mono); font-size: 0.82rem; line-height: 1.6; overflow-x: auto; margin: 1em 0; white-space: pre; }
+    .cmd-output .prompt { color: #6a9955; }
+    .cmd-output .highlight { color: #dcdcaa; }
+    .cmd-output .comment { color: #6a9955; }
+    /* Comparison */
+    .compare-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; margin: 1.5em 0; }
+    .compare-col { border: 1px solid var(--color-border); border-radius: 8px; padding: 1.25rem; background: #fff; }
+    .compare-col h4 { font-family: var(--font-sans); font-size: 0.9rem; margin: 0 0 0.75rem 0; padding-bottom: 0.5rem; border-bottom: 2px solid; }
+    .compare-col.frontend h4 { color: #7c3aed; border-color: #7c3aed; }
+    .compare-col.backend h4 { color: var(--color-accent); border-color: var(--color-accent); }
+    @media (max-width: 768px) { .compare-grid { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+
+<div class="lesson-meta">
+  <span class="lesson-number">Lesson 02</span> &middot; POM 深度解析：读懂 pom.xml &middot; 预计阅读 30 分钟
+</div>
+
+<div class="prose">
+
+<h1>POM 深度解析：读懂 pom.xml</h1>
+
+<p>上节课我们建立了 Maven 的全局心智模型。这节课深入 Maven 的心脏——<code>pom.xml</code>。如果说 <code>package.json</code> 是前端项目的"身份证"，那 <code>pom.xml</code> 就是后端项目的"户口本 + 族谱 + 合同"三合一。它比 <code>package.json</code> 复杂得多，但结构是固定的，理解一个就理解所有。</p>
+
+<div class="analogy-box">
+  <p><code>package.json</code> 是扁平的 JSON 对象，字段之间基本独立。<code>pom.xml</code> 是嵌套的 XML 树，标签之间有继承、覆盖、合并关系。</p>
+  <p>前端类比：<code>package.json</code> 像一张表单，<code>pom.xml</code> 像一棵配置树——有些节点会从"父亲"继承，有些会被"覆盖"。</p>
+</div>
+
+<h2>pom.xml 的完整结构鸟瞰</h2>
+
+<p>先看全貌。一个完整的 pom.xml 长这样（标注了哪些是必填、哪些是选填）：</p>
+
+<div class="legend">
+  <div class="legend-item"><div class="legend-dot required"></div> 必填标签</div>
+  <div class="legend-item"><div class="legend-dot optional"></div> 选填标签（实际项目中常用）</div>
+</div>
+
+<div class="hierarchy"><span class="required">&lt;project&gt;</span>                          ← 根元素，必须
+  <span class="required">&lt;modelVersion&gt;4.0.0&lt;/modelVersion&gt;</span>    ← 固定值，永远写 4.0.0
+  <span class="required">&lt;groupId&gt;</span>com.example<span class="required">&lt;/groupId&gt;</span>         ← 组织标识（≈ npm scope）
+  <span class="required">&lt;artifactId&gt;</span>my-app<span class="required">&lt;/artifactId&gt;</span>       ← 项目名（≈ npm name）
+  <span class="required">&lt;version&gt;</span>1.0.0-SNAPSHOT<span class="required">&lt;/version&gt;</span>     ← 版本号
+  <span class="optional">&lt;packaging&gt;</span>jar<span class="optional">&lt;/packaging&gt;</span>           ← 打包格式（默认 jar）
+
+  <span class="optional">&lt;parent&gt;</span>...<span class="optional">&lt;/parent&gt;</span>                ← 继承的父 POM
+  <span class="optional">&lt;properties&gt;</span>...<span class="optional">&lt;/properties&gt;</span>          ← 变量定义（≈ .env）
+  <span class="optional">&lt;dependencies&gt;</span>...<span class="optional">&lt;/dependencies&gt;</span>      ← 依赖列表
+  <span class="optional">&lt;dependencyManagement&gt;</span>...<span class="optional">&lt;/dependencyManagement&gt;</span> ← 依赖版本管理
+  <span class="optional">&lt;build&gt;</span>...<span class="optional">&lt;/build&gt;</span>                  ← 构建配置
+    <span class="optional">&lt;plugins&gt;</span>...<span class="optional">&lt;/plugins&gt;</span>            ← 插件列表
+    <span class="optional">&lt;pluginManagement&gt;</span>...<span class="optional">&lt;/pluginManagement&gt;</span> ← 插件版本管理
+  <span class="optional">&lt;modules&gt;</span>...<span class="optional">&lt;/modules&gt;</span>              ← 子模块列表
+  <span class="optional">&lt;profiles&gt;</span>...<span class="optional">&lt;/profiles&gt;</span>            ← 环境配置集
+  <span class="optional">&lt;repositories&gt;</span>...<span class="optional">&lt;/repositories&gt;</span>      ← 自定义仓库
+  <span class="optional">&lt;distributionManagement&gt;</span>...<span class="optional">&lt;/distributionManagement&gt;</span> ← 发布仓库
+<span class="required">&lt;/project&gt;</span></div>
+
+<p>不要被这个列表吓到。实际开发中，你只需要理解其中 8 个标签就能应对 90% 的场景。我们逐个拆解。</p>
+
+<h2>核心标签逐一讲解</h2>
+
+<h3>1. modelVersion — 不用管它</h3>
+
+<pre><code><span class="xml-tag">&lt;modelVersion&gt;</span>4.0.0<span class="xml-tag">&lt;/modelVersion&gt;</span></code></pre>
+
+<p>这个值永远是 <code>4.0.0</code>，代表 POM 模型的版本号（Maven 2+ 使用的模型版本）。你不需要改它，就像 <code>package.json</code> 里你不需要写 <code>"engines": {}</code> 一样——它存在只是为了告诉 Maven "我用的是哪个版本的 POM 规范"。</p>
+
+<h3>2. GAV 三元组 — 项目的身份证</h3>
+
+<pre><code><span class="xml-tag">&lt;groupId&gt;</span>com.example<span class="xml-tag">&lt;/groupId&gt;</span>
+<span class="xml-tag">&lt;artifactId&gt;</span>my-app<span class="xml-tag">&lt;/artifactId&gt;</span>
+<span class="xml-tag">&lt;version&gt;</span>1.0.0-SNAPSHOT<span class="xml-tag">&lt;/version&gt;</span></code></pre>
+
+<p>上节课讲过，这三个标签组成 <strong>GAV</strong>（GroupId:ArtifactId:Version），是项目在全球 Maven 世界中的唯一坐标。</p>
+
+<div class="sidenote">
+  <span class="sidenote-label">groupId 命名惯例</span>
+  Java 世界用反向域名作为 groupId，如 <code>org.springframework.boot</code>。这来自 Java 包命名的传统——确保全球唯一。前端用 <code>@scope</code> 达到同样效果。
+</div>
+
+<p><strong>version 的特殊值：</strong></p>
+
+<table>
+  <tr><th>版本格式</th><th>含义</th><th>前端类比</th></tr>
+  <tr>
+    <td><code>1.0.0-SNAPSHOT</code></td>
+    <td>开发中版本，每次构建可能变化</td>
+    <td><code>0.0.0-canary</code></td>
+  </tr>
+  <tr>
+    <td><code>1.0.0</code></td>
+    <td>正式发布版本，不可更改</td>
+    <td><code>1.0.0</code></td>
+  </tr>
+  <tr>
+    <td><code>1.0.0-RC1</code></td>
+    <td>候选发布版（Release Candidate）</td>
+    <td><code>1.0.0-rc.1</code></td>
+  </tr>
+  <tr>
+    <td><code>[1.0,2.0)</code></td>
+    <td>版本范围（依赖中可用）</td>
+    <td><code>^1.0.0</code></td>
+  </tr>
+</table>
+
+<h3>3. parent — 继承的父 POM</h3>
+
+<pre><code><span class="xml-tag">&lt;parent&gt;</span>
+  <span class="xml-tag">&lt;groupId&gt;</span>org.springframework.boot<span class="xml-tag">&lt;/groupId&gt;</span>
+  <span class="xml-tag">&lt;artifactId&gt;</span>spring-boot-starter-parent<span class="xml-tag">&lt;/artifactId&gt;</span>
+  <span class="xml-tag">&lt;version&gt;</span>3.2.0<span class="xml-tag">&lt;/version&gt;</span>
+<span class="xml-tag">&lt;/parent&gt;</span></code></pre>
+
+<div class="analogy-box">
+  <p><code>&lt;parent&gt;</code> 就像前端项目中继承一个共享配置。想象一个 monorepo 里，根目录的 <code>package.json</code> 定义了所有子项目共享的 scripts 和 devDependencies，子项目通过 <code>"extends": "@myorg/base-config"</code> 继承它。</p>
+  <p>Maven 的 parent 机制更强大：子 POM 自动继承父 POM 的所有配置（依赖、插件、属性），并且可以覆盖任何一项。</p>
+</div>
+
+<p>在 Spring Boot 项目中，<code>spring-boot-starter-parent</code> 是最常见的 parent。它帮你做了三件事：</p>
+
+<ul>
+  <li>锁定 Java 编译版本（默认 Java 17）</li>
+  <li>管理所有 Spring 相关依赖的版本（你不需要手动写 version）</li>
+  <li>配置默认插件行为（如资源过滤、打包格式）</li>
+</ul>
+
+<p>这就是为什么你的 Spring Boot 项目的 pom.xml 里，<code>&lt;dependency&gt;</code> 通常不需要写 <code>&lt;version&gt;</code>——因为 parent 已经帮你管好了。</p>
+
+<h3>4. properties — 项目的 .env 文件</h3>
+
+<pre><code><span class="xml-tag">&lt;properties&gt;</span>
+  <span class="xml-tag">&lt;java.version&gt;</span>17<span class="xml-tag">&lt;/java.version&gt;</span>
+  <span class="xml-tag">&lt;project.build.sourceEncoding&gt;</span>UTF-8<span class="xml-tag">&lt;/project.build.sourceEncoding&gt;</span>
+  <span class="xml-tag">&lt;my.custom.property&gt;</span>hello<span class="xml-tag">&lt;/my.custom.property&gt;</span>
+<span class="xml-tag">&lt;/properties&gt;</span></code></pre>
+
+<div class="analogy-box">
+  <p><code>&lt;properties&gt;</code> 就是 <code>.env</code> 文件。定义变量，在 pom.xml 的其他地方通过 <code>${变量名}</code> 引用。</p>
+  <p>前端类比：<code>java.version</code> 就像 <code>.nvmrc</code> 里的 Node 版本，<code>project.build.sourceEncoding</code> 就像 <code>charset</code> 配置。</p>
+</div>
+
+<p>常用的内置属性：</p>
+
+<table>
+  <tr><th>属性名</th><th>作用</th><th>默认值</th></tr>
+  <tr>
+    <td><code>project.build.sourceEncoding</code></td>
+    <td>源码文件编码</td>
+    <td>UTF-8（Spring Boot parent 已设）</td>
+  </tr>
+  <tr>
+    <td><code>maven.compiler.source</code></td>
+    <td>Java 源码版本</td>
+    <td>由 parent 管理</td>
+  </tr>
+  <tr>
+    <td><code>maven.compiler.target</code></td>
+    <td>字节码目标版本</td>
+    <td>由 parent 管理</td>
+  </tr>
+  <tr>
+    <td><code>java.version</code></td>
+    <td>Spring Boot 专用：同时设 source 和 target</td>
+    <td>17</td>
+  </tr>
+</table>
+
+<p>自定义属性的典型用法——统一管理版本号：</p>
+
+<pre><code><span class="xml-comment">&lt;!-- 定义 --&gt;</span>
+<span class="xml-tag">&lt;properties&gt;</span>
+  <span class="xml-tag">&lt;gson.version&gt;</span>2.10.1<span class="xml-tag">&lt;/gson.version&gt;</span>
+<span class="xml-tag">&lt;/properties&gt;</span>
+
+<span class="xml-comment">&lt;!-- 引用 --&gt;</span>
+<span class="xml-tag">&lt;dependency&gt;</span>
+  <span class="xml-tag">&lt;groupId&gt;</span>com.google.code.gson<span class="xml-tag">&lt;/groupId&gt;</span>
+  <span class="xml-tag">&lt;artifactId&gt;</span>gson<span class="xml-tag">&lt;/artifactId&gt;</span>
+  <span class="xml-tag">&lt;version&gt;</span>${gson.version}<span class="xml-tag">&lt;/version&gt;</span>
+<span class="xml-tag">&lt;/dependency&gt;</span></code></pre>
+
+<h3>5. dependencies — 依赖列表</h3>
+
+<pre><code><span class="xml-tag">&lt;dependencies&gt;</span>
+  <span class="xml-tag">&lt;dependency&gt;</span>
+    <span class="xml-tag">&lt;groupId&gt;</span>org.springframework.boot<span class="xml-tag">&lt;/groupId&gt;</span>
+    <span class="xml-tag">&lt;artifactId&gt;</span>spring-boot-starter-web<span class="xml-tag">&lt;/artifactId&gt;</span>
+  <span class="xml-tag">&lt;/dependency&gt;</span>
+  <span class="xml-tag">&lt;dependency&gt;</span>
+    <span class="xml-tag">&lt;groupId&gt;</span>mysql<span class="xml-tag">&lt;/groupId&gt;</span>
+    <span class="xml-tag">&lt;artifactId&gt;</span>mysql-connector-java<span class="xml-tag">&lt;/artifactId&gt;</span>
+    <span class="xml-tag">&lt;version&gt;</span>8.0.33<span class="xml-tag">&lt;/version&gt;</span>
+    <span class="xml-tag">&lt;scope&gt;</span>runtime<span class="xml-tag">&lt;/scope&gt;</span>
+  <span class="xml-tag">&lt;/dependency&gt;</span>
+  <span class="xml-tag">&lt;dependency&gt;</span>
+    <span class="xml-tag">&lt;groupId&gt;</span>org.springframework.boot<span class="xml-tag">&lt;/groupId&gt;</span>
+    <span class="xml-tag">&lt;artifactId&gt;</span>spring-boot-starter-test<span class="xml-tag">&lt;/artifactId&gt;</span>
+    <span class="xml-tag">&lt;scope&gt;</span>test<span class="xml-tag">&lt;/scope&gt;</span>
+  <span class="xml-tag">&lt;/dependency&gt;</span>
+<span class="xml-tag">&lt;/dependencies&gt;</span></code></pre>
+
+<p>对比前端的 <code>package.json</code>：</p>
+
+<div class="compare-grid">
+  <div class="compare-col frontend">
+    <h4>package.json</h4>
+<pre><code>"dependencies": {
+  "express": "^4.18.0",
+  "axios": "^1.6.0"
+},
+"devDependencies": {
+  "vitest": "^1.0.0",
+  "typescript": "^5.3.0"
+}</code></pre>
+  </div>
+  <div class="compare-col backend">
+    <h4>pom.xml</h4>
+<pre><code>&lt;!-- scope=compile（默认）--&gt;
+&lt;dependency&gt;
+  &lt;artifactId&gt;spring-web&lt;/artifactId&gt;
+&lt;/dependency&gt;
+
+&lt;!-- scope=test --&gt;
+&lt;dependency&gt;
+  &lt;artifactId&gt;spring-boot-starter-test&lt;/artifactId&gt;
+  &lt;scope&gt;test&lt;/scope&gt;
+&lt;/dependency&gt;</code></pre>
+  </div>
+</div>
+
+<p>关键区别：前端用两个字段（<code>dependencies</code> / <code>devDependencies</code>）区分运行依赖和开发依赖；Maven 用一个字段 + <code>scope</code> 属性，但粒度更细（6 种 scope，下节课详解）。</p>
+
+<p>注意：有 parent 的 Spring Boot 项目，大部分依赖不需要写 <code>&lt;version&gt;</code>，parent 已经帮你锁定了兼容的版本。只有 parent 没管理的第三方依赖才需要手动指定版本。</p>
+
+<h3>6. build — 构建配置</h3>
+
+<pre><code><span class="xml-tag">&lt;build&gt;</span>
+  <span class="xml-tag">&lt;plugins&gt;</span>
+    <span class="xml-tag">&lt;plugin&gt;</span>
+      <span class="xml-tag">&lt;groupId&gt;</span>org.springframework.boot<span class="xml-tag">&lt;/groupId&gt;</span>
+      <span class="xml-tag">&lt;artifactId&gt;</span>spring-boot-maven-plugin<span class="xml-tag">&lt;/artifactId&gt;</span>
+      <span class="xml-tag">&lt;configuration&gt;</span>
+        <span class="xml-tag">&lt;excludes&gt;</span>
+          <span class="xml-tag">&lt;exclude&gt;</span>
+            <span class="xml-tag">&lt;groupId&gt;</span>org.projectlombok<span class="xml-tag">&lt;/groupId&gt;</span>
+            <span class="xml-tag">&lt;artifactId&gt;</span>lombok<span class="xml-tag">&lt;/artifactId&gt;</span>
+          <span class="xml-tag">&lt;/exclude&gt;</span>
+        <span class="xml-tag">&lt;/excludes&gt;</span>
+      <span class="xml-tag">&lt;/configuration&gt;</span>
+    <span class="xml-tag">&lt;/plugin&gt;</span>
+  <span class="xml-tag">&lt;/plugins&gt;</span>
+<span class="xml-tag">&lt;/build&gt;</span></code></pre>
+
+<div class="analogy-box">
+  <p><code>&lt;build&gt;</code> 是 <code>npm scripts</code> + 构建工具配置的合体。前端你在 <code>vite.config.ts</code> 或 <code>webpack.config.js</code> 里做的事情（配置打包、压缩、代码分割），Maven 在 <code>&lt;build&gt;</code> 里通过插件完成。</p>
+</div>
+
+<p><code>&lt;build&gt;</code> 下的核心结构：</p>
+
+<table>
+  <tr><th>子标签</th><th>作用</th><th>前端类比</th></tr>
+  <tr>
+    <td><code>&lt;finalName&gt;</code></td>
+    <td>构建产物文件名</td>
+    <td>vite.config 的 <code>build.lib.fileName</code></td>
+  </tr>
+  <tr>
+    <td><code>&lt;plugins&gt;</code></td>
+    <td>当前项目使用的插件</td>
+    <td><code>devDependencies</code> 里的构建工具</td>
+  </tr>
+  <tr>
+    <td><code>&lt;resources&gt;</code></td>
+    <td>资源文件配置</td>
+    <td>vite 的 <code>publicDir</code></td>
+  </tr>
+  <tr>
+    <td><code>&lt;pluginManagement&gt;</code></td>
+    <td>插件版本管理（子模块继承）</td>
+    <td>monorepo 根目录的工具版本配置</td>
+  </tr>
+  </table>
+
+<h3>7. modules — 子模块列表</h3>
+
+<pre><code><span class="xml-tag">&lt;modules&gt;</span>
+  <span class="xml-tag">&lt;module&gt;</span>user-service<span class="xml-tag">&lt;/module&gt;</span>
+  <span class="xml-tag">&lt;module&gt;</span>order-service<span class="xml-tag">&lt;/module&gt;</span>
+  <span class="xml-tag">&lt;module&gt;</span>common<span class="xml-tag">&lt;/module&gt;</span>
+<span class="xml-tag">&lt;/modules&gt;</span></code></pre>
+
+<div class="analogy-box">
+  <p><code>&lt;modules&gt;</code> 就是 monorepo 的 <code>packages/</code> 目录。父 POM 声明"我有哪些子项目"，每个 <code>&lt;module&gt;</code> 是一个子目录，里面有自己的 pom.xml。</p>
+  <p>前端类比：Turborepo 的 <code>turbo.json</code> 里 <code>"packages": ["packages/*"]</code>。</p>
+</div>
+
+<p>有 <code>&lt;modules&gt;</code> 的父项目，其 <code>&lt;packaging&gt;</code> 必须是 <code>pom</code>（因为它本身不产出代码，只负责聚合）。</p>
+
+<h3>8. profiles — 环境切换</h3>
+
+<pre><code><span class="xml-tag">&lt;profiles&gt;</span>
+  <span class="xml-tag">&lt;profile&gt;</span>
+    <span class="xml-tag">&lt;id&gt;</span>dev<span class="xml-tag">&lt;/id&gt;</span>
+    <span class="xml-tag">&lt;activation&gt;</span>
+      <span class="xml-tag">&lt;activeByDefault&gt;</span>true<span class="xml-tag">&lt;/activeByDefault&gt;</span>
+    <span class="xml-tag">&lt;/activation&gt;</span>
+    <span class="xml-tag">&lt;properties&gt;</span>
+      <span class="xml-tag">&lt;spring.profiles.active&gt;</span>dev<span class="xml-tag">&lt;/spring.profiles.active&gt;</span>
+    <span class="xml-tag">&lt;/properties&gt;</span>
+  <span class="xml-tag">&lt;/profile&gt;</span>
+  <span class="xml-tag">&lt;profile&gt;</span>
+    <span class="xml-tag">&lt;id&gt;</span>prod<span class="xml-tag">&lt;/id&gt;</span>
+    <span class="xml-tag">&lt;properties&gt;</span>
+      <span class="xml-tag">&lt;spring.profiles.active&gt;</span>prod<span class="xml-tag">&lt;/spring.profiles.active&gt;</span>
+    <span class="xml-tag">&lt;/properties&gt;</span>
+  <span class="xml-tag">&lt;/profile&gt;</span>
+<span class="xml-tag">&lt;/profiles&gt;</span></code></pre>
+
+<div class="analogy-box">
+  <p><code>&lt;profiles&gt;</code> 就是 <code>.env.development</code> / <code>.env.production</code>。通过 <code>mvn package -P prod</code> 激活指定 profile，切换不同的配置。</p>
+  <p>前端类比：<code>vue build --mode production</code> 或 <code>npm run build --mode staging</code>。</p>
+</div>
+
+<p>Profile 的详细用法会在第 11 课专门讲解。这里你只需要知道它的存在和作用。</p>
+
+<h2>Super POM：所有 POM 的"爷爷"</h2>
+
+<p>这是理解 Maven 的关键概念。Maven 内置了一个隐藏的 pom.xml，叫 <strong>Super POM</strong>，它是所有 POM 的终极父级。即使你的 pom.xml 没有声明 <code>&lt;parent&gt;</code>，你也继承了 Super POM 的配置。</p>
+
+<div class="sidenote">
+  <span class="sidenote-label">前端类比</span>
+  想象 npm 有一个隐藏的 <code>base-package.json</code>，定义了所有项目默认的 build 脚本和默认配置。你的 <code>package.json</code> 自动继承它，但你看不到这个文件。
+</div>
+
+<p>Super POM 定义了什么？主要是默认值：</p>
+
+<ul>
+  <li>默认目录结构（<code>src/main/java</code>、<code>src/test/java</code>、<code>target/</code>）</li>
+  <li>默认插件绑定（compile 阶段用 maven-compiler-plugin，test 阶段用 maven-surefire-plugin）</li>
+  <li>默认仓库地址（Maven Central）</li>
+  <li>默认资源编码（UTF-8）</li>
+</ul>
+
+<p>这就是为什么你创建一个最简 pom.xml，只需要写 GAV 三元组就能构建——其他配置都从 Super POM 继承了。</p>
+
+<p>查看 Super POM 的位置：</p>
+
+<pre><code># 在 Maven 安装目录下
+ls $MAVEN_HOME/lib/maven-model-builder-*.jar
+
+# 解压后查看
+unzip -p $MAVEN_HOME/lib/maven-model-builder-*.jar org/apache/maven/model/pom-4.0.0.xml</code></pre>
+
+<h2>effective-pom：看穿继承的真相</h2>
+
+<p>当你的 POM 继承了 parent 和 Super POM 的配置后，实际生效的配置是什么？用这个命令查看：</p>
+
+<pre><code>mvn help:effective-pom</code></pre>
+
+<div class="sidenote">
+  <span class="sidenote-label">前端类比</span>
+  类似 CSS 的"计算样式"（computed style）。你在 DevTools 里看到的最终生效样式，是 cascading 后的结果。<code>effective-pom</code> 就是 POM 的 computed style。
+</div>
+
+<p>让我们在一个真实的 Spring Boot 项目上试试。创建一个最简项目：</p>
+
+<pre><code>mvn archetype:generate \
+  -DgroupId=com.example \
+  -DartifactId=pom-demo \
+  -DarchetypeArtifactId=maven-archetype-quickstart \
+  -DinteractiveMode=false
+cd pom-demo</code></pre>
+
+<p>原始 pom.xml 只有 30 行：</p>
+
+<pre><code><span class="xml-tag">&lt;project&gt;</span>
+  <span class="xml-tag">&lt;modelVersion&gt;</span>4.0.0<span class="xml-tag">&lt;/modelVersion&gt;</span>
+  <span class="xml-tag">&lt;groupId&gt;</span>com.example<span class="xml-tag">&lt;/groupId&gt;</span>
+  <span class="xml-tag">&lt;artifactId&gt;</span>pom-demo<span class="xml-tag">&lt;/artifactId&gt;</span>
+  <span class="xml-tag">&lt;version&gt;</span>1.0-SNAPSHOT<span class="xml-tag">&lt;/version&gt;</span>
+  <span class="xml-tag">&lt;dependencies&gt;</span>
+    <span class="xml-tag">&lt;dependency&gt;</span>
+      <span class="xml-tag">&lt;groupId&gt;</span>junit<span class="xml-tag">&lt;/groupId&gt;</span>
+      <span class="xml-tag">&lt;artifactId&gt;</span>junit<span class="xml-tag">&lt;/artifactId&gt;</span>
+      <span class="xml-tag">&lt;version&gt;</span>4.13.2<span class="xml-tag">&lt;/version&gt;</span>
+      <span class="xml-tag">&lt;scope&gt;</span>test<span class="xml-tag">&lt;/scope&gt;</span>
+    <span class="xml-tag">&lt;/dependency&gt;</span>
+  <span class="xml-tag">&lt;/dependencies&gt;</span>
+<span class="xml-tag">&lt;/project&gt;</span></code></pre>
+
+<p>运行 <code>mvn help:effective-pom</code> 后，输出将近 300 行！多出来的全是继承自 Super POM 的默认配置，包括：</p>
+
+<div class="cmd-output"><span class="comment"># effective-pom 节选（展示继承来的默认值）</span>
+
+<span class="highlight">&lt;build&gt;</span>
+  <span class="highlight">&lt;sourceDirectory&gt;</span>src/main/java<span class="highlight">&lt;/sourceDirectory&gt;</span>      <span class="comment">← 来自 Super POM</span>
+  <span class="highlight">&lt;testSourceDirectory&gt;</span>src/test/java<span class="highlight">&lt;/testSourceDirectory&gt;</span> <span class="comment">← 来自 Super POM</span>
+  <span class="highlight">&lt;outputDirectory&gt;</span>target/classes<span class="highlight">&lt;/outputDirectory&gt;</span>     <span class="comment">← 来自 Super POM</span>
+  <span class="highlight">&lt;plugins&gt;</span>
+    <span class="highlight">&lt;plugin&gt;</span>
+      <span class="highlight">&lt;artifactId&gt;</span>maven-clean-plugin<span class="highlight">&lt;/artifactId&gt;</span>       <span class="comment">← 默认绑定</span>
+      <span class="highlight">&lt;version&gt;</span>3.2.0<span class="highlight">&lt;/version&gt;</span>
+    <span class="highlight">&lt;/plugin&gt;</span>
+    <span class="highlight">&lt;plugin&gt;</span>
+      <span class="highlight">&lt;artifactId&gt;</span>maven-compiler-plugin<span class="highlight">&lt;/artifactId&gt;</span>    <span class="comment">← 默认绑定</span>
+      <span class="highlight">&lt;version&gt;</span>3.11.0<span class="highlight">&lt;/version&gt;</span>
+      <span class="highlight">&lt;configuration&gt;</span>
+        <span class="highlight">&lt;source&gt;</span>1.8<span class="highlight">&lt;/source&gt;</span>                     <span class="comment">← 默认 Java 8</span>
+        <span class="highlight">&lt;target&gt;</span>1.8<span class="highlight">&lt;/target&gt;</span>
+      <span class="highlight">&lt;/configuration&gt;</span>
+    <span class="highlight">&lt;/plugin&gt;</span>
+    <span class="comment">... 还有 maven-surefire-plugin, maven-jar-plugin 等</span>
+  <span class="highlight">&lt;/plugins&gt;</span>
+<span class="highlight">&lt;/build&gt;</span></div>
+
+<p>这就是 Maven "约定优于配置" 的底层机制：你写的 pom.xml 只是"差异配置"，其余全部继承自 Super POM。</p>
+
+<h2>实操：解读真实 Spring Boot 项目的 pom.xml</h2>
+
+<p>让我们逐行解读一个典型的 Spring Boot 3.x 项目 pom.xml，标注每个标签的作用：</p>
+
+<pre><code><span class="xml-comment">&lt;?xml version="1.0" encoding="UTF-8"?&gt;</span>
+<span class="xml-tag">&lt;project</span> <span class="xml-attr">xmlns</span>=<span class="xml-val">"http://maven.apache.org/POM/4.0.0"</span><span class="xml-tag">&gt;</span>
+
+  <span class="xml-comment">&lt;!-- 1. 继承 Spring Boot 官方 parent --&gt;</span>
+  <span class="xml-tag">&lt;parent&gt;</span>
+    <span class="xml-tag">&lt;groupId&gt;</span>org.springframework.boot<span class="xml-tag">&lt;/groupId&gt;</span>
+    <span class="xml-tag">&lt;artifactId&gt;</span>spring-boot-starter-parent<span class="xml-tag">&lt;/artifactId&gt;</span>
+    <span class="xml-tag">&lt;version&gt;</span>3.2.0<span class="xml-tag">&lt;/version&gt;</span>
+  <span class="xml-tag">&lt;/parent&gt;</span>
+
+  <span class="xml-comment">&lt;!-- 2. 项目坐标 --&gt;</span>
+  <span class="xml-tag">&lt;groupId&gt;</span>com.example<span class="xml-tag">&lt;/groupId&gt;</span>
+  <span class="xml-tag">&lt;artifactId&gt;</span>my-spring-app<span class="xml-tag">&lt;/artifactId&gt;</span>
+  <span class="xml-tag">&lt;version&gt;</span>0.0.1-SNAPSHOT<span class="xml-tag">&lt;/version&gt;</span>
+  <span class="xml-tag">&lt;name&gt;</span>my-spring-app<span class="xml-tag">&lt;/name&gt;</span>
+  <span class="xml-tag">&lt;description&gt;</span>Demo project for Spring Boot<span class="xml-tag">&lt;/description&gt;</span>
+
+  <span class="xml-comment">&lt;!-- 3. 属性：Java 版本 --&gt;</span>
+  <span class="xml-tag">&lt;properties&gt;</span>
+    <span class="xml-tag">&lt;java.version&gt;</span>17<span class="xml-tag">&lt;/java.version&gt;</span>
+  <span class="xml-tag">&lt;/properties&gt;</span>
+
+  <span class="xml-comment">&lt;!-- 4. 依赖 --&gt;</span>
+  <span class="xml-tag">&lt;dependencies&gt;</span>
+    <span class="xml-comment">&lt;!-- Web 启动器：内嵌 Tomcat + Spring MVC --&gt;</span>
+    <span class="xml-tag">&lt;dependency&gt;</span>
+      <span class="xml-tag">&lt;groupId&gt;</span>org.springframework.boot<span class="xml-tag">&lt;/groupId&gt;</span>
+      <span class="xml-tag">&lt;artifactId&gt;</span>spring-boot-starter-web<span class="xml-tag">&lt;/artifactId&gt;</span>
+    <span class="xml-tag">&lt;/dependency&gt;</span>
+
+    <span class="xml-comment">&lt;!-- 数据库驱动 --&gt;</span>
+    <span class="xml-tag">&lt;dependency&gt;</span>
+      <span class="xml-tag">&lt;groupId&gt;</span>com.mysql<span class="xml-tag">&lt;/groupId&gt;</span>
+      <span class="xml-tag">&lt;artifactId&gt;</span>mysql-connector-j<span class="xml-tag">&lt;/artifactId&gt;</span>
+      <span class="xml-tag">&lt;scope&gt;</span>runtime<span class="xml-tag">&lt;/scope&gt;</span>
+    <span class="xml-tag">&lt;/dependency&gt;</span>
+
+    <span class="xml-comment">&lt;!-- MyBatis-Plus --&gt;</span>
+    <span class="xml-tag">&lt;dependency&gt;</span>
+      <span class="xml-tag">&lt;groupId&gt;</span>com.baomidou<span class="xml-tag">&lt;/groupId&gt;</span>
+      <span class="xml-tag">&lt;artifactId&gt;</span>mybatis-plus-spring-boot3-starter<span class="xml-tag">&lt;/artifactId&gt;</span>
+      <span class="xml-tag">&lt;version&gt;</span>3.5.5<span class="xml-tag">&lt;/version&gt;</span>
+    <span class="xml-tag">&lt;/dependency&gt;</span>
+
+    <span class="xml-comment">&lt;!-- 测试：scope=test 等价于 devDependencies --&gt;</span>
+    <span class="xml-tag">&lt;dependency&gt;</span>
+      <span class="xml-tag">&lt;groupId&gt;</span>org.springframework.boot<span class="xml-tag">&lt;/groupId&gt;</span>
+      <span class="xml-tag">&lt;artifactId&gt;</span>spring-boot-starter-test<span class="xml-tag">&lt;/artifactId&gt;</span>
+      <span class="xml-tag">&lt;scope&gt;</span>test<span class="xml-tag">&lt;/scope&gt;</span>
+    <span class="xml-tag">&lt;/dependency&gt;</span>
+  <span class="xml-tag">&lt;/dependencies&gt;</span>
+
+  <span class="xml-comment">&lt;!-- 5. 构建配置 --&gt;</span>
+  <span class="xml-tag">&lt;build&gt;</span>
+    <span class="xml-tag">&lt;plugins&gt;</span>
+      <span class="xml-comment">&lt;!-- Spring Boot 打包插件：生成可执行 fat jar --&gt;</span>
+      <span class="xml-tag">&lt;plugin&gt;</span>
+        <span class="xml-tag">&lt;groupId&gt;</span>org.springframework.boot<span class="xml-tag">&lt;/groupId&gt;</span>
+        <span class="xml-tag">&lt;artifactId&gt;</span>spring-boot-maven-plugin<span class="xml-tag">&lt;/artifactId&gt;</span>
+      <span class="xml-tag">&lt;/plugin&gt;</span>
+    <span class="xml-tag">&lt;/plugins&gt;</span>
+  <span class="xml-tag">&lt;/build&gt;</span>
+
+<span class="xml-tag">&lt;/project&gt;</span></code></pre>
+
+<p>逐块解读：</p>
+
+<p><strong>parent 块</strong>：继承 <code>spring-boot-starter-parent</code>，自动获得 Java 17 编译配置、所有 Spring 依赖的版本锁定、默认插件配置。这就是为什么你的 <code>spring-boot-starter-web</code> 不需要写 version。</p>
+
+<p><strong>dependencies 块</strong>：注意 <code>mysql-connector-j</code> 的 <code>scope=runtime</code>——编译时不需要它（你的代码不直接 import MySQL 的类），但运行时需要。而 <code>mybatis-plus</code> 需要写 version，因为它不在 Spring Boot parent 的管理范围内。</p>
+
+<p><strong>build 块</strong>：<code>spring-boot-maven-plugin</code> 是 Spring Boot 的打包插件，它会把项目代码和所有依赖打成一个可执行的 fat jar（类似 webpack 把所有代码 bundle 成一个文件）。</p>
+
+<h2>交互式测验</h2>
+
+<div class="quiz" id="quiz1">
+  <div class="quiz-title">Q1: 一个 Spring Boot 项目的 &lt;dependency&gt; 没有写 &lt;version&gt;，最可能的原因是？</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz1', this, false)">A. Maven 会自动使用最新版本</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz1', this, true)">B. parent POM 已经通过 dependencyManagement 锁定了版本</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz1', this, false)">C. 这个依赖不需要版本控制</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz1', this, false)">D. 版本号写在了 properties 里自动引用</div>
+  <div class="quiz-feedback" id="quiz1-feedback"></div>
+</div>
+
+<div class="quiz" id="quiz2">
+  <div class="quiz-title">Q2: Super POM 的作用是什么？</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz2', this, false)">A. 定义 Spring Boot 项目的默认配置</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz2', this, false)">B. 管理 Maven 插件的版本</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz2', this, true)">C. 为所有 Maven 项目提供默认的目录结构、插件绑定和仓库配置</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz2', this, false)">D. 自动解决依赖冲突</div>
+  <div class="quiz-feedback" id="quiz2-feedback"></div>
+</div>
+
+<div class="quiz" id="quiz3">
+  <div class="quiz-title">Q3: 想查看项目最终生效的完整 POM 配置，应该用哪个命令？</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz3', this, false)">A. mvn help:pom</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz3', this, false)">B. mvn pom:show</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz3', this, true)">C. mvn help:effective-pom</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz3', this, false)">D. mvn config:display</div>
+  <div class="quiz-feedback" id="quiz3-feedback"></div>
+</div>
+
+<h2>本课小结</h2>
+
+<p>这节课我们拆解了 pom.xml 的完整结构。核心收获：</p>
+
+<p><strong>pom.xml 是一棵配置树，不是扁平的表单。</strong> 标签之间有嵌套、继承、覆盖关系。理解这一点，是理解 Maven 配置的关键。</p>
+
+<p><strong>8 个核心标签覆盖 90% 场景：</strong>modelVersion、GAV 三元组、parent、properties、dependencies、build、modules、profiles。</p>
+
+<p><strong>Super POM 是"约定优于配置"的底层机制。</strong> 你写的 pom.xml 只是差异配置，其余全部继承自 Super POM。用 <code>mvn help:effective-pom</code> 可以看穿继承链。</p>
+
+<p><strong>Spring Boot parent 帮你管理了大量默认配置。</strong> 这就是为什么 Spring Boot 项目的 pom.xml 看起来很简洁——脏活累活 parent 都干了。</p>
+
+<h2>课后练习</h2>
+
+<ol>
+  <li>在你的 Spring Boot 项目中运行 <code>mvn help:effective-pom > effective.xml</code>，打开生成的文件，找到 maven-compiler-plugin 的配置，看看 Java 版本是从哪里来的</li>
+  <li>在 pom.xml 中添加一个自定义 property（如 <code>&lt;my.version&gt;1.0&lt;/my.version&gt;</code>），然后在某个依赖的 version 中引用它 <code>${my.version}</code>，观察效果</li>
+  <li>对比有 parent 和没有 parent 的 effective-pom 输出差异——去掉 parent 标签后重新生成，看看多了哪些你需要手动配置的项</li>
+</ol>
+
+<div class="followup-reminder">
+  <strong>有疑问？随时提问</strong>
+  比如"parent 和 dependencyManagement 有什么区别？""为什么有的依赖有 version 有的没有？"——直接问，我会结合下一课（依赖管理）的内容一起解答。
+</div>
+
+</div>
+
+<div class="lesson-footer">
+  <span><a href="0001-maven-landscape.html">← 上一课</a></span>
+  <span>下一课：<a href="0003-dependency-management.html" class="next-lesson">依赖管理 →</a></span>
+  <a href="../GLOSSARY.md">术语表</a>
+</div>
+
+<script>
+function checkAnswer(quizId, el, isCorrect) {
+  const quiz = document.getElementById(quizId);
+  const options = quiz.querySelectorAll('.quiz-option');
+  const feedback = document.getElementById(quizId + '-feedback');
+  if (quiz.dataset.answered) return;
+  quiz.dataset.answered = 'true';
+  options.forEach(opt => { opt.style.cursor = 'default'; opt.style.opacity = '0.6'; });
+  if (isCorrect) {
+    el.classList.add('correct'); el.style.opacity = '1';
+    feedback.textContent = '正确！你已经能读懂 pom.xml 的核心结构了。';
+    feedback.style.background = '#d4edda'; feedback.style.color = '#155724';
+  } else {
+    el.classList.add('wrong'); el.style.opacity = '1';
+    options.forEach(opt => { if (opt.onclick.toString().includes('true')) { opt.classList.add('correct'); opt.style.opacity = '1'; } });
+    feedback.textContent = '不太对。看看高亮的正确答案，回顾一下对应章节。';
+    feedback.style.background = '#f8d7da'; feedback.style.color = '#721c24';
+  }
+  feedback.classList.add('show');
+}
+</script>
+
+</body>
+</html>

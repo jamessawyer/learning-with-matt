@@ -1,0 +1,527 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>第 1 课 — Maven 全景图：从 npm 到 Maven</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    /* Lesson-specific: quiz widget */
+    .quiz { background: #f8fafc; border: 2px solid var(--color-accent); border-radius: 10px; padding: 1.5rem; margin: 2em 0; }
+    .quiz-title { font-family: var(--font-sans); font-weight: 700; font-size: 0.95rem; color: var(--color-accent); margin-bottom: 1rem; }
+    .quiz-option { display: block; padding: 0.6rem 1rem; margin: 0.4rem 0; border: 1px solid var(--color-border); border-radius: 6px; cursor: pointer; font-family: var(--font-sans); font-size: 0.9rem; transition: all 0.2s; background: #fff; }
+    .quiz-option:hover { border-color: var(--color-accent); background: var(--color-accent-light); }
+    .quiz-option.correct { border-color: var(--color-success-border); background: var(--color-success); }
+    .quiz-option.wrong { border-color: #dc3545; background: #f8d7da; }
+    .quiz-feedback { font-family: var(--font-sans); font-size: 0.85rem; margin-top: 0.75rem; padding: 0.5rem 0.75rem; border-radius: 4px; display: none; }
+    .quiz-feedback.show { display: block; }
+    /* Comparison columns */
+    .compare-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; margin: 1.5em 0; }
+    .compare-col { border: 1px solid var(--color-border); border-radius: 8px; padding: 1.25rem; background: #fff; }
+    .compare-col h4 { font-family: var(--font-sans); font-size: 0.9rem; margin: 0 0 0.75rem 0; padding-bottom: 0.5rem; border-bottom: 2px solid; }
+    .compare-col.frontend h4 { color: #7c3aed; border-color: #7c3aed; }
+    .compare-col.backend h4 { color: var(--color-accent); border-color: var(--color-accent); }
+    .compare-col code { font-size: 0.82em; }
+    @media (max-width: 768px) { .compare-grid { grid-template-columns: 1fr; } }
+    /* Timeline */
+    .timeline { position: relative; padding-left: 2rem; margin: 1.5em 0; }
+    .timeline::before { content: ''; position: absolute; left: 0.5rem; top: 0; bottom: 0; width: 2px; background: var(--color-accent); }
+    .timeline-item { position: relative; margin-bottom: 1.5rem; }
+    .timeline-item::before { content: ''; position: absolute; left: -1.65rem; top: 0.35rem; width: 12px; height: 12px; border-radius: 50%; background: var(--color-accent); border: 2px solid #fff; box-shadow: 0 0 0 2px var(--color-accent); }
+    .timeline-year { font-family: var(--font-sans); font-weight: 700; color: var(--color-accent); font-size: 0.85rem; }
+    .timeline-desc { font-size: 0.92rem; margin-top: 0.2rem; }
+    /* Command output */
+    .cmd-output { background: #1e1e1e; color: #d4d4d4; border-radius: 6px; padding: 1rem 1.25rem; font-family: var(--font-mono); font-size: 0.82rem; line-height: 1.6; overflow-x: auto; margin: 1em 0; }
+    .cmd-output .prompt { color: #6a9955; }
+    .cmd-output .highlight { color: #dcdcaa; }
+    .cmd-output .comment { color: #6a9955; }
+    /* Directory tree */
+    .dir-tree { font-family: var(--font-mono); font-size: 0.85rem; line-height: 1.7; white-space: pre; background: var(--color-code-bg); border: 1px solid var(--color-code-border); border-radius: 6px; padding: 1.25rem 1.5rem; margin: 1em 0; }
+    .dir-tree .dir { color: #2563eb; font-weight: 600; }
+    .dir-tree .file { color: #444; }
+    .dir-tree .comment { color: #6a9955; font-style: italic; }
+  </style>
+</head>
+<body>
+
+<div class="lesson-meta">
+  <span class="lesson-number">Lesson 01</span> &middot; Maven 全景图：从 npm 到 Maven &middot; 预计阅读 25 分钟
+</div>
+
+<div class="prose">
+
+<h1>Maven 全景图：从 npm 到 Maven</h1>
+
+<p>作为前端工程师，你已经熟练使用 npm 管理依赖、用 <code>package.json</code> 描述项目、通过 <code>npm run build</code> 执行构建。当你打开一个 Spring Boot 项目，看到根目录的 <code>pom.xml</code> 时，其实你已经站在了一个熟悉的世界门前。</p>
+
+<p>这节课的目标是建立全局视野：理解 Maven 在 Java 生态中扮演的角色，将你的前端心智模型映射到 Maven 的核心概念上，然后动手创建第一个 Maven 项目。</p>
+
+<h2>Maven 是什么：一句话定位</h2>
+
+<p>Maven 是 Apache 基金会开发的项目管理与构建自动化工具，专门服务于 Java 生态。如果要用一句话概括它和前端的对应关系：</p>
+
+<div class="analogy-box">
+  <p><strong>Maven = npm + package.json + npm scripts 的合体。</strong></p>
+  <p>在前端世界，依赖管理（npm）、项目描述（package.json）、构建脚本（npm scripts）是三个独立的东西。在 Maven 世界里，一个 <code>pom.xml</code> 文件把它们全包了。</p>
+</div>
+
+<p>这个"三合一"的设计哲学差异，是前端工程师初学 Maven 时最大的认知冲击，也是最需要适应的地方。别急，我们一步步来。</p>
+
+<h2>一段简短的历史</h2>
+
+<p>了解一个工具的来历，能帮你理解它为什么长成现在这个样子。</p>
+
+<div class="timeline">
+  <div class="timeline-item">
+    <div class="timeline-year">2000</div>
+    <div class="timeline-desc">Jakarta Turbine 项目需要统一管理多模块构建，Ant 的 XML 脚本不够用</div>
+  </div>
+  <div class="timeline-item">
+    <div class="timeline-year">2004</div>
+    <div class="timeline-desc">Maven 1.0 发布，引入 POM（Project Object Model）概念</div>
+  </div>
+  <div class="timeline-item">
+    <div class="timeline-year">2007</div>
+    <div class="timeline-desc">Maven 2.0 确立了现代 Maven 的基本范式：约定优于配置、生命周期标准化</div>
+  </div>
+  <div class="timeline-item">
+    <div class="timeline-year">2010</div>
+    <div class="timeline-desc">Gradle 出现，引入 Groovy DSL，在 Android 生态流行</div>
+  </div>
+  <div class="timeline-item">
+    <div class="timeline-year">2023–</div>
+    <div class="timeline-desc">Maven 4 开发中，性能大幅提升，向现代构建工具看齐</div>
+  </div>
+</div>
+
+<div class="sidenote">
+  <span class="sidenote-label">背景知识</span>
+  虽然 Gradle 更灵活，但 Spring Boot 官方文档、绝大多数企业项目、以及你未来看到的 90% 的 Java 教程都用 Maven。先学 Maven 是性价比最高的选择。
+</div>
+
+<h2>核心概念对照：你的前端心智模型</h2>
+
+<p>这是本课的核心。我们把 Maven 的概念和你已经熟悉的前端概念一一对应，帮你快速建立直觉。</p>
+
+<div class="compare-grid">
+  <div class="compare-col frontend">
+    <h4>前端世界</h4>
+    <p><code>package.json</code></p>
+    <p><code>npm install</code></p>
+    <p><code>node_modules/</code></p>
+    <p><code>registry.npmjs.org</code></p>
+    <p><code>.npmrc</code></p>
+    <p><code>npm run build</code></p>
+    <p><code>@scope/package</code></p>
+    <p><code>create-react-app</code></p>
+  </div>
+  <div class="compare-col backend">
+    <h4>Maven 世界</h4>
+    <p><code>pom.xml</code></p>
+    <p><code>mvn install</code></p>
+    <p><code>~/.m2/repository/</code></p>
+    <p><code>Maven Central</code></p>
+    <p><code>settings.xml</code></p>
+    <p><code>mvn package</code></p>
+    <p><code>groupId:artifactId</code></p>
+    <p><code>mvn archetype:generate</code></p>
+  </div>
+</div>
+
+<p>让我们逐一拆解这些对应关系。</p>
+
+<h3>1. pom.xml ↔ package.json：项目的身份证</h3>
+
+<p>在前端，<code>package.json</code> 告诉 npm "我是谁、我需要什么、怎么跑"。Maven 的 <code>pom.xml</code> 做的是同样的事，只是用 XML 语法。</p>
+
+<p>看一个最简对比：</p>
+
+<div class="compare-grid">
+  <div class="compare-col frontend">
+    <h4>package.json</h4>
+<pre><code>{
+  "name": "@myorg/my-app",
+  "version": "1.0.0",
+  "scripts": {
+    "build": "tsc",
+    "test": "jest"
+  },
+  "dependencies": {
+    "express": "^4.18.0"
+  }
+}</code></pre>
+  </div>
+  <div class="compare-col backend">
+    <h4>pom.xml</h4>
+<pre><code>&lt;project&gt;
+  &lt;groupId&gt;com.myorg&lt;/groupId&gt;
+  &lt;artifactId&gt;my-app&lt;/artifactId&gt;
+  &lt;version&gt;1.0.0&lt;/version&gt;
+
+  &lt;dependencies&gt;
+    &lt;dependency&gt;
+      &lt;groupId&gt;org.springframework&lt;/groupId&gt;
+      &lt;artifactId&gt;spring-web&lt;/artifactId&gt;
+      &lt;version&gt;6.1.0&lt;/version&gt;
+    &lt;/dependency&gt;
+  &lt;/dependencies&gt;
+&lt;/project&gt;</code></pre>
+  </div>
+</div>
+
+<p>注意关键区别：前端的包名是扁平的字符串（<code>@scope/name</code>），而 Maven 用 <strong>groupId + artifactId</strong> 两个字段组合定位。你可以把 <code>groupId</code> 理解为 npm scope，<code>artifactId</code> 理解为包名。</p>
+
+<div class="sidenote">
+  <span class="sidenote-label">为什么用 XML？</span>
+  Java 生态在 JSON 流行之前就已经成熟，XML 是当时的标准配置格式。虽然啰嗦，但 XML Schema 提供了强类型校验，这在大型项目中是优势。
+</div>
+
+<h3>2. 仓库体系：依赖从哪里来</h3>
+
+<p>前端和后端在依赖管理上的流程几乎一模一样，只是名字不同：</p>
+
+<table>
+  <tr>
+    <th></th>
+    <th>前端</th>
+    <th>Maven</th>
+    <th>说明</th>
+  </tr>
+  <tr>
+    <td>本地缓存</td>
+    <td><code>node_modules/</code></td>
+    <td><code>~/.m2/repository/</code></td>
+    <td>已下载的依赖缓存</td>
+  </tr>
+  <tr>
+    <td>公共仓库</td>
+    <td>registry.npmjs.org</td>
+    <td>repo.maven.apache.org</td>
+    <td>全球共享的中央仓库</td>
+  </tr>
+  <tr>
+    <td>私有仓库</td>
+    <td>Verdaccio / 公司 npm</td>
+    <td>Nexus / Artifactory</td>
+    <td>企业内部仓库</td>
+  </tr>
+  <tr>
+    <td>镜像配置</td>
+    <td><code>.npmrc</code> 设 registry</td>
+    <td><code>settings.xml</code> 设 mirror</td>
+    <td>加速下载</td>
+  </tr>
+</table>
+
+<p>一个关键差异：前端的 <code>node_modules/</code> 在项目目录内，每个项目各一份；Maven 的本地仓库 <code>~/.m2/repository/</code> 是全局共享的，所有项目复用同一份缓存。这意味着你不会看到 Java 项目里有 "node_modules 占 2GB" 的尴尬。</p>
+
+<h3>3. 构建流程：npm scripts ↔ Maven 生命周期</h3>
+
+<p>这是前端工程师最需要转变思维的地方。</p>
+
+<p>在前端，构建步骤是你自己在 <code>package.json</code> 的 <code>scripts</code> 里定义的：</p>
+
+<pre><code>"scripts": {
+  "clean": "rm -rf dist",
+  "build": "tsc && vite build",
+  "test": "vitest run",
+  "lint": "eslint src/"
+}</code></pre>
+
+<p>在 Maven，构建步骤是<strong>标准化的生命周期</strong>，你不需要自己定义——它已经存在了：</p>
+
+<pre><code>mvn clean       → 清除构建产物（≈ rm -rf target/）
+mvn compile     → 编译 Java 源码（≈ tsc）
+mvn test        → 运行测试（≈ npm test）
+mvn package     → 打包成 jar/war（≈ npm run build）
+mvn install     → 打包 + 存入本地仓库
+mvn deploy      → 发布到远程仓库（≈ npm publish）</code></pre>
+
+<div class="callout callout-info">
+  <div class="callout-title">关键洞察</div>
+  <p>这些命令是<strong>有序的</strong>。执行 <code>mvn package</code> 时，Maven 会自动先执行 compile 和 test。就像你在前端跑 <code>npm run build</code> 前，通常需要先跑 lint 和 test 一样——只不过 Maven 把这个顺序固化成了标准。</p>
+</div>
+
+<p>后面我们会用一整课深入讲解生命周期的每个阶段。现在你只需要记住：Maven 的构建流程是"约定优于配置"的典型体现。</p>
+
+<h3>4. 项目坐标：GAV 三元组</h3>
+
+<p>在 npm 世界，一个包的身份是 <code>@scope/name@version</code>。在 Maven 世界，是 <code>groupId:artifactId:version</code>，简称 <strong>GAV</strong>。</p>
+
+<pre><code>// npm 坐标
+@babel/core@7.23.0
+
+// Maven 坐标
+org.springframework.boot:spring-boot-starter-web:3.2.0</code></pre>
+
+<p>它们的作用完全相同：在全球范围内唯一标识一个"包"。区别在于 Maven 的 groupId 通常是反向域名（如 <code>org.springframework.boot</code>），这是一种从 Java 包命名约定继承下来的传统。</p>
+
+<h2>Maven 的三大核心职责</h2>
+
+<p>理解了概念对照，让我们从更高维度看看 Maven 到底在做什么。它解决三个问题：</p>
+
+<h3>职责一：依赖管理</h3>
+
+<p>就像 npm 帮你从 registry 下载包到 node_modules，Maven 帮你从 Central 下载 jar 到 <code>~/.m2/repository/</code>。但 Maven 做得更进一步——Java 的依赖关系更复杂（没有 ESM/CJS 的区分那么幸运），所以 Maven 提供了：</p>
+
+<ul>
+  <li><strong>传递依赖解析</strong>：A 依赖 B，B 依赖 C，Maven 自动帮你拉 C</li>
+  <li><strong>冲突仲裁</strong>：如果 A 要 C-1.0 而 B 要 C-2.0，Maven 有明确的"最近优先"策略</li>
+  <li><strong>作用域控制</strong>：类似 <code>devDependencies</code> vs <code>dependencies</code>，但更精细（6 种 scope）</li>
+</ul>
+
+<h3>职责二：构建标准化</h3>
+
+<p>每个 Maven 项目都有相同的目录结构，这不是巧合，而是 Maven 的"约定优于配置"哲学：</p>
+
+<div class="dir-tree">
+<span class="dir">my-project/</span>
+├── <span class="file">pom.xml</span>              <span class="comment">← 项目配置（≈ package.json）</span>
+├── <span class="dir">src/</span>
+│   ├── <span class="dir">main/</span>
+│   │   ├── <span class="dir">java/</span>          <span class="comment">← Java 源码（≈ src/）</span>
+│   │   └── <span class="dir">resources/</span>     <span class="comment">← 配置文件（≈ public/）</span>
+│   └── <span class="dir">test/</span>
+│       └── <span class="dir">java/</span>          <span class="comment">← 测试代码（≈ __tests__/）</span>
+└── <span class="dir">target/</span>                <span class="comment">← 构建产物（≈ dist/）</span>
+</div>
+
+<div class="analogy-box">
+  <p><code>src/main/java</code> 对应前端的 <code>src/</code>，<code>src/test/java</code> 对应 <code>__tests__/</code>，<code>target/</code> 对应 <code>dist/</code>。Maven 强制这个结构，所以任何 Java 开发者打开任何 Maven 项目，都知道代码在哪里。</p>
+</div>
+
+<h3>职责三：插件生态</h3>
+
+<p>前端的 webpack、esbuild、tsc、eslint 都是独立工具，通过 npm scripts 串联。Maven 把这些能力统一成了<strong>插件（plugin）</strong>。每个插件提供一组<strong>目标（goal）</strong>，绑定到生命周期的某个阶段。</p>
+
+<table>
+  <tr>
+    <th>前端工具</th>
+    <th>Maven 插件</th>
+    <th>做什么</th>
+  </tr>
+  <tr>
+    <td>tsc</td>
+    <td>maven-compiler-plugin</td>
+    <td>编译源码</td>
+  </tr>
+  <tr>
+    <td>vitest / jest</td>
+    <td>maven-surefire-plugin</td>
+    <td>运行测试</td>
+  </tr>
+  <tr>
+    <td>vite build</td>
+    <td>maven-jar-plugin</td>
+    <td>打包成 jar</td>
+  </tr>
+  <tr>
+    <td>webpack-bundle-analyzer</td>
+    <td>maven-shade-plugin</td>
+    <td>打 fat jar（含依赖）</td>
+  </tr>
+</table>
+
+<h2>动手：创建第一个 Maven 项目</h2>
+
+<p>理论够了，让我们动手。确保你的机器上已经安装了 Java（JDK 17+）和 Maven。</p>
+
+<div class="callout callout-tip">
+  <div class="callout-title">环境检查</div>
+  <p>在终端运行 <code>java -version</code> 和 <code>mvn -version</code> 确认安装成功。如果 <code>mvn</code> 命令不存在，可以用 <code>brew install maven</code> 安装。</p>
+</div>
+
+<h3>Step 1：用 archetype 创建项目</h3>
+
+<p>前端的脚手架工具是 <code>create-vue</code> 或 <code>create-react-app</code>，Maven 对应的是 <code>archetype</code>：</p>
+
+<pre><code>mvn archetype:generate \
+  -DgroupId=com.example \
+  -DartifactId=hello-maven \
+  -DarchetypeArtifactId=maven-archetype-quickstart \
+  -DinteractiveMode=false</code></pre>
+
+<div class="sidenote">
+  <span class="sidenote-label">前端类比</span>
+  这就像 <code>npm create vue@latest my-app</code>。archetype 是 Maven 的项目模板，<code>quickstart</code> 是最基础的模板。
+</div>
+
+<h3>Step 2：观察生成的目录结构</h3>
+
+<div class="dir-tree">
+<span class="dir">hello-maven/</span>
+├── <span class="file">pom.xml</span>
+├── <span class="dir">src/</span>
+│   ├── <span class="dir">main/</span>
+│   │   └── <span class="dir">java/</span>
+│   │       └── <span class="dir">com/</span><span class="dir">example/</span>
+│   │           └── <span class="file">App.java</span>       <span class="comment">← 主代码</span>
+│   └── <span class="dir">test/</span>
+│       └── <span class="dir">java/</span>
+│           └── <span class="dir">com/</span><span class="dir">example/</span>
+│               └── <span class="file">AppTest.java</span>   <span class="comment">← 测试代码</span>
+└── <span class="dir">target/</span>              <span class="comment">← 构建后才会出现（≈ dist/）</span>
+</div>
+
+<h3>Step 3：看 pom.xml 写了什么</h3>
+
+<pre><code>&lt;project&gt;
+  &lt;modelVersion&gt;4.0.0&lt;/modelVersion&gt;
+
+  &lt;groupId&gt;com.example&lt;/groupId&gt;        &lt;!-- 组织标识 --&gt;
+  &lt;artifactId&gt;hello-maven&lt;/artifactId&gt;  &lt;!-- 项目名 --&gt;
+  &lt;version&gt;1.0-SNAPSHOT&lt;/version&gt;       &lt;!-- 版本：开发中 --&gt;
+  &lt;packaging&gt;jar&lt;/packaging&gt;            &lt;!-- 打包格式 --&gt;
+
+  &lt;dependencies&gt;
+    &lt;dependency&gt;
+      &lt;groupId&gt;junit&lt;/groupId&gt;
+      &lt;artifactId&gt;junit&lt;/artifactId&gt;
+      &lt;version&gt;4.13.2&lt;/version&gt;
+      &lt;scope&gt;test&lt;/scope&gt;              &lt;!-- 仅测试时可用 --&gt;
+    &lt;/dependency&gt;
+  &lt;/dependencies&gt;
+&lt;/project&gt;</code></pre>
+
+<p>看到 <code>SNAPSHOT</code> 了吗？这是 Maven 的版本约定：<code>1.0-SNAPSHOT</code> 表示"正在开发中，还没稳定"，类似于 npm 生态里的 <code>0.0.0-semantically-released</code> 或 canary 版本。当代码准备好发布时，去掉 <code>-SNAPSHOT</code> 就变成了正式版。</p>
+
+<h3>Step 4：运行构建生命周期</h3>
+
+<pre><code>cd hello-maven
+mvn package</code></pre>
+
+<p>你会看到类似这样的输出：</p>
+
+<div class="cmd-output">
+<span class="prompt">$</span> mvn package<br><br>
+[INFO] Scanning for projects...<br>
+[INFO] <br>
+[INFO] --- <span class="highlight">maven-clean-plugin:2.5:clean</span> (default-clean) @ hello-maven ---<br>
+[INFO] <br>
+[INFO] --- <span class="highlight">maven-resources-plugin:2.6:resources</span> (default-resources) @ hello-maven ---<br>
+[INFO] Copying 0 resource<br>
+[INFO] <br>
+[INFO] --- <span class="highlight">maven-compiler-plugin:3.1:compile</span> (default-compile) @ hello-maven ---<br>
+[INFO] Compiling 1 source file<br>
+[INFO] <br>
+[INFO] --- <span class="highlight">maven-surefire-plugin:2.12.4:test</span> (default-test) @ hello-maven ---<br>
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0<br>
+[INFO] <br>
+[INFO] --- <span class="highlight">maven-jar-plugin:2.4:jar</span> (default-jar) @ hello-maven ---<br>
+[INFO] Building jar: target/hello-maven-1.0-SNAPSHOT.jar<br>
+[INFO] <span class="comment">BUILD SUCCESS</span>
+</div>
+
+<p>注意输出中每个 <code>---</code> 行——那就是 Maven 在执行生命周期中的各个 phase。你没有在 pom.xml 里定义这些步骤，它们是 Maven 内置的默认行为。这就是"约定优于配置"的威力。</p>
+
+<h3>Step 5：运行你的程序</h3>
+
+<pre><code>java -cp target/hello-maven-1.0-SNAPSHOT.jar com.example.App</code></pre>
+
+<p>你应该看到 <code>Hello World!</code> 的输出。恭喜，你刚刚完成了第一个 Maven 项目的完整构建周期。</p>
+
+<h2>交互式测验</h2>
+
+<p>来检验一下理解。点击你认为正确的选项：</p>
+
+<div class="quiz" id="quiz1">
+  <div class="quiz-title">Q1: 在 Maven 中，<code>~/.m2/repository/</code> 对应前端的哪个概念？</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz1', this, false)">A. package.json 中的 dependencies 字段</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz1', this, true)">B. node_modules/ 目录</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz1', this, false)">C. registry.npmjs.org</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz1', this, false)">D. .npmrc 配置文件</div>
+  <div class="quiz-feedback" id="quiz1-feedback"></div>
+</div>
+
+<div class="quiz" id="quiz2">
+  <div class="quiz-title">Q2: 执行 <code>mvn package</code> 时，Maven 实际执行了哪些阶段？</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz2', this, false)">A. 只执行 package 阶段</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz2', this, false)">B. compile → package</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz2', this, true)">C. validate → compile → test → package</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz2', this, false)">D. compile → test → verify → package</div>
+  <div class="quiz-feedback" id="quiz2-feedback"></div>
+</div>
+
+<div class="quiz" id="quiz3">
+  <div class="quiz-title">Q3: Maven 的 <code>groupId:artifactId</code> 组合，最接近前端的什么？</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz3', this, false)">A. 文件名 + 扩展名</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz3', this, true)">B. npm scope + 包名（如 @babel/core）</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz3', this, false)">C. 仓库地址 + 分支名</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz3', this, false)">D. 项目名 + 版本号</div>
+  <div class="quiz-feedback" id="quiz3-feedback"></div>
+</div>
+
+<h2>本课小结</h2>
+
+<p>这节课我们建立了 Maven 的全局心智模型。核心收获：</p>
+
+<p><strong>Maven = npm + package.json + npm scripts 的三合一。</strong> 一个 <code>pom.xml</code> 同时描述项目元信息、管理依赖、定义构建流程。</p>
+
+<p><strong>构建是标准化的。</strong> 不需要自己写 scripts，Maven 内置了 clean → compile → test → package → install → deploy 的完整生命周期。</p>
+
+<p><strong>依赖缓存是全局共享的。</strong> <code>~/.m2/repository/</code> 像 pnpm 的全局 store，所有项目复用同一份缓存。</p>
+
+<p><strong>GAV 三元组</strong>（groupId:artifactId:version）是 Maven 世界的"包地址"，类比前端的 <code>@scope/name@version</code>。</p>
+
+<h2>课后练习</h2>
+
+<ol>
+  <li>用 <code>mvn archetype:generate</code> 创建一个项目，尝试不同的 archetypeArtifactId（搜索 "maven archetype" 看看有哪些模板）</li>
+  <li>在生成的项目中，手动添加一个依赖（比如 <code>com.google.code.gson:gson:2.10.1</code>），然后运行 <code>mvn compile</code>，观察 <code>~/.m2/repository/</code> 的变化</li>
+  <li>运行 <code>mvn dependency:tree</code>，看看你添加的依赖有没有传递依赖</li>
+</ol>
+
+<div class="followup-reminder">
+  <strong>有疑问？随时提问</strong>
+  我是你的老师，可以对课内任何概念做更深入的讲解。比如"传递依赖的冲突解决规则是什么？""SNAPSHOT 版本具体怎么更新的？"——直接问就好。
+</div>
+
+</div>
+
+<div class="lesson-footer">
+  <span>下一课：<a href="0002-pom-deep-dive.html" class="next-lesson">POM 深度解析 →</a></span>
+  <a href="../GLOSSARY.md">术语表</a>
+</div>
+
+<script>
+function checkAnswer(quizId, el, isCorrect) {
+  const quiz = document.getElementById(quizId);
+  const options = quiz.querySelectorAll('.quiz-option');
+  const feedback = document.getElementById(quizId + '-feedback');
+
+  // Prevent re-answering
+  if (quiz.dataset.answered) return;
+  quiz.dataset.answered = 'true';
+
+  // Mark all options
+  options.forEach(opt => {
+    opt.style.cursor = 'default';
+    opt.style.opacity = '0.6';
+  });
+
+  if (isCorrect) {
+    el.classList.add('correct');
+    el.style.opacity = '1';
+    feedback.textContent = '正确！你已经开始建立 Maven 的心智模型了。';
+    feedback.style.background = '#d4edda';
+    feedback.style.color = '#155724';
+  } else {
+    el.classList.add('wrong');
+    el.style.opacity = '1';
+    // Find and highlight correct answer
+    options.forEach(opt => {
+      if (opt.onclick.toString().includes('true')) {
+        opt.classList.add('correct');
+        opt.style.opacity = '1';
+      }
+    });
+    feedback.textContent = '不太对。看看高亮的正确答案，回顾一下对应章节。';
+    feedback.style.background = '#f8d7da';
+    feedback.style.color = '#721c24';
+  }
+  feedback.classList.add('show');
+}
+</script>
+
+</body>
+</html>

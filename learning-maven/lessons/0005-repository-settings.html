@@ -1,0 +1,589 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>第 5 课 — 仓库与 settings.xml：你的 .npmrc 进阶版</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    .quiz { background: #f8fafc; border: 2px solid var(--color-accent); border-radius: 10px; padding: 1.5rem; margin: 2em 0; }
+    .quiz-title { font-family: var(--font-sans); font-weight: 700; font-size: 0.95rem; color: var(--color-accent); margin-bottom: 1rem; }
+    .quiz-option { display: block; padding: 0.6rem 1rem; margin: 0.4rem 0; border: 1px solid var(--color-border); border-radius: 6px; cursor: pointer; font-family: var(--font-sans); font-size: 0.9rem; transition: all 0.2s; background: #fff; }
+    .quiz-option:hover { border-color: var(--color-accent); background: var(--color-accent-light); }
+    .quiz-option.correct { border-color: var(--color-success-border); background: var(--color-success); }
+    .quiz-option.wrong { border-color: #dc3545; background: #f8d7da; }
+    .quiz-feedback { font-family: var(--font-sans); font-size: 0.85rem; margin-top: 0.75rem; padding: 0.5rem 0.75rem; border-radius: 4px; display: none; }
+    .quiz-feedback.show { display: block; }
+    .cmd-output { background: #1e1e1e; color: #d4d4d4; border-radius: 6px; padding: 1rem 1.25rem; font-family: var(--font-mono); font-size: 0.82rem; line-height: 1.6; overflow-x: auto; margin: 1em 0; white-space: pre; }
+    .cmd-output .prompt { color: #6a9955; }
+    .cmd-output .highlight { color: #dcdcaa; }
+    .cmd-output .comment { color: #6a9955; }
+    .cmd-output .url { color: #ce9178; }
+    .cmd-output .key { color: #9cdcfe; }
+    /* Repo architecture diagram */
+    .repo-arch { display: flex; flex-direction: column; gap: 0; margin: 1.5em 0; align-items: center; }
+    .repo-layer { width: 100%; max-width: 520px; border: 1px solid var(--color-border); border-radius: 8px; padding: 0.8rem 1.25rem; background: #fff; text-align: center; position: relative; }
+    .repo-layer .repo-name { font-family: var(--font-mono); font-weight: 700; font-size: 0.9rem; color: var(--color-accent); }
+    .repo-layer .repo-path { font-family: var(--font-mono); font-size: 0.78rem; color: var(--color-text-secondary); }
+    .repo-layer .repo-desc { font-family: var(--font-sans); font-size: 0.8rem; color: var(--color-text-secondary); margin-top: 0.2rem; }
+    .repo-arrow { font-size: 1.2rem; color: var(--color-text-secondary); padding: 0.2rem 0; }
+    .repo-layer.local { border-color: #059669; background: #ecfdf5; }
+    .repo-layer.remote { border-color: #7c3aed; background: #f5f3ff; }
+    .repo-layer.central { border-color: #dc2626; background: #fef2f2; }
+    /* Settings section cards */
+    .settings-sections { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1.5em 0; }
+    .settings-card { border: 1px solid var(--color-border); border-radius: 8px; padding: 1rem 1.25rem; background: #fff; }
+    .settings-card .tag-name { font-family: var(--font-mono); font-weight: 700; font-size: 0.9rem; color: #7c3aed; margin-bottom: 0.3rem; }
+    .settings-card .tag-desc { font-family: var(--font-sans); font-size: 0.82rem; color: var(--color-text-secondary); line-height: 1.5; }
+    .settings-card .tag-analogy { font-family: var(--font-sans); font-size: 0.75rem; color: #0369a1; margin-top: 0.4rem; padding: 0.2rem 0.5rem; background: #e0f2fe; border-radius: 3px; display: inline-block; }
+    @media (max-width: 768px) { .settings-sections { grid-template-columns: 1fr; } }
+    /* Mirror comparison */
+    .mirror-compare { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; margin: 1.5em 0; }
+    .mirror-col { border: 1px solid var(--color-border); border-radius: 8px; padding: 1.25rem; background: #fff; }
+    .mirror-col h4 { font-family: var(--font-sans); font-size: 0.9rem; margin: 0 0 0.75rem 0; padding-bottom: 0.5rem; border-bottom: 2px solid; }
+    .mirror-col.before h4 { color: #dc2626; border-color: #dc2626; }
+    .mirror-col.after h4 { color: #059669; border-color: #059669; }
+    @media (max-width: 768px) { .mirror-compare { grid-template-columns: 1fr; } }
+    /* File location visual */
+    .file-locations { margin: 1.5em 0; }
+    .file-row { display: flex; align-items: center; gap: 0.75rem; padding: 0.6rem 0; border-bottom: 1px solid var(--color-border); }
+    .file-row:last-child { border-bottom: none; }
+    .file-label { font-family: var(--font-mono); font-weight: 600; font-size: 0.82rem; color: var(--color-accent); min-width: 120px; flex-shrink: 0; }
+    .file-path { font-family: var(--font-mono); font-size: 0.8rem; color: var(--color-text-secondary); }
+    .file-note { font-family: var(--font-sans); font-size: 0.75rem; color: var(--color-text-secondary); margin-left: auto; white-space: nowrap; }
+  </style>
+</head>
+<body>
+
+<div class="lesson-meta">
+  <span class="lesson-number">Lesson 05</span> &middot; 仓库与 settings.xml：你的 .npmrc 进阶版 &middot; 预计阅读 30 分钟
+</div>
+
+<div class="prose">
+
+<h1>仓库与 settings.xml：你的 .npmrc 进阶版</h1>
+
+<p>前四课讲了 Maven 的核心概念和构建流程。这节课聚焦一个直接影响日常开发体验的话题——仓库配置。如果你在国内开发环境工作过，一定知道 npm 需要配置淘宝镜像才能正常下载。Maven 面临同样的问题，而且它的配置体系比 npm 更灵活，也更复杂。</p>
+
+<div class="analogy-box">
+  <p>前端的 <code>.npmrc</code> 控制了三件事：registry 地址（去哪下载）、认证信息（私有包的 token）、代理设置。Maven 的 <code>settings.xml</code> 做的是同一件事，但更强大——它不仅能配置仓库地址，还能配置镜像映射、多套 profile 切换、服务器认证等。</p>
+  <p>如果说 <code>.npmrc</code> 是一张便签纸，<code>settings.xml</code> 就是一本配置手册。</p>
+</div>
+
+<h2>三类仓库：Maven 的依赖来源</h2>
+
+<p>上节课讲依赖解析时提到了三级查找。现在深入理解每一级：</p>
+
+<div class="repo-arch">
+  <div class="repo-layer local">
+    <div class="repo-name">Local Repository（本地仓库）</div>
+    <div class="repo-path">~/.m2/repository/</div>
+    <div class="repo-desc">所有已下载依赖的本地缓存。按 groupId/artifactId/version 目录结构存储</div>
+  </div>
+  <div class="repo-arrow">↓ 找不到时查找</div>
+  <div class="repo-layer remote">
+    <div class="repo-name">Remote Repository（远程仓库）</div>
+    <div class="repo-path">settings.xml 中 &lt;mirrors&gt; 和 &lt;repositories&gt; 配置</div>
+    <div class="repo-desc">公司私服（Nexus/Artifactory）或镜像站（阿里云等）</div>
+  </div>
+  <div class="repo-arrow">↓ 镜像也没有时查找</div>
+  <div class="repo-layer central">
+    <div class="repo-name">Maven Central（中央仓库）</div>
+    <div class="repo-path">https://repo.maven.apache.org/maven2</div>
+    <div class="repo-desc">全球 Maven 包的最终来源，类比 npmjs.com</div>
+  </div>
+</div>
+
+<h3>本地仓库 deep dive</h3>
+
+<p>本地仓库的路径是 <code>~/.m2/repository/</code>，目录结构严格按 GAV 坐标组织：</p>
+
+<div class="cmd-output"><span class="prompt">$</span> ls ~/.m2/repository/org/springframework/boot/spring-boot-starter-web/3.2.0/
+
+<span class="highlight">spring-boot-starter-web-3.2.0.jar</span>          <span class="comment">← 主包</span>
+<span class="highlight">spring-boot-starter-web-3.2.0.pom</span>            <span class="comment">← POM 文件（声明传递依赖）</span>
+<span class="highlight">spring-boot-starter-web-3.2.0-sources.jar</span>    <span class="comment">← 源码包（classifier=sources）</span>
+<span class="highlight">spring-boot-starter-web-3.2.0-javadoc.jar</span>    <span class="comment">← 文档包（classifier=javadoc）</span></div>
+
+<div class="sidenote">
+  <span class="sidenote-label">对比 npm</span>
+  npm 的本地缓存在 <code>~/.npm/_cacache/</code>，是内容寻址的哈希存储，不可直接阅读。Maven 的本地仓库是明文目录结构，你可以直接 <code>ls</code> 浏览。
+</div>
+
+<p>你可以自定义本地仓库路径。在 <code>~/.m2/settings.xml</code> 中：</p>
+
+<pre><code><span class="xml-tag">&lt;localRepository&gt;</span>/data/maven-repo<span class="xml-tag">&lt;/localRepository&gt;</span></code></pre>
+
+<p>这在磁盘空间紧张时很有用——把仓库移到更大的分区。</p>
+
+<h3>中央仓库</h3>
+
+<p>Maven Central（<code>https://repo.maven.apache.org/maven2</code>）是所有开源 Maven 包的最终来源。它由 Apache 基金会维护，同步到全球多个镜像站。</p>
+
+<p>与 npm registry 的关键区别：</p>
+
+<table>
+  <tr><th>维度</th><th>Maven Central</th><th>npm registry</th></tr>
+  <tr><td>包格式</td><td>.jar + .pom 文件</td><td>.tgz 压缩包</td></tr>
+  <tr><td>版本不可变</td><td>发布后不能覆盖同一版本</td><td>72 小时内可以 unpublish</td></tr>
+  <tr><td>审核</td><td>需要 Sonatype 账号 + 域名验证</td><td>任何人 <code>npm publish</code></td></tr>
+  <tr><td>搜索</td><td><code>search.maven.org</code></td><td><code>npmjs.com</code></td></tr>
+  <tr><td>包数量</td><td>约 15 万个 artifact</td><td>超过 200 万个包</td></tr>
+</table>
+
+<h2>settings.xml 的位置与优先级</h2>
+
+<p>Maven 有两层 settings.xml，类似 Git 的 global 和 local 配置：</p>
+
+<div class="file-locations">
+  <div class="file-row">
+    <div class="file-label">全局配置</div>
+    <div class="file-path">${MAVEN_HOME}/conf/settings.xml</div>
+    <div class="file-note">对所有用户生效</div>
+  </div>
+  <div class="file-row">
+    <div class="file-label">用户配置</div>
+    <div class="file-path">~/.m2/settings.xml</div>
+    <div class="file-note">仅当前用户生效（推荐）</div>
+  </div>
+</div>
+
+<div class="callout callout-info">
+  <div class="callout-title">两层配置的合并规则</div>
+  <p>用户配置优先于全局配置。如果两个文件都定义了同一个配置项，用户配置胜出。这和 Git 的 <code>~/.gitconfig</code>（global）与 <code>.git/config</code>（local）的合并逻辑一致。</p>
+  <p>前端类比：npm 的 <code>~/.npmrc</code>（user）优先级高于项目根目录的 <code>.npmrc</code>（project）——等等，npm 是反过来的，项目级优先。Maven 的优先级方向与 npm 相反，注意区分。</p>
+</div>
+
+<h2>settings.xml 核心配置详解</h2>
+
+<p>settings.xml 的顶层结构如下：</p>
+
+<pre><code><span class="xml-tag">&lt;settings</span> <span class="xml-attr">xmlns</span>=<span class="xml-val">"http://maven.apache.org/SETTINGS/1.2.0"</span>
+          <span class="xml-attr">xmlns:xsi</span>=<span class="xml-val">"http://www.w3.org/2001/XMLSchema-instance"</span>
+          <span class="xml-attr">xsi:schemaLocation</span>=<span class="xml-val">"http://maven.apache.org/SETTINGS/1.2.0
+                              https://maven.apache.org/xsd/settings-1.2.0.xsd"</span><span class="xml-tag">&gt;</span>
+
+  <span class="xml-comment">&lt;!-- 1. 本地仓库路径 --&gt;</span>
+  <span class="xml-tag">&lt;localRepository&gt;</span>...<span class="xml-tag">&lt;/localRepository&gt;</span>
+
+  <span class="xml-comment">&lt;!-- 2. 交互式设置（IDE 弹窗用） --&gt;</span>
+  <span class="xml-tag">&lt;interactiveMode&gt;</span>true<span class="xml-tag">&lt;/interactiveMode&gt;</span>
+
+  <span class="xml-comment">&lt;!-- 3. 离线模式 --&gt;</span>
+  <span class="xml-tag">&lt;offline&gt;</span>false<span class="xml-tag">&lt;/offline&gt;</span>
+
+  <span class="xml-comment">&lt;!-- 4. 插件组 --&gt;</span>
+  <span class="xml-tag">&lt;pluginGroups&gt;</span>...<span class="xml-tag">&lt;/pluginGroups&gt;</span>
+
+  <span class="xml-comment">&lt;!-- 5. 服务器认证 --&gt;</span>
+  <span class="xml-tag">&lt;servers&gt;</span>...<span class="xml-tag">&lt;/servers&gt;</span>
+
+  <span class="xml-comment">&lt;!-- 6. 镜像映射 --&gt;</span>
+  <span class="xml-tag">&lt;mirrors&gt;</span>...<span class="xml-tag">&lt;/mirrors&gt;</span>
+
+  <span class="xml-comment">&lt;!-- 7. 代理设置 --&gt;</span>
+  <span class="xml-tag">&lt;proxies&gt;</span>...<span class="xml-tag">&lt;/proxies&gt;</span>
+
+  <span class="xml-comment">&lt;!-- 8. 配置 profiles --&gt;</span>
+  <span class="xml-tag">&lt;profiles&gt;</span>...<span class="xml-tag">&lt;/profiles&gt;</span>
+
+  <span class="xml-comment">&lt;!-- 9. 激活的 profiles --&gt;</span>
+  <span class="xml-tag">&lt;activeProfiles&gt;</span>...<span class="xml-tag">&lt;/activeProfiles&gt;</span>
+
+<span class="xml-tag">&lt;/settings&gt;</span></code></pre>
+
+<p>下面逐一讲解最常用的 4 个配置块：</p>
+
+<div class="settings-sections">
+  <div class="settings-card">
+    <div class="tag-name">&lt;mirrors&gt;</div>
+    <div class="tag-desc">镜像映射——把对某个仓库的请求重定向到另一个地址。最常用的场景：把 Maven Central 重定向到国内镜像</div>
+    <div class="tag-analogy">≈ .npmrc 的 registry=https://registry.npmmirror.com</div>
+  </div>
+  <div class="settings-card">
+    <div class="tag-name">&lt;servers&gt;</div>
+    <div class="tag-desc">服务器认证——存储访问私有仓库所需的用户名和密码（或 token）</div>
+    <div class="tag-analogy">≈ .npmrc 的 //registry.npmjs.org/:_authToken=xxx</div>
+  </div>
+  <div class="settings-card">
+    <div class="tag-name">&lt;profiles&gt;</div>
+    <div class="tag-desc">配置集——定义一组仓库、插件、属性的组合，可按条件激活</div>
+    <div class="tag-analogy">≈ .npmrc 的多环境配置（不同 scope 指向不同 registry）</div>
+  </div>
+  <div class="settings-card">
+    <div class="tag-name">&lt;proxies&gt;</div>
+    <div class="tag-desc">代理设置——通过 HTTP/SOCKS 代理访问远程仓库</div>
+    <div class="tag-analogy">≈ .npmrc 的 proxy / https-proxy</div>
+  </div>
+</div>
+
+<h3>mirrors：镜像加速（最常用）</h3>
+
+<p>这是国内开发者最需要的配置。没有镜像时，Maven 直接从美国的中央仓库下载，速度慢到令人绝望。配置镜像后，请求会被重定向到国内的镜像站：</p>
+
+<div class="mirror-compare">
+  <div class="mirror-col before">
+    <h4>配置前：直连 Maven Central</h4>
+    <div class="cmd-output"><span class="comment"># 请求路径</span>
+<span class="url">你的电脑</span> → 🌏太平洋🌏 → <span class="url">repo.maven.apache.org</span>
+
+<span class="comment"># 下载速度：50-200 KB/s</span>
+<span class="comment"># 一个 Spring Boot 项目首次构建：</span>
+<span class="comment"># 可能需要 10-30 分钟</span></div>
+  </div>
+  <div class="mirror-col after">
+    <h4>配置后：走阿里云镜像</h4>
+    <div class="cmd-output"><span class="comment"># 请求路径</span>
+<span class="url">你的电脑</span> → <span class="url">maven.aliyun.com</span>
+
+<span class="comment"># 下载速度：5-50 MB/s</span>
+<span class="comment"># 同一个项目首次构建：</span>
+<span class="comment"># 通常 1-3 分钟</span></div>
+  </div>
+</div>
+
+<p>配置方法——在 <code>~/.m2/settings.xml</code> 中添加：</p>
+
+<pre><code><span class="xml-tag">&lt;mirrors&gt;</span>
+  <span class="xml-comment">&lt;!-- 阿里云镜像：代理 Maven Central --&gt;</span>
+  <span class="xml-tag">&lt;mirror&gt;</span>
+    <span class="xml-tag">&lt;id&gt;</span>aliyunmaven<span class="xml-tag">&lt;/id&gt;</span>
+    <span class="xml-tag">&lt;name&gt;</span>阿里云公共仓库<span class="xml-tag">&lt;/name&gt;</span>
+    <span class="xml-tag">&lt;url&gt;</span>https://maven.aliyun.com/repository/public<span class="xml-tag">&lt;/url&gt;</span>
+    <span class="xml-tag">&lt;mirrorOf&gt;</span>central<span class="xml-tag">&lt;/mirrorOf&gt;</span>
+  <span class="xml-tag">&lt;/mirror&gt;</span>
+<span class="xml-tag">&lt;/mirrors&gt;</span></code></pre>
+
+<p>关键是 <code>&lt;mirrorOf&gt;</code> 字段——它声明这个镜像代理了哪个仓库：</p>
+
+<table>
+  <tr><th>mirrorOf 值</th><th>含义</th><th>使用场景</th></tr>
+  <tr><td><code>central</code></td><td>只代理 Maven Central</td><td>最常用，推荐</td></tr>
+  <tr><td><code>*</code></td><td>代理所有远程仓库</td><td>想彻底走镜像时用</td></tr>
+  <tr><td><code>*,!myrepo</code></td><td>代理所有仓库，但排除 myrepo</td><td>公司私服不走过镜像</td></tr>
+  <tr><td><code>external:*</code></td><td>代理所有非本地（localhost）仓库</td><td>保留本地开发仓库</td></tr>
+</table>
+
+<div class="sidenote">
+  <span class="sidenote-label">mirror vs repository</span>
+  <code>&lt;mirror&gt;</code> 是"替代"——完全替换对目标仓库的请求。<code>&lt;repository&gt;</code> 是"补充"——在原有仓库之外额外添加一个来源。大部分场景用 mirror 就够了。
+</div>
+
+<h3>servers：私有仓库认证</h3>
+
+<p>公司通常有私有的 Maven 仓库（用 Nexus 或 Artifactory 搭建）。访问私有仓库需要认证：</p>
+
+<pre><code><span class="xml-tag">&lt;servers&gt;</span>
+  <span class="xml-tag">&lt;server&gt;</span>
+    <span class="xml-tag">&lt;id&gt;</span>company-releases<span class="xml-tag">&lt;/id&gt;</span>
+    <span class="xml-tag">&lt;username&gt;</span>your-username<span class="xml-tag">&lt;/username&gt;</span>
+    <span class="xml-tag">&lt;password&gt;</span>your-password<span class="xml-tag">&lt;/password&gt;</span>
+  <span class="xml-tag">&lt;/server&gt;</span>
+  <span class="xml-tag">&lt;server&gt;</span>
+    <span class="xml-tag">&lt;id&gt;</span>company-snapshots<span class="xml-tag">&lt;/id&gt;</span>
+    <span class="xml-tag">&lt;username&gt;</span>your-username<span class="xml-tag">&lt;/username&gt;</span>
+    <span class="xml-tag">&lt;password&gt;</span>your-password<span class="xml-tag">&lt;/password&gt;</span>
+  <span class="xml-tag">&lt;/server&gt;</span>
+<span class="xml-tag">&lt;/servers&gt;</span></code></pre>
+
+<p>注意 <code>&lt;id&gt;</code> 必须与 pom.xml 或 settings.xml 中 <code>&lt;repository&gt;</code> 的 <code>&lt;id&gt;</code> 一致——Maven 通过 id 关联认证信息和仓库地址。</p>
+
+<div class="callout callout-warning">
+  <div class="callout-title">安全提示</div>
+  <p>settings.xml 中存的是明文密码。生产环境中应该使用密码加密功能：</p>
+  <p><code>mvn --encrypt-password your-password</code></p>
+  <p>这会输出加密后的字符串，替换 settings.xml 中的明文密码。Maven 在运行时自动解密。</p>
+  <p>前端类比：类似 <code>npm token</code> 生成的 token 比明文密码更安全。但 Maven 的加密强度一般，更推荐通过环境变量传递密码。</p>
+</div>
+
+<h3>profiles：settings 级别的配置集</h3>
+
+<p>settings.xml 中的 <code>&lt;profiles&gt;</code> 和 pom.xml 中的 <code>&lt;profiles&gt;</code> 概念相同，但作用域不同——settings 的 profile 对所有项目生效。</p>
+
+<pre><code><span class="xml-tag">&lt;profiles&gt;</span>
+  <span class="xml-tag">&lt;profile&gt;</span>
+    <span class="xml-tag">&lt;id&gt;</span>company-repo<span class="xml-tag">&lt;/id&gt;</span>
+    <span class="xml-tag">&lt;repositories&gt;</span>
+      <span class="xml-tag">&lt;repository&gt;</span>
+        <span class="xml-tag">&lt;id&gt;</span>company-releases<span class="xml-tag">&lt;/id&gt;</span>
+        <span class="xml-tag">&lt;url&gt;</span>https://nexus.company.com/repository/releases/<span class="xml-tag">&lt;/url&gt;</span>
+        <span class="xml-tag">&lt;releases&gt;</span><span class="xml-tag">&lt;enabled&gt;</span>true<span class="xml-tag">&lt;/enabled&gt;</span><span class="xml-tag">&lt;/releases&gt;</span>
+        <span class="xml-tag">&lt;snapshots&gt;</span><span class="xml-tag">&lt;enabled&gt;</span>false<span class="xml-tag">&lt;/enabled&gt;</span><span class="xml-tag">&lt;/snapshots&gt;</span>
+      <span class="xml-tag">&lt;/repository&gt;</span>
+    <span class="xml-tag">&lt;/repositories&gt;</span>
+  <span class="xml-tag">&lt;/profile&gt;</span>
+<span class="xml-tag">&lt;/profiles&gt;</span>
+
+<span class="xml-tag">&lt;activeProfiles&gt;</span>
+  <span class="xml-tag">&lt;activeProfile&gt;</span>company-repo<span class="xml-tag">&lt;/activeProfile&gt;</span>
+<span class="xml-tag">&lt;/activeProfiles&gt;</span></code></pre>
+
+<p><code>&lt;activeProfiles&gt;</code> 声明哪些 profile 默认激活。也可以不写 activeProfiles，而是在命令行手动激活：</p>
+
+<pre><code>mvn install -P company-repo</code></pre>
+
+<h3>proxies：代理配置</h3>
+
+<p>如果你的网络环境需要通过代理访问外网：</p>
+
+<pre><code><span class="xml-tag">&lt;proxies&gt;</span>
+  <span class="xml-tag">&lt;proxy&gt;</span>
+    <span class="xml-tag">&lt;id&gt;</span>company-proxy<span class="xml-tag">&lt;/id&gt;</span>
+    <span class="xml-tag">&lt;active&gt;</span>true<span class="xml-tag">&lt;/active&gt;</span>
+    <span class="xml-tag">&lt;protocol&gt;</span>https<span class="xml-tag">&lt;/protocol&gt;</span>
+    <span class="xml-tag">&lt;host&gt;</span>proxy.company.com<span class="xml-tag">&lt;/host&gt;</span>
+    <span class="xml-tag">&lt;port&gt;</span>8080<span class="xml-tag">&lt;/port&gt;</span>
+    <span class="xml-tag">&lt;username&gt;</span>proxy-user<span class="xml-tag">&lt;/username&gt;</span>
+    <span class="xml-tag">&lt;password&gt;</span>proxy-pass<span class="xml-tag">&lt;/password&gt;</span>
+    <span class="xml-tag">&lt;nonProxyHosts&gt;</span>localhost|*.company.com<span class="xml-tag">&lt;/nonProxyHosts&gt;</span>
+  <span class="xml-tag">&lt;/proxy&gt;</span>
+<span class="xml-tag">&lt;/proxies&gt;</span></code></pre>
+
+<p><code>nonProxyHosts</code> 声明不走代理的地址，用 <code>|</code> 分隔。类似 npm 的 <code>no_proxy</code> 环境变量。</p>
+
+<h2>仓库类型：releases vs snapshots</h2>
+
+<p>Maven 仓库有两种类型，对应不同阶段的产物：</p>
+
+<table>
+  <tr><th>类型</th><th>含义</th><th>版本特征</th><th>更新行为</th><th>前端类比</th></tr>
+  <tr>
+    <td><strong>releases</strong></td>
+    <td>正式发布版本</td>
+    <td><code>1.0.0</code>、<code>3.2.0</code></td>
+    <td>不可变，同一版本不能覆盖</td>
+    <td><code>npm publish</code> 的正式版本</td>
+  </tr>
+  <tr>
+    <td><strong>snapshots</strong></td>
+    <td>开发中的快照版本</td>
+    <td><code>1.0.0-SNAPSHOT</code></td>
+    <td>可变，每次 deploy 覆盖</td>
+    <td><code>npm publish --tag canary</code></td>
+  </tr>
+</table>
+
+<div class="sidenote">
+  <span class="sidenote-label">SNAPSHOT 机制</span>
+  SNAPSHOT 版本每次构建时会检查远程仓库是否有更新。如果有，就下载最新的 SNAPSHOT。这就是为什么 SNAPSHOT 构建比 RELEASE 慢——它每次都要"问"远程仓库。
+</div>
+
+<p>在仓库配置中，可以分别控制 releases 和 snapshots 的启用状态：</p>
+
+<pre><code><span class="xml-tag">&lt;repository&gt;</span>
+  <span class="xml-tag">&lt;id&gt;</span>company-repo<span class="xml-tag">&lt;/id&gt;</span>
+  <span class="xml-tag">&lt;url&gt;</span>https://nexus.company.com/repository/maven-releases/<span class="xml-tag">&lt;/url&gt;</span>
+  <span class="xml-tag">&lt;releases&gt;</span>
+    <span class="xml-tag">&lt;enabled&gt;</span>true<span class="xml-tag">&lt;/enabled&gt;</span>       <span class="xml-comment">&lt;!-- 允许下载 release 版本 --&gt;</span>
+    <span class="xml-tag">&lt;updatePolicy&gt;</span>never<span class="xml-tag">&lt;/updatePolicy&gt;</span>  <span class="xml-comment">&lt;!-- 不检查更新 --&gt;</span>
+  <span class="xml-tag">&lt;/releases&gt;</span>
+  <span class="xml-tag">&lt;snapshots&gt;</span>
+    <span class="xml-tag">&lt;enabled&gt;</span>true<span class="xml-tag">&lt;/enabled&gt;</span>       <span class="xml-comment">&lt;!-- 允许下载 snapshot 版本 --&gt;</span>
+    <span class="xml-tag">&lt;updatePolicy&gt;</span>daily<span class="xml-tag">&lt;/updatePolicy&gt;</span>  <span class="xml-comment">&lt;!-- 每天检查更新 --&gt;</span>
+  <span class="xml-tag">&lt;/snapshots&gt;</span>
+<span class="xml-tag">&lt;/repository&gt;</span></code></pre>
+
+<p><code>updatePolicy</code> 的值有：<code>never</code>（从不检查）、<code>daily</code>（每天，默认值）、<code>interval:NNN</code>（每 NNN 分钟）、<code>always</code>（每次都检查）。</p>
+
+<h2>完整的国内开发环境配置</h2>
+
+<p>下面是一份可以直接使用的 <code>~/.m2/settings.xml</code> 模板，覆盖了国内开发最常见的配置需求：</p>
+
+<pre><code><span class="xml-tag">&lt;?xml version="1.0" encoding="UTF-8"?&gt;</span>
+<span class="xml-tag">&lt;settings</span> <span class="xml-attr">xmlns</span>=<span class="xml-val">"http://maven.apache.org/SETTINGS/1.2.0"</span>
+          <span class="xml-attr">xmlns:xsi</span>=<span class="xml-val">"http://www.w3.org/2001/XMLSchema-instance"</span>
+          <span class="xml-attr">xsi:schemaLocation</span>=<span class="xml-val">"http://maven.apache.org/SETTINGS/1.2.0
+                              https://maven.apache.org/xsd/settings-1.2.0.xsd"</span><span class="xml-tag">&gt;</span>
+
+  <span class="xml-comment">&lt;!-- 镜像加速 --&gt;</span>
+  <span class="xml-tag">&lt;mirrors&gt;</span>
+    <span class="xml-comment">&lt;!-- 阿里云镜像代理 Maven Central --&gt;</span>
+    <span class="xml-tag">&lt;mirror&gt;</span>
+      <span class="xml-tag">&lt;id&gt;</span>aliyunmaven<span class="xml-tag">&lt;/id&gt;</span>
+      <span class="xml-tag">&lt;name&gt;</span>阿里云公共仓库<span class="xml-tag">&lt;/name&gt;</span>
+      <span class="xml-tag">&lt;url&gt;</span>https://maven.aliyun.com/repository/public<span class="xml-tag">&lt;/url&gt;</span>
+      <span class="xml-tag">&lt;mirrorOf&gt;</span>central<span class="xml-tag">&lt;/mirrorOf&gt;</span>
+    <span class="xml-tag">&lt;/mirror&gt;</span>
+  <span class="xml-tag">&lt;/mirrors&gt;</span>
+
+  <span class="xml-comment">&lt;!-- 如果有公司私服，取消下面的注释 --&gt;</span>
+  <span class="xml-comment">&lt;!--
+  &lt;servers&gt;
+    &lt;server&gt;
+      &lt;id&gt;company-nexus&lt;/id&gt;
+      &lt;username&gt;${env.MAVEN_USERNAME}&lt;/username&gt;
+      &lt;password&gt;${env.MAVEN_PASSWORD}&lt;/password&gt;
+    &lt;/server&gt;
+  &lt;/servers&gt;
+  --&gt;</span>
+
+<span class="xml-tag">&lt;/settings&gt;</span></code></pre>
+
+<div class="callout callout-tip">
+  <div class="callout-title">环境变量引用</div>
+  <p>注意 <code>${env.MAVEN_USERNAME}</code> 语法——Maven 支持引用环境变量。这比明文密码安全得多。你可以在 <code>~/.zshrc</code> 中设置：</p>
+  <p><code>export MAVEN_USERNAME="your-name"</code></p>
+  <p><code>export MAVEN_PASSWORD="your-password"</code></p>
+  <p>前端类比：类似 <code>.npmrc</code> 中的 <code>${NPM_TOKEN}</code> 环境变量引用。</p>
+</div>
+
+<h2>实操：配置阿里云镜像并验证</h2>
+
+<h3>Step 1：检查当前配置</h3>
+
+<p>先看看你现在的 settings.xml 长什么样：</p>
+
+<div class="cmd-output"><span class="prompt">$</span> cat ~/.m2/settings.xml
+
+<span class="comment">&lt;!-- 如果文件不存在，说明你还没配置过 --&gt;</span>
+<span class="comment">&lt;!-- 如果存在，查看当前内容 --&gt;</span></div>
+
+<h3>Step 2：查看当前生效的配置</h3>
+
+<p>Maven 提供了一个命令查看合并后的有效 settings：</p>
+
+<pre><code>mvn help:effective-settings</code></pre>
+
+<p>这会显示全局配置和用户配置合并后的最终结果，类似第 2 课学的 <code>effective-pom</code>。</p>
+
+<h3>Step 3：创建或编辑 settings.xml</h3>
+
+<pre><code>mkdir -p ~/.m2
+# 如果 settings.xml 不存在，创建它
+touch ~/.m2/settings.xml</code></pre>
+
+<p>将上面的完整配置模板写入文件。</p>
+
+<h3>Step 4：验证镜像生效</h3>
+
+<p>清理本地仓库中某个依赖的缓存，然后重新构建，观察下载来源：</p>
+
+<div class="cmd-output"><span class="comment"># 删除某个依赖的本地缓存（以 spring-core 为例）</span>
+<span class="prompt">$</span> rm -rf ~/.m2/repository/org/springframework/spring-core/
+
+<span class="comment"># 重新构建，加 -X 观察下载来源</span>
+<span class="prompt">$</span> mvn compile -X 2>&1 | grep "Downloading from"
+
+<span class="highlight">[DEBUG]</span> Downloading from <span class="url">https://maven.aliyun.com/repository/public/</span>org/springframework/spring-core/6.1.1/...
+<span class="comment">                       ↑ 看到 aliyun 说明镜像生效了</span></div>
+
+<h3>Step 5：对比下载速度</h3>
+
+<p>可以用 <code>time</code> 命令粗略对比：</p>
+
+<div class="cmd-output"><span class="comment"># 清理缓存后，计时构建</span>
+<span class="prompt">$</span> rm -rf ~/.m2/repository/org/springframework/
+<span class="prompt">$</span> time mvn compile
+
+<span class="comment"># 配置镜像前：real 2m35s</span>
+<span class="comment"># 配置镜像后：real 0m28s</span></div>
+
+<h2>IDE 中的 settings.xml</h2>
+
+<p>如果你用 IntelliJ IDEA，它默认使用 <code>~/.m2/settings.xml</code>。但也可以在 IDE 中指定自定义路径：</p>
+
+<p><strong>Settings → Build, Execution, Deployment → Build Tools → Maven</strong></p>
+
+<p>这里有三个关键设置：</p>
+
+<table>
+  <tr><th>设置项</th><th>含义</th><th>推荐值</th></tr>
+  <tr><td>Maven home path</td><td>Maven 安装路径</td><td>Bundled (Maven 3) 或自定义</td></tr>
+  <tr><td>User settings file</td><td>用户 settings.xml 路径</td><td>~/.m2/settings.xml</td></tr>
+  <tr><td>Local repository</td><td>本地仓库路径</td><td>~/.m2/repository（或自定义）</td></tr>
+</table>
+
+<div class="sidenote">
+  <span class="sidenote-label">常见坑</span>
+  IDEA 有自己的 Maven 缓存。修改了 settings.xml 后，记得在 Maven 面板点击 "Reload All Maven Projects"（刷新图标），否则 IDE 不会感知到配置变化。
+</div>
+
+<h2>交互式测验</h2>
+
+<div class="quiz" id="quiz1">
+  <div class="quiz-title">Q1: settings.xml 中 &lt;mirrorOf&gt;central&lt;/mirrorOf&gt; 的含义是什么？</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz1', this, false)">A. 这个镜像的名字叫 central</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz1', this, true)">B. 这个镜像替代了名为 central 的远程仓库</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz1', this, false)">C. 所有仓库请求都走这个镜像</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz1', this, false)">D. 只代理中央仓库的 snapshot 版本</div>
+  <div class="quiz-feedback" id="quiz1-feedback"></div>
+</div>
+
+<div class="quiz" id="quiz2">
+  <div class="quiz-title">Q2: Maven 的 &lt;server&gt; 的 id 必须和什么匹配？</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz2', this, false)">A. 项目的 artifactId</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz2', this, false)">B. mirror 的 id</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz2', this, true)">C. repository 的 id</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz2', this, false)">D. profile 的 id</div>
+  <div class="quiz-feedback" id="quiz2-feedback"></div>
+</div>
+
+<div class="quiz" id="quiz3">
+  <div class="quiz-title">Q3: 全局 settings.xml 和用户 settings.xml 冲突时，谁优先？</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz3', this, true)">A. 用户配置（~/.m2/settings.xml）优先</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz3', this, false)">B. 全局配置（${MAVEN_HOME}/conf/settings.xml）优先</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz3', this, false)">C. 两个文件会合并，不存在优先级</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz3', this, false)">D. 取决于配置项的类型</div>
+  <div class="quiz-feedback" id="quiz3-feedback"></div>
+</div>
+
+<h2>本课小结</h2>
+
+<p>这节课掌握了 Maven 仓库体系和 settings.xml 配置的核心知识：</p>
+
+<p><strong>三级仓库架构：</strong>本地仓库（~/.m2/repository/）→ 远程仓库/镜像 → Maven Central。本地仓库是明文目录结构，可以直接浏览。</p>
+
+<p><strong>settings.xml 两层配置：</strong>全局（MAVEN_HOME/conf/）和用户（~/.m2/）。用户配置优先。这和 npm 的优先级方向相反。</p>
+
+<p><strong>mirrors 是国内开发必备：</strong>配置阿里云镜像可以把构建速度提升 5-10 倍。<code>mirrorOf</code> 控制替代哪个仓库。</p>
+
+<p><strong>servers 关联认证：</strong>server 的 id 必须与 repository 的 id 匹配。推荐用环境变量代替明文密码。</p>
+
+<p><strong>releases vs snapshots：</strong>release 不可变，snapshot 可变。updatePolicy 控制 Maven 检查 snapshot 更新的频率。</p>
+
+<h2>课后练习</h2>
+
+<ol>
+  <li>检查你的 <code>~/.m2/settings.xml</code>，如果还没有配置镜像，按上面的模板添加阿里云镜像</li>
+  <li>运行 <code>mvn help:effective-settings</code>，确认镜像配置已生效</li>
+  <li>浏览 <code>~/.m2/repository/</code> 目录，找到你项目中最常用的 3 个依赖，观察它们的目录结构</li>
+  <li>在 pom.xml 中添加一个 <code>&lt;repositories&gt;</code> 配置一个自定义仓库，然后在 <code>settings.xml</code> 中为它配置 server 认证，理解两者的关联关系</li>
+</ol>
+
+<div class="followup-reminder">
+  <strong>有疑问？随时提问</strong>
+  比如"Nexus 和 Artifactory 有什么区别？""SNAPSHOT 版本的时间戳机制是什么？""怎么让团队共享 settings.xml 配置？"——这些可以在后续深入讨论，也可以现在问。
+</div>
+
+</div>
+
+<div class="lesson-footer">
+  <span><a href="0004-build-lifecycle.html">← 上一课</a></span>
+  <span>下一课：<a href="0006-dependency-scopes.html" class="next-lesson">依赖作用域与可选依赖 →</a></span>
+  <a href="../GLOSSARY.md">术语表</a>
+</div>
+
+<script>
+function checkAnswer(quizId, el, isCorrect) {
+  const quiz = document.getElementById(quizId);
+  const options = quiz.querySelectorAll('.quiz-option');
+  const feedback = document.getElementById(quizId + '-feedback');
+  if (quiz.dataset.answered) return;
+  quiz.dataset.answered = 'true';
+  options.forEach(opt => { opt.style.cursor = 'default'; opt.style.opacity = '0.6'; });
+  if (isCorrect) {
+    el.classList.add('correct'); el.style.opacity = '1';
+    feedback.textContent = '正确！你已经掌握了 Maven 仓库配置的核心知识。';
+    feedback.style.background = '#d4edda'; feedback.style.color = '#155724';
+  } else {
+    el.classList.add('wrong'); el.style.opacity = '1';
+    options.forEach(opt => { if (opt.onclick.toString().includes('true')) { opt.classList.add('correct'); opt.style.opacity = '1'; } });
+    feedback.textContent = '不太对。回顾一下对应章节，理解 settings.xml 的配置逻辑。';
+    feedback.style.background = '#f8d7da'; feedback.style.color = '#721c24';
+  }
+  feedback.classList.add('show');
+}
+</script>
+
+</body>
+</html>

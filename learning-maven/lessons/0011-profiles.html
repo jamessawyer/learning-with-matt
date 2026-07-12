@@ -1,0 +1,598 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>第 11 课 — Profiles 与多环境构建</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    .quiz { background: #f8fafc; border: 2px solid var(--color-accent); border-radius: 10px; padding: 1.5rem; margin: 2em 0; }
+    .quiz-title { font-family: var(--font-sans); font-weight: 700; font-size: 0.95rem; color: var(--color-accent); margin-bottom: 1rem; }
+    .quiz-option { display: block; padding: 0.6rem 1rem; margin: 0.4rem 0; border: 1px solid var(--color-border); border-radius: 6px; cursor: pointer; font-family: var(--font-sans); font-size: 0.9rem; transition: all 0.2s; background: #fff; }
+    .quiz-option:hover { border-color: var(--color-accent); background: var(--color-accent-light); }
+    .quiz-option.correct { border-color: var(--color-success-border); background: var(--color-success); }
+    .quiz-option.wrong { border-color: #dc3545; background: #f8d7da; }
+    .quiz-feedback { font-family: var(--font-sans); font-size: 0.85rem; margin-top: 0.75rem; padding: 0.5rem 0.75rem; border-radius: 4px; display: none; }
+    .quiz-feedback.show { display: block; }
+    .cmd-output { background: #1e1e1e; color: #d4d4d4; border-radius: 6px; padding: 1rem 1.25rem; font-family: var(--font-mono); font-size: 0.82rem; line-height: 1.6; overflow-x: auto; margin: 1em 0; white-space: pre; }
+    .cmd-output .prompt { color: #6a9955; }
+    .cmd-output .highlight { color: #dcdcaa; }
+    .cmd-output .comment { color: #6a9955; }
+    .cmd-output .phase { color: #569cd6; }
+    .cmd-output .profile { color: #c586c0; }
+    .cmd-output .success { color: #4ec9b0; }
+    .cmd-output .error { color: #f44747; }
+    /* Profile cards */
+    .profile-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; margin: 1.5em 0; }
+    .profile-card { border: 1px solid var(--color-border); border-radius: 8px; padding: 1rem 1.25rem; background: #fff; border-top: 3px solid; text-align: center; }
+    .profile-card .pc-env { font-family: var(--font-mono); font-weight: 700; font-size: 0.95rem; margin-bottom: 0.3rem; }
+    .profile-card .pc-desc { font-family: var(--font-sans); font-size: 0.78rem; color: var(--color-text-secondary); line-height: 1.5; }
+    .profile-card.dev { border-top-color: #2563eb; }
+    .profile-card.dev .pc-env { color: #2563eb; }
+    .profile-card.test { border-top-color: #d97706; }
+    .profile-card.test .pc-env { color: #d97706; }
+    .profile-card.prod { border-top-color: #059669; }
+    .profile-card.prod .pc-env { color: #059669; }
+    @media (max-width: 768px) { .profile-cards { grid-template-columns: 1fr; } }
+    /* Activation methods */
+    .activation-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1.5em 0; }
+    .activation-item { border: 1px solid var(--color-border); border-radius: 8px; padding: 1rem 1.25rem; background: #fff; }
+    .activation-item .ai-method { font-family: var(--font-sans); font-weight: 700; font-size: 0.85rem; margin-bottom: 0.3rem; }
+    .activation-item .ai-cmd { font-family: var(--font-mono); font-size: 0.78rem; color: var(--color-accent); margin-bottom: 0.3rem; }
+    .activation-item .ai-desc { font-family: var(--font-sans); font-size: 0.78rem; color: var(--color-text-secondary); line-height: 1.5; }
+    .activation-item .ai-frontend { font-family: var(--font-sans); font-size: 0.72rem; color: #0369a1; margin-top: 0.3rem; }
+    @media (max-width: 768px) { .activation-grid { grid-template-columns: 1fr; } }
+    /* Layer override visual */
+    .override-layers { display: flex; flex-direction: column; gap: 0; margin: 1.5em 0; align-items: center; }
+    .ol-layer { width: 100%; max-width: 560px; border: 1px solid var(--color-border); padding: 0.75rem 1.25rem; background: #fff; display: flex; justify-content: space-between; align-items: center; }
+    .ol-layer .ol-name { font-family: var(--font-sans); font-weight: 600; font-size: 0.85rem; }
+    .ol-layer .ol-value { font-family: var(--font-mono); font-size: 0.82rem; }
+    .ol-layer.base { border-radius: 8px 8px 0 0; background: #f3f4f6; }
+    .ol-layer.base .ol-name { color: #6b7280; }
+    .ol-layer.base .ol-value { color: #6b7280; }
+    .ol-layer.profile-active { border-radius: 0 0 8px 8px; background: #dbeafe; border-color: #2563eb; }
+    .ol-layer.profile-active .ol-name { color: #2563eb; }
+    .ol-layer.profile-active .ol-value { color: #2563eb; font-weight: 700; }
+    .ol-arrow { font-size: 1rem; color: var(--color-text-secondary); padding: 0.15rem 0; }
+    /* Resource filtering visual */
+    .resource-flow { display: flex; align-items: center; gap: 0; margin: 1.5em 0; flex-wrap: wrap; justify-content: center; }
+    .rf-box { font-family: var(--font-mono); font-size: 0.82rem; padding: 0.6rem 1rem; border-radius: 6px; border: 1px solid var(--color-border); background: #fff; text-align: center; }
+    .rf-box .rf-label { font-family: var(--font-sans); font-size: 0.72rem; color: var(--color-text-secondary); display: block; margin-bottom: 0.2rem; }
+    .rf-box .rf-value { font-weight: 600; }
+    .rf-arrow { font-size: 1.2rem; color: var(--color-text-secondary); padding: 0 0.5rem; }
+    /* Comparison table for profile vs properties */
+    .pvsp { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; margin: 1.5em 0; }
+    .pvsp-col { border: 1px solid var(--color-border); border-radius: 8px; padding: 1.25rem; background: #fff; }
+    .pvsp-col h4 { font-family: var(--font-sans); font-size: 0.9rem; margin: 0 0 0.75rem 0; padding-bottom: 0.5rem; border-bottom: 2px solid; }
+    .pvsp-col.simple h4 { color: #2563eb; border-color: #2563eb; }
+    .pvsp-col.powerful h4 { color: #059669; border-color: #059669; }
+    @media (max-width: 768px) { .pvsp { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+
+<div class="lesson-meta">
+  <span class="lesson-number">Lesson 11</span> &middot; Profiles 与多环境构建 &middot; 预计阅读 30 分钟
+</div>
+
+<div class="prose">
+
+<h1>Profiles 与多环境构建</h1>
+
+<p>前 10 课建立了 Maven 的核心知识体系。这节课进入高级技巧的第一部分——Profiles。它解决的问题是：同一个项目在不同环境下需要不同的配置。数据库地址、日志级别、API 密钥……开发环境、测试环境、生产环境各不一样。Profile 让你在一个 pom.xml 中管理所有这些差异。</p>
+
+<div class="analogy-box">
+  <p>前端的 <code>.env.development</code>、<code>.env.production</code> 通过环境变量切换配置。Vite 的 <code>import.meta.env.MODE</code> 在构建时注入不同的值。Maven 的 Profile 做的是同一件事，但更强大——它不仅能切换属性值，还能<strong>条件化地激活整段配置</strong>：不同的依赖、不同的插件、不同的资源目录，全部由 Profile 控制。</p>
+  <p>如果说 <code>.env</code> 文件只是切换变量值，Maven Profile 是"切换整个构建方案"。</p>
+</div>
+
+<h2>Profile 是什么</h2>
+
+<p>Profile 是 pom.xml 中的一段<strong>条件化配置</strong>。它包含的 properties、dependencies、plugins 等只在特定条件满足时才生效。你可以把它理解为"备用的配置层"——默认配置是基础，Profile 在特定条件下覆盖或补充。</p>
+
+<pre><code><span class="xml-comment">&lt;!-- pom.xml 中的 Profile 基本结构 --&gt;</span>
+<span class="xml-tag">&lt;profiles&gt;</span>
+  <span class="xml-tag">&lt;profile&gt;</span>
+    <span class="xml-tag">&lt;id&gt;</span>dev<span class="xml-tag">&lt;/id&gt;</span>  <span class="xml-comment">&lt;!-- Profile 的唯一标识 --&gt;</span>
+
+    <span class="xml-comment">&lt;!-- 激活条件（可选） --&gt;</span>
+    <span class="xml-tag">&lt;activation&gt;</span>
+      <span class="xml-comment">&lt;!-- 各种激活方式，后面详细讲 --&gt;</span>
+    <span class="xml-tag">&lt;/activation&gt;</span>
+
+    <span class="xml-comment">&lt;!-- Profile 生效时的配置覆盖 --&gt;</span>
+    <span class="xml-tag">&lt;properties&gt;</span>
+      <span class="xml-comment">&lt;!-- 覆盖默认属性 --&gt;</span>
+    <span class="xml-tag">&lt;/properties&gt;</span>
+    <span class="xml-tag">&lt;dependencies&gt;</span>
+      <span class="xml-comment">&lt;!-- 额外的依赖 --&gt;</span>
+    <span class="xml-tag">&lt;/dependencies&gt;</span>
+    <span class="xml-tag">&lt;build&gt;</span>
+      <span class="xml-comment">&lt;!-- 不同的插件配置 --&gt;</span>
+    <span class="xml-tag">&lt;/build&gt;</span>
+  <span class="xml-tag">&lt;/profile&gt;</span>
+<span class="xml-tag">&lt;/profiles&gt;</span></code></pre>
+
+<div class="sidenote">
+  <span class="sidenote-label">前端类比</span>
+  类似于 Vite 的 <code>defineConfig(({ mode }) =&gt; { ... })</code>——根据构建模式返回不同的配置对象。但 Maven Profile 的激活条件更丰富：不仅是"模式"，还可以是 JDK 版本、操作系统、文件是否存在等。
+</div>
+
+<h2>五种激活方式</h2>
+
+<p>Profile 的强大之处在于灵活的激活机制。Maven 提供了五种激活条件：</p>
+
+<div class="activation-grid">
+  <div class="activation-item">
+    <div class="ai-method">1. 命令行激活（最常用）</div>
+    <div class="ai-cmd">mvn install -P dev</div>
+    <div class="ai-desc">通过 <code>-P</code> 参数指定 Profile ID。可以激活多个：<code>-P dev,test</code></div>
+    <div class="ai-frontend">≈ <code>vite build --mode development</code></div>
+  </div>
+  <div class="activation-item">
+    <div class="ai-method">2. 属性值激活</div>
+    <div class="ai-cmd">&lt;activation&gt;&lt;property&gt;&lt;name&gt;env&lt;/name&gt;&lt;value&gt;prod&lt;/value&gt;&lt;/property&gt;&lt;/activation&gt;</div>
+    <div class="ai-desc">当 Maven 属性 <code>env</code> 等于 <code>prod</code> 时自动激活</div>
+    <div class="ai-frontend">≈ <code>process.env.NODE_ENV === 'production'</code></div>
+  </div>
+  <div class="activation-item">
+    <div class="ai-method">3. JDK 版本激活</div>
+    <div class="ai-cmd">&lt;activation&gt;&lt;jdk&gt;17&lt;/jdk&gt;&lt;/activation&gt;</div>
+    <div class="ai-desc">当前 JDK 版本为 17 时激活。支持范围：<code>[17,21)</code></div>
+    <div class="ai-frontend">≈ 前端无直接对应——根据运行环境自动适配</div>
+  </div>
+  <div class="activation-item">
+    <div class="ai-method">4. 操作系统激活</div>
+    <div class="ai-cmd">&lt;activation&gt;&lt;os&gt;&lt;family&gt;mac&lt;/family&gt;&lt;/os&gt;&lt;/activation&gt;</div>
+    <div class="ai-desc">当前 OS 为 macOS 时激活。<code>family</code> 可选 mac/windows/unix</div>
+    <div class="ai-frontend">≈ <code>process.platform === 'darwin'</code></div>
+  </div>
+  <div class="activation-item" style="grid-column: 1 / -1;">
+    <div class="ai-method">5. 文件存在激活</div>
+    <div class="ai-cmd">&lt;activation&gt;&lt;file&gt;&lt;exists&gt;src/main/resources/dev.properties&lt;/exists&gt;&lt;/file&gt;&lt;/activation&gt;</div>
+    <div class="ai-desc">当指定文件存在（或缺失）时激活。适合"约定优于配置"的场景——放一个文件就切换环境</div>
+    <div class="ai-frontend">≈ 类似于检测 <code>.env.local</code> 文件是否存在来启用本地开发配置</div>
+  </div>
+</div>
+
+<h3>默认激活：activeByDefault</h3>
+
+<p>如果你希望某个 Profile 在不指定任何 Profile 时自动生效，使用 <code>&lt;activeByDefault&gt;</code>：</p>
+
+<pre><code><span class="xml-tag">&lt;profile&gt;</span>
+  <span class="xml-tag">&lt;id&gt;</span>dev<span class="xml-tag">&lt;/id&gt;</span>
+  <span class="xml-tag">&lt;activation&gt;</span>
+    <span class="xml-tag">&lt;activeByDefault&gt;</span>true<span class="xml-tag">&lt;/activeByDefault&gt;</span>
+  <span class="xml-tag">&lt;/activation&gt;</span>
+  <span class="xml-comment">&lt;!-- 不指定 -P 时，这个 Profile 自动生效 --&gt;</span>
+<span class="xml-tag">&lt;/profile&gt;</span></code></pre>
+
+<div class="callout callout-warning">
+  <div class="callout-title">activeByDefault 的陷阱</div>
+  <p>一旦通过 <code>-P</code> 激活了任何 Profile，所有 <code>activeByDefault=true</code> 的 Profile 都会<strong>失效</strong>。这是 Maven 的设计：命令行显式激活的 Profile 优先级高于默认激活。</p>
+  <p>行为规则：如果命令行没有 <code>-P</code>，activeByDefault 生效；如果命令行用了 <code>-P prod</code>，activeByDefault 的 dev Profile 不再激活。</p>
+</div>
+
+<h2>典型场景：dev / test / prod 三套环境</h2>
+
+<p>这是 Profile 最常见的用途。一个 Spring Boot 项目需要连接不同的数据库、使用不同的日志级别、指向不同的外部服务地址。</p>
+
+<div class="profile-cards">
+  <div class="profile-card dev">
+    <div class="pc-env">dev</div>
+    <div class="pc-desc">本地开发环境。连接本地 MySQL，日志级别 DEBUG，H2 内存数据库可选。</div>
+  </div>
+  <div class="profile-card test">
+    <div class="pc-env">test</div>
+    <div class="pc-desc">测试环境。连接测试服务器 MySQL，日志级别 INFO，启用测试数据初始化。</div>
+  </div>
+  <div class="profile-card prod">
+    <div class="pc-env">prod</div>
+    <div class="pc-desc">生产环境。连接生产数据库，日志级别 WARN，启用性能优化和安全检查。</div>
+  </div>
+</div>
+
+<h3>实操一：用 Profile 切换环境属性</h3>
+
+<pre><code><span class="xml-comment">&lt;!-- pom.xml --&gt;</span>
+<span class="xml-tag">&lt;project&gt;</span>
+  <span class="xml-comment">&lt;!-- ... groupId, artifactId, version ... --&gt;</span>
+
+  <span class="xml-comment">&lt;!-- 默认属性（开发环境） --&gt;</span>
+  <span class="xml-tag">&lt;properties&gt;</span>
+    <span class="xml-tag">&lt;db.url&gt;</span>jdbc:mysql://localhost:3306/shop_dev<span class="xml-tag">&lt;/db.url&gt;</span>
+    <span class="xml-tag">&lt;db.username&gt;</span>root<span class="xml-tag">&lt;/db.username&gt;</span>
+    <span class="xml-tag">&lt;db.password&gt;</span>123456<span class="xml-tag">&lt;/db.password&gt;</span>
+    <span class="xml-tag">&lt;log.level&gt;</span>DEBUG<span class="xml-tag">&lt;/log.level&gt;</span>
+  <span class="xml-tag">&lt;/properties&gt;</span>
+
+  <span class="xml-tag">&lt;profiles&gt;</span>
+    <span class="xml-comment">&lt;!-- 开发环境（默认） --&gt;</span>
+    <span class="xml-tag">&lt;profile&gt;</span>
+      <span class="xml-tag">&lt;id&gt;</span>dev<span class="xml-tag">&lt;/id&gt;</span>
+      <span class="xml-tag">&lt;activation&gt;</span>
+        <span class="xml-tag">&lt;activeByDefault&gt;</span>true<span class="xml-tag">&lt;/activeByDefault&gt;</span>
+      <span class="xml-tag">&lt;/activation&gt;</span>
+      <span class="xml-comment">&lt;!-- dev 不需要覆盖 properties——默认值就是 dev 的 --&gt;</span>
+    <span class="xml-tag">&lt;/profile&gt;</span>
+
+    <span class="xml-comment">&lt;!-- 测试环境 --&gt;</span>
+    <span class="xml-tag">&lt;profile&gt;</span>
+      <span class="xml-tag">&lt;id&gt;</span>test<span class="xml-tag">&lt;/id&gt;</span>
+      <span class="xml-tag">&lt;properties&gt;</span>
+        <span class="xml-tag">&lt;db.url&gt;</span>jdbc:mysql://test-server:3306/shop_test<span class="xml-tag">&lt;/db.url&gt;</span>
+        <span class="xml-tag">&lt;db.username&gt;</span>test_user<span class="xml-tag">&lt;/db.username&gt;</span>
+        <span class="xml-tag">&lt;db.password&gt;</span>test_pass_2024<span class="xml-tag">&lt;/db.password&gt;</span>
+        <span class="xml-tag">&lt;log.level&gt;</span>INFO<span class="xml-tag">&lt;/log.level&gt;</span>
+      <span class="xml-tag">&lt;/properties&gt;</span>
+    <span class="xml-tag">&lt;/profile&gt;</span>
+
+    <span class="xml-comment">&lt;!-- 生产环境 --&gt;</span>
+    <span class="xml-tag">&lt;profile&gt;</span>
+      <span class="xml-tag">&lt;id&gt;</span>prod<span class="xml-tag">&lt;/id&gt;</span>
+      <span class="xml-tag">&lt;properties&gt;</span>
+        <span class="xml-tag">&lt;db.url&gt;</span>jdbc:mysql://prod-cluster:3306/shop_prod<span class="xml-tag">&lt;/db.url&gt;</span>
+        <span class="xml-tag">&lt;db.username&gt;</span>${DB_USERNAME}<span class="xml-tag">&lt;/db.username&gt;</span>  <span class="xml-comment">&lt;!-- 从环境变量读取 --&gt;</span>
+        <span class="xml-tag">&lt;db.password&gt;</span>${DB_PASSWORD}<span class="xml-tag">&lt;/db.password&gt;</span>
+        <span class="xml-tag">&lt;log.level&gt;</span>WARN<span class="xml-tag">&lt;/log.level&gt;</span>
+      <span class="xml-tag">&lt;/properties&gt;</span>
+    <span class="xml-tag">&lt;/profile&gt;</span>
+  <span class="xml-tag">&lt;/profiles&gt;</span>
+<span class="xml-tag">&lt;/project&gt;</span></code></pre>
+
+<div class="cmd-output"><span class="prompt">$</span> <span class="comment"># 默认构建（dev Profile 自动激活）</span>
+<span class="prompt">$</span> mvn compile
+<span class="comment">[INFO] 使用 db.url = jdbc:mysql://localhost:3306/shop_dev</span>
+
+<span class="prompt">$</span> <span class="comment"># 指定 test Profile</span>
+<span class="prompt">$</span> mvn compile <span class="profile">-P test</span>
+<span class="comment">[INFO] 使用 db.url = jdbc:mysql://test-server:3306/shop_test</span>
+
+<span class="prompt">$</span> <span class="comment"># 指定 prod Profile，密码从环境变量读取</span>
+<span class="prompt">$</span> DB_USERNAME=admin DB_PASSWORD=*** mvn compile <span class="profile">-P prod</span>
+<span class="comment">[INFO] 使用 db.url = jdbc:mysql://prod-cluster:3306/shop_prod</span></div>
+
+<div class="sidenote">
+  <span class="sidenote-label">与 Spring Boot 的配合</span>
+  Spring Boot 有自己的 <code>application-dev.yml</code> / <code>application-prod.yml</code> 机制。Maven Profile 和 Spring Boot Profile 是两个层面的事：Maven Profile 在<strong>构建时</strong>决定配置（如资源过滤），Spring Boot Profile 在<strong>运行时</strong>决定配置。两者可以配合使用。
+</div>
+
+<h3>实操二：Profile 控制不同的依赖</h3>
+
+<p>不同环境可能需要不同的依赖。开发时用 H2 内存数据库方便测试，生产环境用 MySQL。</p>
+
+<pre><code><span class="xml-tag">&lt;profiles&gt;</span>
+  <span class="xml-comment">&lt;!-- 开发环境：使用 H2 内存数据库 --&gt;</span>
+  <span class="xml-tag">&lt;profile&gt;</span>
+    <span class="xml-tag">&lt;id&gt;</span>dev<span class="xml-tag">&lt;/id&gt;</span>
+    <span class="xml-tag">&lt;activation&gt;</span>
+      <span class="xml-tag">&lt;activeByDefault&gt;</span>true<span class="xml-tag">&lt;/activeByDefault&gt;</span>
+    <span class="xml-tag">&lt;/activation&gt;</span>
+    <span class="xml-tag">&lt;dependencies&gt;</span>
+      <span class="xml-tag">&lt;dependency&gt;</span>
+        <span class="xml-tag">&lt;groupId&gt;</span>com.h2database<span class="xml-tag">&lt;/groupId&gt;</span>
+        <span class="xml-tag">&lt;artifactId&gt;</span>h2<span class="xml-tag">&lt;/artifactId&gt;</span>
+        <span class="xml-tag">&lt;scope&gt;</span>runtime<span class="xml-tag">&lt;/scope&gt;</span>
+      <span class="xml-tag">&lt;/dependency&gt;</span>
+    <span class="xml-tag">&lt;/dependencies&gt;</span>
+  <span class="xml-tag">&lt;/profile&gt;</span>
+
+  <span class="xml-comment">&lt;!-- 生产环境：使用 MySQL --&gt;</span>
+  <span class="xml-tag">&lt;profile&gt;</span>
+    <span class="xml-tag">&lt;id&gt;</span>prod<span class="xml-tag">&lt;/id&gt;</span>
+    <span class="xml-tag">&lt;dependencies&gt;</span>
+      <span class="xml-tag">&lt;dependency&gt;</span>
+        <span class="xml-tag">&lt;groupId&gt;</span>com.mysql<span class="xml-tag">&lt;/groupId&gt;</span>
+        <span class="xml-tag">&lt;artifactId&gt;</span>mysql-connector-j<span class="xml-tag">&lt;/artifactId&gt;</span>
+        <span class="xml-tag">&lt;scope&gt;</span>runtime<span class="xml-tag">&lt;/scope&gt;</span>
+      <span class="xml-tag">&lt;/dependency&gt;</span>
+    <span class="xml-tag">&lt;/dependencies&gt;</span>
+  <span class="xml-tag">&lt;/profile&gt;</span>
+<span class="xml-tag">&lt;/profiles&gt;</span></code></pre>
+
+<div class="analogy-box">
+  <p>前端类比：类似于在 <code>vite.config.ts</code> 中根据 mode 条件引入不同的 polyfill 或 mock 库。开发时引入 <code>msw</code>（Mock Service Worker）拦截 API 请求，生产环境不引入。Maven Profile 做的是同样的事，但通过 pom.xml 的声明式配置，而不是 JavaScript 的条件逻辑。</p>
+</div>
+
+<h3>实操三：Profile 控制插件行为</h3>
+
+<p>生产环境构建通常需要额外的处理：代码混淆、资源压缩、跳过测试等。</p>
+
+<pre><code><span class="xml-tag">&lt;profiles&gt;</span>
+  <span class="xml-comment">&lt;!-- 生产环境：启用额外处理 --&gt;</span>
+  <span class="xml-tag">&lt;profile&gt;</span>
+    <span class="xml-tag">&lt;id&gt;</span>prod<span class="xml-tag">&lt;/id&gt;</span>
+    <span class="xml-tag">&lt;build&gt;</span>
+      <span class="xml-tag">&lt;plugins&gt;</span>
+        <span class="xml-comment">&lt;!-- 生产环境跳过测试（CI 已经跑过了） --&gt;</span>
+        <span class="xml-tag">&lt;plugin&gt;</span>
+          <span class="xml-tag">&lt;artifactId&gt;</span>maven-surefire-plugin<span class="xml-tag">&lt;/artifactId&gt;</span>
+          <span class="xml-tag">&lt;configuration&gt;</span>
+            <span class="xml-tag">&lt;skipTests&gt;</span>true<span class="xml-tag">&lt;/skipTests&gt;</span>
+          <span class="xml-tag">&lt;/configuration&gt;</span>
+        <span class="xml-tag">&lt;/plugin&gt;</span>
+
+        <span class="xml-comment">&lt;!-- 生产环境：源码压缩 --&gt;</span>
+        <span class="xml-tag">&lt;plugin&gt;</span>
+          <span class="xml-tag">&lt;artifactId&gt;</span>maven-resources-plugin<span class="xml-tag">&lt;/artifactId&gt;</span>
+          <span class="xml-tag">&lt;configuration&gt;</span>
+            <span class="xml-tag">&lt;encoding&gt;</span>UTF-8<span class="xml-tag">&lt;/encoding&gt;</span>
+          <span class="xml-tag">&lt;/configuration&gt;</span>
+        <span class="xml-tag">&lt;/plugin&gt;</span>
+      <span class="xml-tag">&lt;/plugins&gt;</span>
+    <span class="xml-tag">&lt;/build&gt;</span>
+  <span class="xml-tag">&lt;/profile&gt;</span>
+<span class="xml-tag">&lt;/profiles&gt;</span></code></pre>
+
+<h2>Profile 与 properties 的配合</h2>
+
+<p>Profile 最常见的用法就是覆盖 properties。理解它们的配合方式很重要：</p>
+
+<div class="override-layers">
+  <div class="ol-layer base">
+    <span class="ol-name">默认 properties</span>
+    <span class="ol-value">db.url = localhost:3306/shop_dev</span>
+  </div>
+  <div class="ol-arrow">↓ Profile 激活时覆盖</div>
+  <div class="ol-layer profile-active">
+    <span class="ol-name">prod Profile properties</span>
+    <span class="ol-value">db.url = prod-cluster:3306/shop_prod</span>
+  </div>
+</div>
+
+<p>覆盖的优先级规则：</p>
+
+<pre><code><span class="comment"># 优先级从低到高</span>
+
+<span class="highlight">1. 父 POM 的 properties</span>
+<span class="highlight">2. 当前 POM 的默认 properties（不在 Profile 中的）</span>
+<span class="highlight">3. 激活的 Profile 中的 properties</span>
+<span class="highlight">4. 命令行 -D 参数</span>  <span class="comment">← 最高优先级</span></code></pre>
+
+<div class="callout callout-tip">
+  <div class="callout-title">命令行 -D 覆盖一切</div>
+  <p><code>-D</code> 参数的优先级最高，可以覆盖 Profile 中的 properties：</p>
+  <p><code>mvn install -P prod -Ddb.url=jdbc:mysql://custom:3306/db</code></p>
+  <p>即使 prod Profile 定义了 <code>db.url</code>，<code>-D</code> 参数仍然会覆盖它。这在 CI 中很有用——用 Profile 设置默认值，用 <code>-D</code> 在特定场景下临时覆盖。</p>
+</div>
+
+<h3>Profile vs properties：何时用哪个</h3>
+
+<div class="pvsp">
+  <div class="pvsp-col simple">
+    <h4>只用 properties</h4>
+    <p style="font-family: var(--font-sans); font-size: 0.85rem; color: var(--color-text-secondary);">适合<strong>不需要条件化</strong>的配置。所有值写死在 properties 中，通过 <code>-D</code> 参数临时覆盖。</p>
+    <pre style="font-size: 0.78rem; margin-top: 0.75rem;"><span class="xml-tag">&lt;properties&gt;</span>
+  <span class="xml-tag">&lt;db.url&gt;</span>localhost<span class="xml-tag">&lt;/db.url&gt;</span>
+<span class="xml-tag">&lt;/properties&gt;</span>
+
+<span class="comment"># 使用时</span>
+mvn install <span class="highlight">-Ddb.url=prod-server</span></pre>
+    <p style="font-family: var(--font-sans); font-size: 0.78rem; color: var(--color-text-secondary); margin-top: 0.5rem;">简单直接，但每次都要手动传参。</p>
+  </div>
+  <div class="pvsp-col powerful">
+    <h4>Profile + properties</h4>
+    <p style="font-family: var(--font-sans); font-size: 0.85rem; color: var(--color-text-secondary);">适合<strong>需要条件化</strong>的配置。不同环境有不同的属性集合，一键切换。</p>
+    <pre style="font-size: 0.78rem; margin-top: 0.75rem;"><span class="xml-tag">&lt;profiles&gt;</span>
+  <span class="xml-tag">&lt;profile&gt;</span>
+    <span class="xml-tag">&lt;id&gt;</span>prod<span class="xml-tag">&lt;/id&gt;</span>
+    <span class="xml-tag">&lt;properties&gt;</span>
+      <span class="xml-tag">&lt;db.url&gt;</span>prod-server<span class="xml-tag">&lt;/db.url&gt;</span>
+    <span class="xml-tag">&lt;/properties&gt;</span>
+  <span class="xml-tag">&lt;/profile&gt;</span>
+<span class="xml-tag">&lt;/profiles&gt;</span>
+
+<span class="comment"># 使用时</span>
+mvn install <span class="profile">-P prod</span></pre>
+    <p style="font-family: var(--font-sans); font-size: 0.78rem; color: var(--color-text-secondary); margin-top: 0.5rem;">更结构化，适合多环境管理。</p>
+  </div>
+</div>
+
+<h2>资源过滤：Profile + filtering</h2>
+
+<p>第 8 课讲过资源过滤（resource filtering）。它和 Profile 配合使用时非常强大——可以在构建时把 Maven 属性注入到配置文件中。</p>
+
+<div class="resource-flow">
+  <div class="rf-box">
+    <span class="rf-label">application.properties.template</span>
+    <span class="rf-value">db.url=${db.url}</span>
+  </div>
+  <div class="rf-arrow">→</div>
+  <div class="rf-box" style="border-color: #2563eb; background: #f0f9ff;">
+    <span class="rf-label">Maven 资源过滤</span>
+    <span class="rf-value" style="color: #2563eb;">${db.url} → 实际值</span>
+  </div>
+  <div class="rf-arrow">→</div>
+  <div class="rf-box">
+    <span class="rf-label">target/classes/application.properties</span>
+    <span class="rf-value" style="color: #059669;">db.url=localhost:3306/shop_dev</span>
+  </div>
+</div>
+
+<pre><code><span class="xml-comment">&lt;!-- pom.xml — 启用资源过滤 --&gt;</span>
+<span class="xml-tag">&lt;build&gt;</span>
+  <span class="xml-tag">&lt;resources&gt;</span>
+    <span class="xml-tag">&lt;resource&gt;</span>
+      <span class="xml-tag">&lt;directory&gt;</span>src/main/resources<span class="xml-tag">&lt;/directory&gt;</span>
+      <span class="xml-tag">&lt;filtering&gt;</span>true<span class="xml-tag">&lt;/filtering&gt;</span>  <span class="xml-comment">&lt;!-- 关键：启用变量替换 --&gt;</span>
+    <span class="xml-tag">&lt;/resource&gt;</span>
+  <span class="xml-tag">&lt;/resources&gt;</span>
+<span class="xml-tag">&lt;/build&gt;</span></code></pre>
+
+<pre><code># src/main/resources/application.properties
+# Maven 会在构建时把 ${...} 替换为实际属性值
+
+spring.datasource.url=${db.url}
+spring.datasource.username=${db.username}
+spring.datasource.password=${db.password}
+logging.level.root=${log.level}</code></pre>
+
+<div class="cmd-output"><span class="prompt">$</span> <span class="comment"># 默认构建（dev Profile）</span>
+<span class="prompt">$</span> mvn compile
+
+<span class="comment"># target/classes/application.properties 的内容：</span>
+spring.datasource.url=<span class="success">jdbc:mysql://localhost:3306/shop_dev</span>
+spring.datasource.username=<span class="success">root</span>
+spring.datasource.password=<span class="success">123456</span>
+logging.level.root=<span class="success">DEBUG</span>
+
+<span class="prompt">$</span> <span class="comment"># 使用 prod Profile 构建</span>
+<span class="prompt">$</span> mvn compile <span class="profile">-P prod</span>
+
+<span class="comment"># target/classes/application.properties 的内容：</span>
+spring.datasource.url=<span class="success">jdbc:mysql://prod-cluster:3306/shop_prod</span>
+spring.datasource.username=<span class="success">${DB_USERNAME}</span>  <span class="comment">← 运行时从环境变量解析</span>
+spring.datasource.password=<span class="success">${DB_PASSWORD}</span>
+logging.level.root=<span class="success">WARN</span></div>
+
+<div class="callout callout-warning">
+  <div class="callout-title">资源过滤的风险</div>
+  <p>启用 <code>&lt;filtering&gt;true&lt;/filtering&gt;</code> 后，Maven 会替换资源文件中<strong>所有</strong> <code>${...}</code> 格式的占位符。如果文件中有 Spring 自己的 <code>${...}</code> 占位符（不需要 Maven 替换的），会被意外替换或报错。</p>
+  <p>解决方案：使用不同的分隔符。Maven 支持自定义分隔符，如 <code>@db.url@</code>，避免和 Spring 的 <code>${...}</code> 冲突：</p>
+  <p><code>&lt;resource&gt;&lt;delimiters&gt;&lt;delimiter&gt;@&lt;/delimiter&gt;&lt;/delimiters&gt;&lt;/resource&gt;</code></p>
+</div>
+
+<h2>settings.xml 中的 Profile</h2>
+
+<p>Profile 不仅能写在 pom.xml 中，还能写在 <code>settings.xml</code>（第 5 课讲过）中。两者的区别：</p>
+
+<table>
+  <tr><th></th><th>pom.xml 中的 Profile</th><th>settings.xml 中的 Profile</th></tr>
+  <tr>
+    <td>作用范围</td>
+    <td>当前项目</td>
+    <td>当前用户的所有项目</td>
+  </tr>
+  <tr>
+    <td>存放位置</td>
+    <td>项目 pom.xml</td>
+    <td>~/.m2/settings.xml</td>
+  </tr>
+  <tr>
+    <td>版本控制</td>
+    <td>提交到 Git，团队共享</td>
+    <td>不提交，个人配置</td>
+  </tr>
+  <tr>
+    <td>典型用途</td>
+    <td>环境配置、依赖切换、插件定制</td>
+    <td>仓库镜像、服务器认证、全局属性</td>
+  </tr>
+</table>
+
+<pre><code><span class="xml-comment">&lt;!-- ~/.m2/settings.xml 中的 Profile --&gt;</span>
+<span class="xml-tag">&lt;settings&gt;</span>
+  <span class="xml-tag">&lt;profiles&gt;</span>
+    <span class="xml-tag">&lt;profile&gt;</span>
+      <span class="xml-tag">&lt;id&gt;</span>company-repo<span class="xml-tag">&lt;/id&gt;</span>
+      <span class="xml-tag">&lt;repositories&gt;</span>
+        <span class="xml-tag">&lt;repository&gt;</span>
+          <span class="xml-tag">&lt;id&gt;</span>company-nexus<span class="xml-tag">&lt;/id&gt;</span>
+          <span class="xml-tag">&lt;url&gt;</span>https://nexus.company.com/maven2<span class="xml-tag">&lt;/url&gt;</span>
+        <span class="xml-tag">&lt;/repository&gt;</span>
+      <span class="xml-tag">&lt;/repositories&gt;</span>
+    <span class="xml-tag">&lt;/profile&gt;</span>
+  <span class="xml-tag">&lt;/profiles&gt;</span>
+
+  <span class="xml-comment">&lt;!-- 激活 settings 中的 Profile --&gt;</span>
+  <span class="xml-tag">&lt;activeProfiles&gt;</span>
+    <span class="xml-tag">&lt;activeProfile&gt;</span>company-repo<span class="xml-tag">&lt;/activeProfile&gt;</span>
+  <span class="xml-tag">&lt;/activeProfiles&gt;</span>
+<span class="xml-tag">&lt;/settings&gt;</span></code></pre>
+
+<div class="sidenote">
+  <span class="sidenote-label">前端类比</span>
+  pom.xml 的 Profile 像项目级的 <code>.env</code> 文件——提交到 Git，团队共享。settings.xml 的 Profile 像全局的 <code>~/.npmrc</code>——个人配置，不提交，影响所有项目。
+</div>
+
+<h2>交互式测验</h2>
+
+<div class="quiz" id="quiz1">
+  <div class="quiz-title">Q1: 当命令行执行 <code>mvn install -P prod</code> 时，<code>activeByDefault=true</code> 的 dev Profile 会怎样？</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz1', this, false)">A. dev 和 prod Profile 同时生效</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz1', this, true)">B. dev Profile 不再生效，只有 prod Profile 激活</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz1', this, false)">C. dev Profile 仍然生效，因为它是默认的</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz1', this, false)">D. 报错——不能同时有默认和显式激活的 Profile</div>
+  <div class="quiz-feedback" id="quiz1-feedback"></div>
+</div>
+
+<div class="quiz" id="quiz2">
+  <div class="quiz-title">Q2: 以下哪种方式不能激活 Maven Profile？</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz2', this, false)">A. 命令行 <code>-P profile-id</code></div>
+  <div class="quiz-option" onclick="checkAnswer('quiz2', this, false)">B. 当某个文件存在时自动激活</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz2', this, true)">C. 当系统内存大于 8GB 时自动激活</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz2', this, false)">D. 当 JDK 版本为 17 时自动激活</div>
+  <div class="quiz-feedback" id="quiz2-feedback"></div>
+</div>
+
+<div class="quiz" id="quiz3">
+  <div class="quiz-title">Q3: 资源过滤（filtering=true）的风险是什么？</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz3', this, false)">A. 会导致构建速度显著下降</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz3', this, true)">B. 会替换资源文件中所有 ${...} 占位符，可能误替换 Spring 等框架的占位符</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz3', this, false)">C. 会导致 Profile 中的 properties 失效</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz3', this, false)">D. 会自动删除不包含占位符的资源文件</div>
+  <div class="quiz-feedback" id="quiz3-feedback"></div>
+</div>
+
+<h2>本课小结</h2>
+
+<p>这节课建立了 Maven Profile 的完整认知：</p>
+
+<p><strong>Profile 是什么：</strong>条件化的配置覆盖。包含 properties、dependencies、plugins 等，只在特定条件满足时生效。比前端 <code>.env</code> 文件更强大——不仅切换变量，还能切换整段构建配置。</p>
+
+<p><strong>五种激活方式：</strong>命令行 <code>-P</code>（最常用）、属性值匹配、JDK 版本、操作系统、文件存在。<code>activeByDefault=true</code> 让 Profile 在没有显式激活时自动生效，但一旦使用了 <code>-P</code>，默认激活就会失效。</p>
+
+<p><strong>典型场景：</strong>dev/test/prod 三套环境切换——不同的数据库地址、日志级别、依赖（H2 vs MySQL）、插件配置（跳过测试）。CI/CD 中通过 <code>-P prod</code> 一键切换生产构建。</p>
+
+<p><strong>优先级：</strong>父 POM properties &lt; 默认 properties &lt; Profile properties &lt; 命令行 <code>-D</code> 参数。命令行参数永远最高优先级。</p>
+
+<p><strong>资源过滤：</strong>Profile + filtering 可以在构建时把 Maven 属性注入配置文件。注意 <code>${...}</code> 占位符冲突问题，可以用自定义分隔符解决。</p>
+
+<p><strong>pom.xml vs settings.xml：</strong>pom.xml 的 Profile 是项目级的（提交到 Git），settings.xml 的 Profile 是用户级的（个人配置，影响所有项目）。</p>
+
+<h2>课后练习</h2>
+
+<ol>
+  <li>为一个 Spring Boot 项目配置 dev/test/prod 三套 Profile，每套包含不同的数据库连接信息和日志级别。使用 <code>mvn help:active-profiles</code> 验证当前激活的 Profile</li>
+  <li>在 resources 目录中创建 <code>application.properties</code>，使用 <code>${db.url}</code> 占位符。分别用 dev 和 prod Profile 构建，检查 <code>target/classes/application.properties</code> 中的值是否正确替换</li>
+  <li>创建一个"性能分析"Profile（id=perf），激活时引入 APM 相关的依赖（如 SkyWalking agent），并配置 surefire 插件跳过所有测试。验证 <code>-P perf</code> 时的依赖树变化</li>
+  <li>在 settings.xml 中添加一个 Profile，配置公司私有仓库。使用 <code>&lt;activeProfiles&gt;</code> 让它默认激活。验证 <code>mvn help:all-profiles</code> 能看到它</li>
+</ol>
+
+<div class="followup-reminder">
+  <strong>有疑问？随时提问</strong>
+  比如"Profile 能嵌套吗？""多个 Profile 同时激活时，properties 冲突了怎么办？""Spring Boot Profile 和 Maven Profile 怎么配合使用？"——下节课是最后一课，会总结 Maven 最佳实践和常见问题排查。
+</div>
+
+</div>
+
+<div class="lesson-footer">
+  <span><a href="0010-reactor-build-order.html">← 上一课</a></span>
+  <span>下一课：<a href="0012-best-practices.html" class="next-lesson">最佳实践与问题排查 →</a></span>
+  <a href="../GLOSSARY.md">术语表</a>
+</div>
+
+<script>
+function checkAnswer(quizId, el, isCorrect) {
+  const quiz = document.getElementById(quizId);
+  const options = quiz.querySelectorAll('.quiz-option');
+  const feedback = document.getElementById(quizId + '-feedback');
+  if (quiz.dataset.answered) return;
+  quiz.dataset.answered = 'true';
+  options.forEach(opt => { opt.style.cursor = 'default'; opt.style.opacity = '0.6'; });
+  if (isCorrect) {
+    el.classList.add('correct'); el.style.opacity = '1';
+    feedback.textContent = '正确！你已经理解了 Maven Profile 的激活机制和资源过滤的注意事项。';
+    feedback.style.background = '#d4edda'; feedback.style.color = '#155724';
+  } else {
+    el.classList.add('wrong'); el.style.opacity = '1';
+    options.forEach(opt => { if (opt.onclick.toString().includes('true')) { opt.classList.add('correct'); opt.style.opacity = '1'; } });
+    feedback.textContent = '不太对。回顾一下对应章节，理解 Profile 的激活规则和优先级机制。';
+    feedback.style.background = '#f8d7da'; feedback.style.color = '#721c24';
+  }
+  feedback.classList.add('show');
+}
+</script>
+
+</body>
+</html>

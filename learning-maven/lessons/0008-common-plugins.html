@@ -1,0 +1,895 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>第 8 课 — 常用插件实战：从 fat jar 到自定义打包</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    .quiz { background: #f8fafc; border: 2px solid var(--color-accent); border-radius: 10px; padding: 1.5rem; margin: 2em 0; }
+    .quiz-title { font-family: var(--font-sans); font-weight: 700; font-size: 0.95rem; color: var(--color-accent); margin-bottom: 1rem; }
+    .quiz-option { display: block; padding: 0.6rem 1rem; margin: 0.4rem 0; border: 1px solid var(--color-border); border-radius: 6px; cursor: pointer; font-family: var(--font-sans); font-size: 0.9rem; transition: all 0.2s; background: #fff; }
+    .quiz-option:hover { border-color: var(--color-accent); background: var(--color-accent-light); }
+    .quiz-option.correct { border-color: var(--color-success-border); background: var(--color-success); }
+    .quiz-option.wrong { border-color: #dc3545; background: #f8d7da; }
+    .quiz-feedback { font-family: var(--font-sans); font-size: 0.85rem; margin-top: 0.75rem; padding: 0.5rem 0.75rem; border-radius: 4px; display: none; }
+    .quiz-feedback.show { display: block; }
+    .cmd-output { background: #1e1e1e; color: #d4d4d4; border-radius: 6px; padding: 1rem 1.25rem; font-family: var(--font-mono); font-size: 0.82rem; line-height: 1.6; overflow-x: auto; margin: 1em 0; white-space: pre; }
+    .cmd-output .prompt { color: #6a9955; }
+    .cmd-output .highlight { color: #dcdcaa; }
+    .cmd-output .comment { color: #6a9955; }
+    .cmd-output .warn { color: #f48771; }
+    .cmd-output .success { color: #4ec9b0; }
+    .cmd-output .size { color: #ce9178; }
+    /* Plugin showcase cards */
+    .plugin-showcase { display: grid; grid-template-columns: 1fr; gap: 1.25rem; margin: 1.5em 0; }
+    .showcase-card { border: 1px solid var(--color-border); border-radius: 8px; padding: 1.25rem; background: #fff; border-top: 3px solid var(--color-accent); }
+    .showcase-card .sc-name { font-family: var(--font-mono); font-weight: 700; font-size: 0.9rem; color: var(--color-accent); margin-bottom: 0.25rem; }
+    .showcase-card .sc-desc { font-family: var(--font-sans); font-size: 0.85rem; color: var(--color-text-secondary); line-height: 1.5; margin-bottom: 0.5rem; }
+    .showcase-card .sc-frontend { font-family: var(--font-sans); font-size: 0.78rem; color: #0369a1; background: #f0f9ff; padding: 0.3rem 0.6rem; border-radius: 4px; display: inline-block; }
+    .showcase-card .sc-phase { font-family: var(--font-mono); font-size: 0.75rem; color: #7c3aed; margin-top: 0.4rem; }
+    .showcase-card.shade { border-top-color: #d97706; }
+    .showcase-card.assembly { border-top-color: #059669; }
+    .showcase-card.resources { border-top-color: #7c3aed; }
+    .showcase-card.exec { border-top-color: #dc2626; }
+    .showcase-card.helper { border-top-color: #0891b2; }
+    /* Jar comparison */
+    .jar-compare { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; margin: 1.5em 0; }
+    .jar-col { border: 1px solid var(--color-border); border-radius: 8px; padding: 1.25rem; background: #fff; }
+    .jar-col h4 { font-family: var(--font-sans); font-size: 0.9rem; margin: 0 0 0.75rem 0; padding-bottom: 0.5rem; border-bottom: 2px solid; }
+    .jar-col.thin h4 { color: #dc2626; border-color: #dc2626; }
+    .jar-col.fat h4 { color: #059669; border-color: #059669; }
+    .jar-contents { font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.7; background: var(--color-code-bg); border: 1px solid var(--color-code-border); border-radius: 6px; padding: 1rem; white-space: pre; overflow-x: auto; }
+    .jar-contents .dir { color: #569cd6; }
+    .jar-contents .dep { color: #ce9178; }
+    .jar-contents .own { color: #4ec9b0; }
+    .jar-size { font-family: var(--font-sans); font-size: 0.82rem; color: var(--color-text-secondary); margin-top: 0.5rem; text-align: center; font-weight: 600; }
+    @media (max-width: 768px) { .jar-compare { grid-template-columns: 1fr; } }
+    /* Assembly descriptor visual */
+    .assembly-visual { margin: 1.5em 0; border: 1px solid var(--color-border); border-radius: 8px; padding: 1.5rem; background: #fff; }
+    .assembly-title { font-family: var(--font-sans); font-weight: 700; font-size: 0.9rem; margin-bottom: 1rem; color: var(--color-text); }
+    .assembly-layers { display: flex; flex-direction: column; gap: 0; }
+    .assembly-layer { display: flex; align-items: center; gap: 1rem; padding: 0.6rem 1rem; border: 1px solid var(--color-border); border-radius: 6px; margin-bottom: 0.5rem; }
+    .assembly-layer .al-icon { font-family: var(--font-mono); font-size: 0.8rem; font-weight: 700; min-width: 80px; text-align: center; padding: 0.3rem 0.5rem; border-radius: 4px; }
+    .assembly-layer .al-icon.jar { background: #dbeafe; color: #2563eb; }
+    .assembly-layer .al-icon.lib { background: #fef3c7; color: #d97706; }
+    .assembly-layer .al-icon.conf { background: #d1fae5; color: #059669; }
+    .assembly-layer .al-icon.bin { background: #fce7f3; color: #db2777; }
+    .assembly-layer .al-desc { font-family: var(--font-sans); font-size: 0.85rem; color: var(--color-text-secondary); }
+    /* Phase binding timeline */
+    .phase-timeline-h { display: flex; align-items: stretch; gap: 0; margin: 1.5em 0; overflow-x: auto; padding-bottom: 0.5rem; }
+    .pt-step { flex: 1; min-width: 100px; border: 1px solid var(--color-border); border-radius: 6px; padding: 0.6rem 0.5rem; text-align: center; background: #fff; position: relative; }
+    .pt-step .pt-phase { font-family: var(--font-mono); font-size: 0.72rem; font-weight: 700; color: #7c3aed; }
+    .pt-step .pt-plugin { font-family: var(--font-sans); font-size: 0.7rem; color: var(--color-text-secondary); margin-top: 0.2rem; }
+    .pt-step.active { border-color: var(--color-accent); background: var(--color-accent-light); }
+    .pt-arrow { display: flex; align-items: center; color: var(--color-text-secondary); font-size: 1rem; padding: 0 0.15rem; }
+  </style>
+</head>
+<body>
+
+<div class="lesson-meta">
+  <span class="lesson-number">Lesson 08</span> &middot; 常用插件实战：从 fat jar 到自定义打包 &middot; 预计阅读 35 分钟
+</div>
+
+<div class="prose">
+
+<h1>常用插件实战：从 fat jar 到自定义打包</h1>
+
+<p>上节课理解了插件的机制——Lifecycle、Phase、Plugin、Goal 四层架构。这节课从"机制"走向"实战"，逐一拆解 5 个你在真实项目中高频遇到的插件。最终目标是：用 shade-plugin 打出一个可直接 <code>java -jar</code> 运行的 fat jar。</p>
+
+<div class="analogy-box">
+  <p>前端打包时，你用 copy-webpack-plugin 复制静态资源，用 webpack 的 output 配置打包产物，用 postinstall 钩子执行安装后脚本。Maven 的插件世界做的是同一件事，只是每个"功能"由一个独立插件负责。</p>
+  <p>这节课的 5 个插件，对应前端构建工具链中的 5 个角色。学完你会发现：Maven 插件的配置虽然冗长，但思路完全一致。</p>
+</div>
+
+<h2>五个插件一览</h2>
+
+<div class="plugin-showcase">
+  <div class="showcase-card resources">
+    <div class="sc-name">maven-resources-plugin</div>
+    <div class="sc-desc">资源文件处理器。将 <code>src/main/resources</code> 下的文件复制到 <code>target/classes</code>，支持过滤（变量替换）和排除。</div>
+    <div class="sc-frontend">≈ copy-webpack-plugin — 把静态资源复制到输出目录</div>
+    <div class="sc-phase">绑定 phase: process-resources</div>
+  </div>
+  <div class="showcase-card shade">
+    <div class="sc-name">maven-shade-plugin</div>
+    <div class="sc-desc">fat jar 打包器。把你的代码和所有依赖的 class 文件合并到一个 jar 中，支持类重定位和 META-INF 合并。</div>
+    <div class="sc-frontend">≈ webpack --mode production — 把所有代码和依赖打包成一个 bundle</div>
+    <div class="sc-phase">绑定 phase: package</div>
+  </div>
+  <div class="showcase-card assembly">
+    <div class="sc-name">maven-assembly-plugin</div>
+    <div class="sc-desc">自定义归档格式。可以组装 jar + 依赖 + 脚本 + 配置文件成 tar.gz / zip 发行包。</div>
+    <div class="sc-frontend">≈ npm pack + 自定义脚本 — 生成可分发的压缩包</div>
+    <div class="sc-phase">绑定 phase: package</div>
+  </div>
+  <div class="showcase-card helper">
+    <div class="sc-name">build-helper-maven-plugin</div>
+    <div class="sc-desc">构建辅助工具。最常用的功能是添加额外的源码目录，让 Maven 编译非标准位置的代码。</div>
+    <div class="sc-frontend">≈ webpack 的 resolve.alias + entry — 告诉构建工具去哪里找源码</div>
+    <div class="sc-phase">绑定 phase: generate-sources</div>
+  </div>
+  <div class="showcase-card exec">
+    <div class="sc-name">exec-maven-plugin</div>
+    <div class="sc-desc">在构建过程中执行任意命令或脚本。可以调用 shell、Python、Node 等外部程序。</div>
+    <div class="sc-frontend">≈ npm postinstall 钩子 — 在构建的某个阶段执行自定义脚本</div>
+    <div class="sc-phase">自定义绑定（通常 validate 或 generate-sources）</div>
+  </div>
+</div>
+
+<h2>maven-resources-plugin：资源文件处理</h2>
+
+<p>每个 Maven 项目都有 <code>src/main/resources/</code> 目录，存放配置文件、模板、SQL 脚本等非代码文件。resources-plugin 负责把它们原样复制到 <code>target/classes/</code>。</p>
+
+<div class="sidenote">
+  <span class="sidenote-label">前端类比</span>
+  类似于 Vite 的 <code>public/</code> 目录——里面的文件会被原样复制到 <code>dist/</code>。Maven 的 resources 目录也是同理，只不过多了"过滤"能力。
+</div>
+
+<h3>基础用法：默认行为</h3>
+
+<p>不需要任何配置，resources-plugin 自动把 <code>src/main/resources/**</code> 复制到 <code>target/classes/</code>。这是 Super POM 中 process-resources phase 的默认绑定。</p>
+
+<h3>进阶一：资源过滤（变量替换）</h3>
+
+<p>这是 resources-plugin 最强大的能力——在复制时替换文件中的占位符。想象你有一个配置文件需要根据环境注入不同值：</p>
+
+<pre><code><span class="comment"># src/main/resources/application.properties</span>
+app.name=<span class="highlight">${project.name}</span>
+app.version=<span class="highlight">${project.version}</span>
+app.build.time=<span class="highlight">${maven.build.timestamp}</span>
+app.env=<span class="highlight">${app.environment}</span></code></pre>
+
+<p>在 pom.xml 中启用过滤：</p>
+
+<pre><code><span class="xml-tag">&lt;build&gt;</span>
+  <span class="xml-tag">&lt;resources&gt;</span>
+    <span class="xml-tag">&lt;resource&gt;</span>
+      <span class="xml-tag">&lt;directory&gt;</span>src/main/resources<span class="xml-tag">&lt;/directory&gt;</span>
+      <span class="xml-tag">&lt;filtering&gt;</span>true<span class="xml-tag">&lt;/filtering&gt;</span>  <span class="xml-comment">&lt;!-- 启用变量替换 --&gt;</span>
+    <span class="xml-tag">&lt;/resource&gt;</span>
+  <span class="xml-tag">&lt;/resources&gt;</span>
+  <span class="xml-tag">&lt;plugins&gt;</span> <span class="xml-comment">&lt;!-- ... --&gt;</span> <span class="xml-tag">&lt;/plugins&gt;</span>
+<span class="xml-tag">&lt;/build&gt;</span>
+
+<span class="xml-tag">&lt;properties&gt;</span>
+  <span class="xml-tag">&lt;app.environment&gt;</span>development<span class="xml-tag">&lt;/app.environment&gt;</span>
+<span class="xml-tag">&lt;/properties&gt;</span></code></pre>
+
+<p>打包后 <code>target/classes/application.properties</code> 中的 <code>${project.version}</code> 会被替换成实际的版本号，如 <code>1.0.0-SNAPSHOT</code>。</p>
+
+<div class="callout callout-warning">
+  <div class="callout-title">注意：过滤的副作用</div>
+  <p>开启 filtering 后，文件中所有 <code>${...}</code> 都会被尝试替换。如果你的配置文件包含 Spring 的 <code>${server.port}</code> 占位符，也会被 Maven 处理——可能导致意外行为。解决方案：对不需要过滤的资源单独声明一个 <code>&lt;resource&gt;</code> 块，不设 filtering。</p>
+</div>
+
+<h3>进阶二：多资源目录</h3>
+
+<p>默认只有一个 <code>src/main/resources</code>。但有时你需要从多个目录加载资源：</p>
+
+<pre><code><span class="xml-tag">&lt;build&gt;</span>
+  <span class="xml-tag">&lt;resources&gt;</span>
+    <span class="xml-comment">&lt;!-- 默认资源目录 --&gt;</span>
+    <span class="xml-tag">&lt;resource&gt;</span>
+      <span class="xml-tag">&lt;directory&gt;</span>src/main/resources<span class="xml-tag">&lt;/directory&gt;</span>
+    <span class="xml-tag">&lt;/resource&gt;</span>
+    <span class="xml-comment">&lt;!-- 额外的配置目录 --&gt;</span>
+    <span class="xml-tag">&lt;resource&gt;</span>
+      <span class="xml-tag">&lt;directory&gt;</span>src/main/configs<span class="xml-tag">&lt;/directory&gt;</span>
+      <span class="xml-tag">&lt;includes&gt;</span>
+        <span class="xml-tag">&lt;include&gt;</span>**/*.xml<span class="xml-tag">&lt;/include&gt;</span>
+      <span class="xml-tag">&lt;/includes&gt;</span>
+    <span class="xml-tag">&lt;/resource&gt;</span>
+  <span class="xml-tag">&lt;/resources&gt;</span>
+<span class="xml-tag">&lt;/build&gt;</span></code></pre>
+
+<div class="analogy-box">
+  <p>前端类比：webpack 的多个 <code>CopyWebpackPlugin</code> 实例，从不同目录复制文件到 <code>dist/</code>。或者 Vite 中同时配置 <code>public/</code> 和额外的静态目录。</p>
+</div>
+
+<h2>maven-shade-plugin：fat jar 打包</h2>
+
+<p>这是本节课的重头戏。shade-plugin 解决的问题是：<strong>如何生成一个包含所有依赖、可以直接 <code>java -jar</code> 运行的 jar 文件</strong>。</p>
+
+<h3>为什么需要 fat jar</h3>
+
+<p>默认的 <code>maven-jar-plugin</code> 只打包你自己的 class 文件，不包含依赖。生成的 jar 只有几十 KB，但无法独立运行：</p>
+
+<div class="jar-compare">
+  <div class="jar-col thin">
+    <h4>普通 jar（maven-jar-plugin）</h4>
+    <div class="jar-contents"><span class="dir">META-INF/</span>
+  MANIFEST.MF
+<span class="dir">com/example/</span>
+  <span class="own">App.class</span>         <span class="comment">← 你的代码</span>
+  <span class="own">UserController.class</span>
+  <span class="own">UserService.class</span>
+
+<span class="comment">没有 Spring、没有 Jackson、没有任何依赖</span></div>
+    <div class="jar-size">约 30 KB — 无法独立运行</div>
+  </div>
+  <div class="jar-col fat">
+    <h4>fat jar（maven-shade-plugin）</h4>
+    <div class="jar-contents"><span class="dir">META-INF/</span>
+  MANIFEST.MF        <span class="comment">← 含 Main-Class</span>
+<span class="dir">com/example/</span>
+  <span class="own">App.class</span>
+  <span class="own">UserController.class</span>
+<span class="dir">org/springframework/</span>
+  <span class="dep">... 45,000+ class files</span>
+<span class="dir">com/fasterxml/</span>
+  <span class="dep">... Jackson classes</span>
+<span class="dir">org/yaml/</span>
+  <span class="dep">... SnakeYAML classes</span></div>
+    <div class="jar-size">约 20-40 MB — java -jar 直接运行</div>
+  </div>
+</div>
+
+<h3>shade-plugin 配置</h3>
+
+<pre><code><span class="xml-tag">&lt;plugin&gt;</span>
+  <span class="xml-tag">&lt;groupId&gt;</span>org.apache.maven.plugins<span class="xml-tag">&lt;/groupId&gt;</span>
+  <span class="xml-tag">&lt;artifactId&gt;</span>maven-shade-plugin<span class="xml-tag">&lt;/artifactId&gt;</span>
+  <span class="xml-tag">&lt;version&gt;</span>3.5.1<span class="xml-tag">&lt;/version&gt;</span>
+  <span class="xml-tag">&lt;executions&gt;</span>
+    <span class="xml-tag">&lt;execution&gt;</span>
+      <span class="xml-tag">&lt;phase&gt;</span>package<span class="xml-tag">&lt;/phase&gt;</span>
+      <span class="xml-tag">&lt;goals&gt;</span>
+        <span class="xml-tag">&lt;goal&gt;</span>shade<span class="xml-tag">&lt;/goal&gt;</span>
+      <span class="xml-tag">&lt;/goals&gt;</span>
+      <span class="xml-tag">&lt;configuration&gt;</span>
+        <span class="xml-comment">&lt;!-- 生成可执行 jar --&gt;</span>
+        <span class="xml-tag">&lt;transformers&gt;</span>
+          <span class="xml-tag">&lt;transformer implementation=
+            "org.apache.maven.plugins.shade.resource.ManifestResourceTransformer"&gt;</span>
+            <span class="xml-tag">&lt;mainClass&gt;</span>com.example.App<span class="xml-tag">&lt;/mainClass&gt;</span>
+          <span class="xml-tag">&lt;/transformer&gt;</span>
+        <span class="xml-tag">&lt;/transformers&gt;</span>
+      <span class="xml-tag">&lt;/configuration&gt;</span>
+    <span class="xml-tag">&lt;/execution&gt;</span>
+  <span class="xml-tag">&lt;/executions&gt;</span>
+<span class="xml-tag">&lt;/plugin&gt;</span></code></pre>
+
+<p>运行 <code>mvn package</code> 后，<code>target/</code> 下会生成两个文件：</p>
+
+<div class="cmd-output"><span class="prompt">$</span> ls -lh target/*.jar
+
+<span class="size">30K</span>  original-my-app-1.0.0.jar   <span class="comment">← 原始 jar（不含依赖）</span>
+<span class="size">22M</span>  my-app-1.0.0.jar            <span class="comment">← fat jar（含所有依赖）</span>
+
+<span class="prompt">$</span> java -jar target/my-app-1.0.0.jar
+<span class="success">Hello from Maven shade plugin!</span></div>
+
+<div class="sidenote">
+  <span class="sidenote-label">original- 前缀</span>
+  shade-plugin 会把原始 jar 重命名为 <code>original-xxx.jar</code> 保留备份。fat jar 覆盖原来的文件名。
+</div>
+
+<h3>Transformer：解决 META-INF 冲突</h3>
+
+<p>多个 jar 合并时，<code>META-INF/</code> 下的文件会冲突。shade-plugin 用 <strong>transformer</strong> 解决这些问题：</p>
+
+<table>
+  <tr><th>Transformer</th><th>解决的问题</th><th>前端类比</th></tr>
+  <tr>
+    <td><code>ManifestResourceTransformer</code></td>
+    <td>合并 MANIFEST.MF，指定 Main-Class</td>
+    <td>webpack 的 HtmlWebpackPlugin 生成 index.html</td>
+  </tr>
+  <tr>
+    <td><code>ServicesResourceTransformer</code></td>
+    <td>合并 META-INF/services/（SPI 文件）</td>
+    <td>合并多个 <code>registerServiceWorker</code> 注册</td>
+  </tr>
+  <tr>
+    <td><code>AppendingTransformer</code></td>
+    <td>追加同名文件（如 spring.handlers）</td>
+    <td>concat 多个同名配置文件</td>
+  </tr>
+</table>
+
+<p>Spring 项目必须加 <code>ServicesResourceTransformer</code>，否则 Spring 的自动配置机制会失效：</p>
+
+<pre><code><span class="xml-tag">&lt;transformers&gt;</span>
+  <span class="xml-tag">&lt;transformer implementation=
+    "org.apache.maven.plugins.shade.resource.ManifestResourceTransformer"&gt;</span>
+    <span class="xml-tag">&lt;mainClass&gt;</span>com.example.App<span class="xml-tag">&lt;/mainClass&gt;</span>
+  <span class="xml-tag">&lt;/transformer&gt;</span>
+  <span class="xml-comment">&lt;!-- Spring 项目必须加这个 --&gt;</span>
+  <span class="xml-tag">&lt;transformer implementation=
+    "org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/&gt;</span>
+  <span class="xml-comment">&lt;!-- 合并 Spring 的 spring.handlers / spring.schemas --&gt;</span>
+  <span class="xml-tag">&lt;transformer implementation=
+    "org.apache.maven.plugins.shade.resource.AppendingTransformer"&gt;</span>
+    <span class="xml-tag">&lt;resource&gt;</span>META-INF/spring.handlers<span class="xml-tag">&lt;/resource&gt;</span>
+  <span class="xml-tag">&lt;/transformer&gt;</span>
+  <span class="xml-tag">&lt;transformer implementation=
+    "org.apache.maven.plugins.shade.resource.AppendingTransformer"&gt;</span>
+    <span class="xml-tag">&lt;resource&gt;</span>META-INF/spring.schemas<span class="xml-tag">&lt;/resource&gt;</span>
+  <span class="xml-tag">&lt;/transformer&gt;</span>
+<span class="xml-tag">&lt;/transformers&gt;</span></code></pre>
+
+<h3>Relocation：解决类名冲突</h3>
+
+<p>shade-plugin 的杀手锏功能——<strong>类重定位</strong>。当你的项目和依赖使用了同一个库的不同版本时，可以把依赖的类"搬家"到新的包路径下：</p>
+
+<pre><code><span class="xml-tag">&lt;configuration&gt;</span>
+  <span class="xml-tag">&lt;relocations&gt;</span>
+    <span class="xml-tag">&lt;relocation&gt;</span>
+      <span class="xml-comment">&lt;!-- 把 commons-lang 的类从原路径搬到新路径 --&gt;</span>
+      <span class="xml-tag">&lt;pattern&gt;</span>org.apache.commons.lang<span class="xml-tag">&lt;/pattern&gt;</span>
+      <span class="xml-tag">&lt;shadedPattern&gt;</span>com.example.shaded.commons.lang<span class="xml-tag">&lt;/shadedPattern&gt;</span>
+    <span class="xml-tag">&lt;/relocation&gt;</span>
+  <span class="xml-tag">&lt;/relocations&gt;</span>
+<span class="xml-tag">&lt;/configuration&gt;</span></code></pre>
+
+<div class="analogy-box">
+  <p>前端类比：类似于 webpack 的 <code>output.library.name</code> 或 Rollup 的 <code>output.banner</code>——在打包时重命名模块的导出路径，避免与其他库冲突。</p>
+  <p>但 shade-plugin 的 relocation 更彻底——它直接修改了 class 文件的包声明和所有引用，相当于"物理搬家"。</p>
+</div>
+
+<h3>Filter：排除不需要的文件</h3>
+
+<p>fat jar 经常包含不需要的文件（签名文件、文档、测试资源）。用 filter 精简：</p>
+
+<pre><code><span class="xml-tag">&lt;configuration&gt;</span>
+  <span class="xml-tag">&lt;filters&gt;</span>
+    <span class="xml-tag">&lt;filter&gt;</span>
+      <span class="xml-tag">&lt;artifact&gt;</span>*:*<span class="xml-tag">&lt;/artifact&gt;</span>  <span class="xml-comment">&lt;!-- 对所有依赖生效 --&gt;</span>
+      <span class="xml-tag">&lt;excludes&gt;</span>
+        <span class="xml-tag">&lt;exclude&gt;</span>META-INF/*.SF<span class="xml-tag">&lt;/exclude&gt;</span>      <span class="xml-comment">&lt;!-- 签名文件 --&gt;</span>
+        <span class="xml-tag">&lt;exclude&gt;</span>META-INF/*.DSA<span class="xml-tag">&lt;/exclude&gt;</span>
+        <span class="xml-tag">&lt;exclude&gt;</span>META-INF/*.RSA<span class="xml-tag">&lt;/exclude&gt;</span>
+        <span class="xml-tag">&lt;exclude&gt;</span>META-INF/LICENSE*<span class="xml-tag">&lt;/exclude&gt;</span>  <span class="xml-comment">&lt;!-- 许可协议 --&gt;</span>
+        <span class="xml-tag">&lt;exclude&gt;</span>META-INF/NOTICE*<span class="xml-tag">&lt;/exclude&gt;</span>
+      <span class="xml-tag">&lt;/excludes&gt;</span>
+    <span class="xml-tag">&lt;/filter&gt;</span>
+  <span class="xml-tag">&lt;/filters&gt;</span>
+<span class="xml-tag">&lt;/configuration&gt;</span></code></pre>
+
+<div class="callout callout-info">
+  <div class="callout-title">shade-plugin vs Spring Boot Maven Plugin</div>
+  <p>Spring Boot 项目通常不用 shade-plugin，而是用 <code>spring-boot-maven-plugin</code> 的 <code>repackage</code> goal。两者的区别：shade-plugin 直接解压所有依赖的 class 合并到一个 jar；Spring Boot 的方式更聪明——依赖 jar 原封不动放在 <code>BOOT-INF/lib/</code> 下，用自定义 ClassLoader 加载。后者启动更快、结构更清晰。但 shade-plugin 在非 Spring Boot 项目中仍然广泛使用。</p>
+</div>
+
+<h2>maven-assembly-plugin：自定义发行包</h2>
+
+<p>shade-plugin 只生成一个 jar。但实际发布时，你通常需要一整个"发行包"：jar + 依赖 lib/ + 启动脚本 + 配置文件 + README。这就是 assembly-plugin 的舞台。</p>
+
+<div class="assembly-visual">
+  <div class="assembly-title">assembly-plugin 的产出结构</div>
+  <div class="assembly-layers">
+    <div class="assembly-layer">
+      <div class="al-icon bin">bin/</div>
+      <div class="al-desc">启动脚本（start.sh / start.bat）</div>
+    </div>
+    <div class="assembly-layer">
+      <div class="al-icon jar">lib/</div>
+      <div class="al-desc">主 jar + 所有依赖 jar（分开放置）</div>
+    </div>
+    <div class="assembly-layer">
+      <div class="al-icon conf">conf/</div>
+      <div class="al-desc">配置文件（application.yml、logback.xml）</div>
+    </div>
+    <div class="assembly-layer">
+      <div class="al-icon jar">docs/</div>
+      <div class="al-desc">README、CHANGELOG、LICENSE</div>
+    </div>
+  </div>
+</div>
+
+<h3>使用预定义的 descriptor</h3>
+
+<p>assembly-plugin 内置了几种常用格式：</p>
+
+<pre><code><span class="xml-comment">&lt;!-- 方式一：使用内置 descriptor --&gt;</span>
+<span class="xml-tag">&lt;plugin&gt;</span>
+  <span class="xml-tag">&lt;artifactId&gt;</span>maven-assembly-plugin<span class="xml-tag">&lt;/artifactId&gt;</span>
+  <span class="xml-tag">&lt;version&gt;</span>3.6.0<span class="xml-tag">&lt;/version&gt;</span>
+  <span class="xml-tag">&lt;configuration&gt;</span>
+    <span class="xml-comment">&lt;!-- jar-with-dependencies：所有依赖 jar 解压后和主 jar 合并 --&gt;</span>
+    <span class="xml-tag">&lt;descriptorRefs&gt;</span>
+      <span class="xml-tag">&lt;descriptorRef&gt;</span>jar-with-dependencies<span class="xml-tag">&lt;/descriptorRef&gt;</span>
+    <span class="xml-tag">&lt;/descriptorRefs&gt;</span>
+    <span class="xml-tag">&lt;archive&gt;</span>
+      <span class="xml-tag">&lt;manifest&gt;</span>
+        <span class="xml-tag">&lt;mainClass&gt;</span>com.example.App<span class="xml-tag">&lt;/mainClass&gt;</span>
+      <span class="xml-tag">&lt;/manifest&gt;</span>
+    <span class="xml-tag">&lt;/archive&gt;</span>
+  <span class="xml-tag">&lt;/configuration&gt;</span>
+<span class="xml-tag">&lt;/plugin&gt;</span></code></pre>
+
+<p>这个 <code>jar-with-dependencies</code> 描述符的效果和 shade-plugin 类似——生成一个包含所有依赖的大 jar。但 assembly-plugin 更灵活，可以自定义完整的目录结构。</p>
+
+<h3>自定义 descriptor：生成 tar.gz 发行包</h3>
+
+<pre><code><span class="xml-comment">&lt;!-- 方式二：自定义 assembly descriptor --&gt;</span>
+<span class="xml-tag">&lt;plugin&gt;</span>
+  <span class="xml-tag">&lt;artifactId&gt;</span>maven-assembly-plugin<span class="xml-tag">&lt;/artifactId&gt;</span>
+  <span class="xml-tag">&lt;version&gt;</span>3.6.0<span class="xml-tag">&lt;/version&gt;</span>
+  <span class="xml-tag">&lt;configuration&gt;</span>
+    <span class="xml-tag">&lt;descriptors&gt;</span>
+      <span class="xml-tag">&lt;descriptor&gt;</span>src/assembly/distribution.xml<span class="xml-tag">&lt;/descriptor&gt;</span>
+    <span class="xml-tag">&lt;/descriptors&gt;</span>
+  <span class="xml-tag">&lt;/configuration&gt;</span>
+  <span class="xml-tag">&lt;executions&gt;</span>
+    <span class="xml-tag">&lt;execution&gt;</span>
+      <span class="xml-tag">&lt;id&gt;</span>make-distribution<span class="xml-tag">&lt;/id&gt;</span>
+      <span class="xml-tag">&lt;phase&gt;</span>package<span class="xml-tag">&lt;/phase&gt;</span>
+      <span class="xml-tag">&lt;goals&gt;</span>
+        <span class="xml-tag">&lt;goal&gt;</span>single<span class="xml-tag">&lt;/goal&gt;</span>
+      <span class="xml-tag">&lt;/goals&gt;</span>
+    <span class="xml-tag">&lt;/execution&gt;</span>
+  <span class="xml-tag">&lt;/executions&gt;</span>
+<span class="xml-tag">&lt;/plugin&gt;</span></code></pre>
+
+<p>对应的 <code>src/assembly/distribution.xml</code>：</p>
+
+<pre><code><span class="xml-tag">&lt;assembly&gt;</span>
+  <span class="xml-tag">&lt;id&gt;</span>distribution<span class="xml-tag">&lt;/id&gt;</span>
+  <span class="xml-tag">&lt;formats&gt;</span>
+    <span class="xml-tag">&lt;format&gt;</span>tar.gz<span class="xml-tag">&lt;/format&gt;</span>  <span class="xml-comment">&lt;!-- 或 zip --&gt;</span>
+  <span class="xml-tag">&lt;/formats&gt;</span>
+  <span class="xml-comment">&lt;!-- 主 jar --&gt;</span>
+  <span class="xml-tag">&lt;fileSets&gt;</span>
+    <span class="xml-tag">&lt;fileSet&gt;</span>
+      <span class="xml-tag">&lt;directory&gt;</span>${project.basedir}/bin<span class="xml-tag">&lt;/directory&gt;</span>
+      <span class="xml-tag">&lt;outputDirectory&gt;</span>bin/<span class="xml-tag">&lt;/outputDirectory&gt;</span>
+      <span class="xml-tag">&lt;fileMode&gt;</span>0755<span class="xml-tag">&lt;/fileMode&gt;</span>  <span class="xml-comment">&lt;!-- 可执行权限 --&gt;</span>
+    <span class="xml-tag">&lt;/fileSet&gt;</span>
+    <span class="xml-tag">&lt;fileSet&gt;</span>
+      <span class="xml-tag">&lt;directory&gt;</span>src/main/configs<span class="xml-tag">&lt;/directory&gt;</span>
+      <span class="xml-tag">&lt;outputDirectory&gt;</span>conf/<span class="xml-tag">&lt;/outputDirectory&gt;</span>
+    <span class="xml-tag">&lt;/fileSet&gt;</span>
+  <span class="xml-tag">&lt;/fileSets&gt;</span>
+  <span class="xml-comment">&lt;!-- 依赖 jar 放到 lib/ --&gt;</span>
+  <span class="xml-tag">&lt;dependencySets&gt;</span>
+    <span class="xml-tag">&lt;dependencySet&gt;</span>
+      <span class="xml-tag">&lt;outputDirectory&gt;</span>lib/<span class="xml-tag">&lt;/outputDirectory&gt;</span>
+    <span class="xml-tag">&lt;/dependencySet&gt;</span>
+  <span class="xml-tag">&lt;/dependencySets&gt;</span>
+<span class="xml-tag">&lt;/assembly&gt;</span></code></pre>
+
+<div class="analogy-box">
+  <p>前端类比：类似于 <code>npm pack</code> 生成 <code>.tgz</code> 包，但 assembly-plugin 可以精确控制包内的目录结构——哪些文件放哪个目录、权限是什么、依赖怎么组织。</p>
+  <p>如果你发布过 npm 包，<code>.npmignore</code> 和 <code>files</code> 字段控制包内容。assembly-plugin 的 <code>fileSets</code> 和 <code>dependencySets</code> 做的是同一件事，但更精细。</p>
+</div>
+
+<h2>build-helper-maven-plugin：添加额外源码目录</h2>
+
+<p>标准 Maven 项目只认 <code>src/main/java</code>。但实际项目中，你可能需要编译其他位置的代码——比如自动生成的代码、共享模块、或者从其他项目引入的源码。</p>
+
+<h3>场景一：编译自动生成的代码</h3>
+
+<p>假设你用 protobuf 或 OpenAPI 生成了一部分代码到 <code>target/generated-sources/</code>，需要让 Maven 编译它们：</p>
+
+<pre><code><span class="xml-tag">&lt;plugin&gt;</span>
+  <span class="xml-tag">&lt;groupId&gt;</span>org.codehaus.mojo<span class="xml-tag">&lt;/groupId&gt;</span>
+  <span class="xml-tag">&lt;artifactId&gt;</span>build-helper-maven-plugin<span class="xml-tag">&lt;/artifactId&gt;</span>
+  <span class="xml-tag">&lt;version&gt;</span>3.4.0<span class="xml-tag">&lt;/version&gt;</span>
+  <span class="xml-tag">&lt;executions&gt;</span>
+    <span class="xml-tag">&lt;execution&gt;</span>
+      <span class="xml-tag">&lt;id&gt;</span>add-source<span class="xml-tag">&lt;/id&gt;</span>
+      <span class="xml-tag">&lt;phase&gt;</span>generate-sources<span class="xml-tag">&lt;/phase&gt;</span>
+      <span class="xml-tag">&lt;goals&gt;</span>
+        <span class="xml-tag">&lt;goal&gt;</span>add-source<span class="xml-tag">&lt;/goal&gt;</span>
+      <span class="xml-tag">&lt;/goals&gt;</span>
+      <span class="xml-tag">&lt;configuration&gt;</span>
+        <span class="xml-tag">&lt;sources&gt;</span>
+          <span class="xml-tag">&lt;source&gt;</span>target/generated-sources/proto<span class="xml-tag">&lt;/source&gt;</span>
+          <span class="xml-tag">&lt;source&gt;</span>target/generated-sources/openapi<span class="xml-tag">&lt;/source&gt;</span>
+        <span class="xml-tag">&lt;/sources&gt;</span>
+      <span class="xml-tag">&lt;/configuration&gt;</span>
+    <span class="xml-tag">&lt;/execution&gt;</span>
+  <span class="xml-tag">&lt;/executions&gt;</span>
+<span class="xml-tag">&lt;/plugin&gt;</span></code></pre>
+
+<h3>场景二：添加额外测试源码</h3>
+
+<p>类似地，<code>add-test-source</code> 可以添加额外的测试代码目录：</p>
+
+<pre><code><span class="xml-tag">&lt;execution&gt;</span>
+  <span class="xml-tag">&lt;id&gt;</span>add-test-source<span class="xml-tag">&lt;/id&gt;</span>
+  <span class="xml-tag">&lt;phase&gt;</span>generate-test-sources<span class="xml-tag">&lt;/phase&gt;</span>
+  <span class="xml-tag">&lt;goals&gt;</span>
+    <span class="xml-tag">&lt;goal&gt;</span>add-test-source<span class="xml-tag">&lt;/goal&gt;</span>
+  <span class="xml-tag">&lt;/goals&gt;</span>
+  <span class="xml-tag">&lt;configuration&gt;</span>
+    <span class="xml-tag">&lt;sources&gt;</span>
+      <span class="xml-tag">&lt;source&gt;</span>src/integration-test/java<span class="xml-tag">&lt;/source&gt;</span>
+    <span class="xml-tag">&lt;/sources&gt;</span>
+  <span class="xml-tag">&lt;/configuration&gt;</span>
+<span class="xml-tag">&lt;/execution&gt;</span></code></pre>
+
+<div class="sidenote">
+  <span class="sidenote-label">其他实用 goal</span>
+  build-helper 还能： <code>reserve-network-port</code>（分配可用端口）、<code>parse-version</code>（解析版本号为属性）、<code>timestamp-property</code>（生成时间戳属性）。都是构建过程中的小帮手。
+</div>
+
+<div class="analogy-box">
+  <p>前端类比：类似于 webpack 配置多个 <code>entry</code> 入口，或者 Vite 的 <code>build.rollupOptions.input</code> 指定多个源码入口。你告诉构建工具："除了默认位置，这些地方也有代码要编译。"</p>
+</div>
+
+<h2>exec-maven-plugin：构建中执行命令</h2>
+
+<p>有时候 Maven 的插件生态无法满足你的需求——你需要在构建过程中执行一段 shell 脚本、调用 Node.js 编译前端、或者运行 Python 脚本。exec-maven-plugin 就是那个"逃生舱"。</p>
+
+<h3>场景一：构建前执行脚本</h3>
+
+<pre><code><span class="xml-tag">&lt;plugin&gt;</span>
+  <span class="xml-tag">&lt;groupId&gt;</span>org.codehaus.mojo<span class="xml-tag">&lt;/groupId&gt;</span>
+  <span class="xml-tag">&lt;artifactId&gt;</span>exec-maven-plugin<span class="xml-tag">&lt;/artifactId&gt;</span>
+  <span class="xml-tag">&lt;version&gt;</span>3.1.0<span class="xml-tag">&lt;/version&gt;</span>
+  <span class="xml-tag">&lt;executions&gt;</span>
+    <span class="xml-tag">&lt;execution&gt;</span>
+      <span class="xml-tag">&lt;id&gt;</span>generate-build-info<span class="xml-tag">&lt;/id&gt;</span>
+      <span class="xml-tag">&lt;phase&gt;</span>generate-resources<span class="xml-tag">&lt;/phase&gt;</span>
+      <span class="xml-tag">&lt;goals&gt;</span>
+        <span class="xml-tag">&lt;goal&gt;</span>exec<span class="xml-tag">&lt;/goal&gt;</span>
+      <span class="xml-tag">&lt;/goals&gt;</span>
+      <span class="xml-tag">&lt;configuration&gt;</span>
+        <span class="xml-tag">&lt;executable&gt;</span>bash<span class="xml-tag">&lt;/executable&gt;</span>
+        <span class="xml-tag">&lt;arguments&gt;</span>
+          <span class="xml-tag">&lt;argument&gt;</span>scripts/generate-build-info.sh<span class="xml-tag">&lt;/argument&gt;</span>
+          <span class="xml-tag">&lt;argument&gt;</span>${project.version}<span class="xml-tag">&lt;/argument&gt;</span>
+        <span class="xml-tag">&lt;/arguments&gt;</span>
+      <span class="xml-tag">&lt;/configuration&gt;</span>
+    <span class="xml-tag">&lt;/execution&gt;</span>
+  <span class="xml-tag">&lt;/executions&gt;</span>
+<span class="xml-tag">&lt;/plugin&gt;</span></code></pre>
+
+<h3>场景二：在 Maven 中调用前端构建</h3>
+
+<p>全栈项目中，经常需要在 Maven 构建时顺便编译前端资源：</p>
+
+<pre><code><span class="xml-tag">&lt;execution&gt;</span>
+  <span class="xml-tag">&lt;id&gt;</span>npm-install<span class="xml-tag">&lt;/id&gt;</span>
+  <span class="xml-tag">&lt;phase&gt;</span>generate-resources<span class="xml-tag">&lt;/phase&gt;</span>
+  <span class="xml-tag">&lt;goals&gt;</span>
+    <span class="xml-tag">&lt;goal&gt;</span>exec<span class="xml-tag">&lt;/goal&gt;</span>
+  <span class="xml-tag">&lt;/goals&gt;</span>
+  <span class="xml-tag">&lt;configuration&gt;</span>
+    <span class="xml-tag">&lt;executable&gt;</span>npm<span class="xml-tag">&lt;/executable&gt;</span>
+    <span class="xml-tag">&lt;arguments&gt;</span>
+      <span class="xml-tag">&lt;argument&gt;</span>install<span class="xml-tag">&lt;/argument&gt;</span>
+    <span class="xml-tag">&lt;/arguments&gt;</span>
+    <span class="xml-tag">&lt;workingDirectory&gt;</span>src/main/frontend<span class="xml-tag">&lt;/workingDirectory&gt;</span>
+  <span class="xml-tag">&lt;/configuration&gt;</span>
+<span class="xml-tag">&lt;/execution&gt;</span>
+
+<span class="xml-tag">&lt;execution&gt;</span>
+  <span class="xml-tag">&lt;id&gt;</span>npm-build<span class="xml-tag">&lt;/id&gt;</span>
+  <span class="xml-tag">&lt;phase&gt;</span>generate-resources<span class="xml-tag">&lt;/phase&gt;</span>
+  <span class="xml-tag">&lt;goals&gt;</span>
+    <span class="xml-tag">&lt;goal&gt;</span>exec<span class="xml-tag">&lt;/goal&gt;</span>
+  <span class="xml-tag">&lt;/goals&gt;</span>
+  <span class="xml-tag">&lt;configuration&gt;</span>
+    <span class="xml-tag">&lt;executable&gt;</span>npm<span class="xml-tag">&lt;/executable&gt;</span>
+    <span class="xml-tag">&lt;arguments&gt;</span>
+      <span class="xml-tag">&lt;argument&gt;</span>run<span class="xml-tag">&lt;/argument&gt;</span>
+      <span class="xml-tag">&lt;argument&gt;</span>build<span class="xml-tag">&lt;/argument&gt;</span>
+    <span class="xml-tag">&lt;/arguments&gt;</span>
+    <span class="xml-tag">&lt;workingDirectory&gt;</span>src/main/frontend<span class="xml-tag">&lt;/workingDirectory&gt;</span>
+  <span class="xml-tag">&lt;/configuration&gt;</span>
+<span class="xml-tag">&lt;/execution&gt;</span></code></pre>
+
+<div class="analogy-box">
+  <p>前端类比：完全等价于 npm 的 lifecycle scripts——<code>preinstall</code>、<code>postinstall</code>、<code>prebuild</code>。你在 package.json 里写 <code>"prebuild": "node scripts/clean.js"</code>，Maven 里用 exec-plugin 做同一件事。</p>
+</div>
+
+<div class="callout callout-warning">
+  <div class="callout-title">exec-plugin 的使用原则</div>
+  <p>exec-plugin 是"逃生舱"，不是首选方案。如果有专门的 Maven 插件能完成同样的事（比如 frontend-maven-plugin 专门处理 Node.js 构建），优先用专用插件。exec-plugin 只在没有替代方案时使用——因为它引入了平台依赖（shell 命令在 Windows 上可能不兼容），且构建行为不可追溯。</p>
+</div>
+
+<h2>spring-boot-maven-plugin：Spring Boot 的 fat jar</h2>
+
+<p>虽然这不是 Apache 的插件，但作为 Spring Boot 开发者，你一定会遇到它。它和 shade-plugin 解决的是同一个问题——生成可执行的 fat jar——但实现方式完全不同。</p>
+
+<h3>配置</h3>
+
+<pre><code><span class="xml-tag">&lt;plugin&gt;</span>
+  <span class="xml-tag">&lt;groupId&gt;</span>org.springframework.boot<span class="xml-tag">&lt;/groupId&gt;</span>
+  <span class="xml-tag">&lt;artifactId&gt;</span>spring-boot-maven-plugin<span class="xml-tag">&lt;/artifactId&gt;</span>
+  <span class="xml-tag">&lt;executions&gt;</span>
+    <span class="xml-tag">&lt;execution&gt;</span>
+      <span class="xml-tag">&lt;goals&gt;</span>
+        <span class="xml-tag">&lt;goal&gt;</span>repackage<span class="xml-tag">&lt;/goal&gt;</span>
+      <span class="xml-tag">&lt;/goals&gt;</span>
+    <span class="xml-tag">&lt;/execution&gt;</span>
+  <span class="xml-tag">&lt;/executions&gt;</span>
+<span class="xml-tag">&lt;/plugin&gt;</span></code></pre>
+
+<h3>shade vs spring-boot repackage 对比</h3>
+
+<table>
+  <tr><th>特性</th><th>shade-plugin</th><th>spring-boot-maven-plugin</th></tr>
+  <tr>
+    <td>打包方式</td>
+    <td>解压所有依赖的 class，合并到一个扁平结构</td>
+    <td>依赖 jar 原封不动放在 <code>BOOT-INF/lib/</code></td>
+  </tr>
+  <tr>
+    <td>ClassLoader</td>
+    <td>使用 JDK 默认 ClassLoader</td>
+    <td>使用自定义 <code>LaunchedURLClassLoader</code></td>
+  </tr>
+  <tr>
+    <td>启动速度</td>
+    <td>快（class 已在顶层）</td>
+    <td>略慢（需要解析嵌套 jar）</td>
+  </tr>
+  <tr>
+    <td>类名冲突</td>
+    <td>可能冲突（需要 relocation）</td>
+    <td>不会冲突（每个 jar 独立）</td>
+  </tr>
+  <tr>
+    <td>适用范围</td>
+    <td>任何 Java 项目</td>
+    <td>Spring Boot 项目专用</td>
+  </tr>
+  <tr>
+    <td>jar 内部结构</td>
+    <td>扁平：所有 class 混在一起</td>
+    <td>分层：<code>BOOT-INF/classes/</code> + <code>BOOT-INF/lib/</code></td>
+  </tr>
+</table>
+
+<div class="sidenote">
+  <span class="sidenote-label">查看 jar 结构</span>
+  用 <code>jar tf target/xxx.jar | head -30</code> 可以查看 jar 内部结构。Spring Boot 的 fat jar 你会看到 <code>BOOT-INF/</code>、<code>org/springframework/boot/loader/</code> 等标志性目录。
+</div>
+
+<h2>插件执行顺序：完整生命周期中的位置</h2>
+
+<p>把这节课的 5 个插件放回生命周期的上下文中：</p>
+
+<div class="phase-timeline-h">
+  <div class="pt-step">
+    <div class="pt-phase">validate</div>
+    <div class="pt-plugin">exec-plugin<br><small>(可选)</small></div>
+  </div>
+  <div class="pt-arrow">→</div>
+  <div class="pt-step">
+    <div class="pt-phase">generate-sources</div>
+    <div class="pt-plugin">build-helper<br><small>(add-source)</small></div>
+  </div>
+  <div class="pt-arrow">→</div>
+  <div class="pt-step active">
+    <div class="pt-phase">process-resources</div>
+    <div class="pt-plugin">resources-plugin<br><small>(复制+过滤)</small></div>
+  </div>
+  <div class="pt-arrow">→</div>
+  <div class="pt-step">
+    <div class="pt-phase">compile</div>
+    <div class="pt-plugin">compiler-plugin<br><small>(编译源码)</small></div>
+  </div>
+  <div class="pt-arrow">→</div>
+  <div class="pt-step">
+    <div class="pt-phase">test</div>
+    <div class="pt-plugin">surefire-plugin<br><small>(运行测试)</small></div>
+  </div>
+  <div class="pt-arrow">→</div>
+  <div class="pt-step active">
+    <div class="pt-phase">package</div>
+    <div class="pt-plugin">shade / assembly<br><small>(打包)</small></div>
+  </div>
+  <div class="pt-arrow">→</div>
+  <div class="pt-step">
+    <div class="pt-phase">install</div>
+    <div class="pt-plugin">install-plugin<br><small>(安装到本地)</small></div>
+  </div>
+</div>
+
+<p>注意 build-helper 必须在 compile 之前执行（<code>generate-sources</code> phase），否则额外源码目录的代码不会被编译。shade/assembly 在 <code>package</code> phase 执行，此时所有 class 文件已经就绪。</p>
+
+<h2>实操：用 shade-plugin 打一个可执行 fat jar</h2>
+
+<h3>Step 1：创建项目</h3>
+
+<pre><code>mvn archetype:generate \
+  -DgroupId=com.example \
+  -DartifactId=fat-jar-demo \
+  -DarchetypeArtifactId=maven-archetype-quickstart \
+  -DinteractiveMode=false
+cd fat-jar-demo</code></pre>
+
+<h3>Step 2：编写主类</h3>
+
+<pre><code><span class="comment">// src/main/java/com/example/App.java</span>
+package com.example;
+
+public class App {
+    public static void main(String[] args) {
+        <span class="comment">// 使用 Gson（一个外部依赖）来证明它被打进了 fat jar</span>
+        com.google.gson.Gson gson = new com.google.gson.Gson();
+        String json = gson.toJson("Hello from fat jar!");
+        System.out.println(json);  <span class="comment">// 输出: "Hello from fat jar!"</span>
+
+        <span class="comment">// 打印 Java 版本验证运行环境</span>
+        System.out.println("Java: " + System.getProperty("java.version"));
+        System.out.println("Working dir: " + System.getProperty("user.dir"));
+    }
+}</code></pre>
+
+<h3>Step 3：添加依赖</h3>
+
+<pre><code><span class="xml-comment">&lt;!-- 在 &lt;dependencies&gt; 中添加 Gson --&gt;</span>
+<span class="xml-tag">&lt;dependency&gt;</span>
+  <span class="xml-tag">&lt;groupId&gt;</span>com.google.code.gson<span class="xml-tag">&lt;/groupId&gt;</span>
+  <span class="xml-tag">&lt;artifactId&gt;</span>gson<span class="xml-tag">&lt;/artifactId&gt;</span>
+  <span class="xml-tag">&lt;version&gt;</span>2.10.1<span class="xml-tag">&lt;/version&gt;</span>
+<span class="xml-tag">&lt;/dependency&gt;</span></code></pre>
+
+<h3>Step 4：配置 shade-plugin</h3>
+
+<pre><code><span class="xml-tag">&lt;build&gt;</span>
+  <span class="xml-tag">&lt;plugins&gt;</span>
+    <span class="xml-tag">&lt;plugin&gt;</span>
+      <span class="xml-tag">&lt;groupId&gt;</span>org.apache.maven.plugins<span class="xml-tag">&lt;/groupId&gt;</span>
+      <span class="xml-tag">&lt;artifactId&gt;</span>maven-shade-plugin<span class="xml-tag">&lt;/artifactId&gt;</span>
+      <span class="xml-tag">&lt;version&gt;</span>3.5.1<span class="xml-tag">&lt;/version&gt;</span>
+      <span class="xml-tag">&lt;executions&gt;</span>
+        <span class="xml-tag">&lt;execution&gt;</span>
+          <span class="xml-tag">&lt;phase&gt;</span>package<span class="xml-tag">&lt;/phase&gt;</span>
+          <span class="xml-tag">&lt;goals&gt;</span>
+            <span class="xml-tag">&lt;goal&gt;</span>shade<span class="xml-tag">&lt;/goal&gt;</span>
+          <span class="xml-tag">&lt;/goals&gt;</span>
+          <span class="xml-tag">&lt;configuration&gt;</span>
+            <span class="xml-tag">&lt;transformers&gt;</span>
+              <span class="xml-tag">&lt;transformer implementation=
+                "org.apache.maven.plugins.shade.resource.ManifestResourceTransformer"&gt;</span>
+                <span class="xml-tag">&lt;mainClass&gt;</span>com.example.App<span class="xml-tag">&lt;/mainClass&gt;</span>
+              <span class="xml-tag">&lt;/transformer&gt;</span>
+            <span class="xml-tag">&lt;/transformers&gt;</span>
+            <span class="xml-comment">&lt;!-- 排除签名文件 --&gt;</span>
+            <span class="xml-tag">&lt;filters&gt;</span>
+              <span class="xml-tag">&lt;filter&gt;</span>
+                <span class="xml-tag">&lt;artifact&gt;</span>*:*<span class="xml-tag">&lt;/artifact&gt;</span>
+                <span class="xml-tag">&lt;excludes&gt;</span>
+                  <span class="xml-tag">&lt;exclude&gt;</span>META-INF/*.SF<span class="xml-tag">&lt;/exclude&gt;</span>
+                  <span class="xml-tag">&lt;exclude&gt;</span>META-INF/*.DSA<span class="xml-tag">&lt;/exclude&gt;</span>
+                  <span class="xml-tag">&lt;exclude&gt;</span>META-INF/*.RSA<span class="xml-tag">&lt;/exclude&gt;</span>
+                <span class="xml-tag">&lt;/excludes&gt;</span>
+              <span class="xml-tag">&lt;/filter&gt;</span>
+            <span class="xml-tag">&lt;/filters&gt;</span>
+          <span class="xml-tag">&lt;/configuration&gt;</span>
+        <span class="xml-tag">&lt;/execution&gt;</span>
+      <span class="xml-tag">&lt;/executions&gt;</span>
+    <span class="xml-tag">&lt;/plugin&gt;</span>
+  <span class="xml-tag">&lt;/plugins&gt;</span>
+<span class="xml-tag">&lt;/build&gt;</span></code></pre>
+
+<h3>Step 5：构建并运行</h3>
+
+<div class="cmd-output"><span class="prompt">$</span> mvn clean package
+
+<span class="comment">[INFO] --- maven-shade-plugin:3.5.1:shade (default) @ fat-jar-demo ---</span>
+<span class="comment">[INFO] Including com.google.code.gson:gson:jar:2.10.1 in the shaded jar.</span>
+<span class="comment">[INFO] Replacing original artifact with shaded artifact.</span>
+<span class="success">[INFO] BUILD SUCCESS</span>
+
+<span class="prompt">$</span> ls -lh target/*.jar
+<span class="size">588K</span>  fat-jar-demo-1.0.0.jar          <span class="comment">← fat jar（含 Gson）</span>
+<span class="size">3.0K</span>  original-fat-jar-demo-1.0.0.jar <span class="comment">← 原始 jar（不含依赖）</span>
+
+<span class="prompt">$</span> java -jar target/fat-jar-demo-1.0.0.jar
+<span class="success">"Hello from fat jar!"</span>
+Java: 17.0.9
+Working dir: /Users/lucia/projects/fat-jar-demo</div>
+
+<p>验证一下：如果没有 shade-plugin，只有 maven-jar-plugin，运行会怎样？</p>
+
+<div class="cmd-output"><span class="prompt">$</span> java -jar target/original-fat-jar-demo-1.0.0.jar
+<span class="warn">Error: Could not find or load main class com.example.App</span>
+<span class="warn">Caused by: java.lang.NoClassDefFoundError: com/google/gson/Gson</span>
+
+<span class="comment">← 普通 jar 没有 Main-Class 清单，也找不到 Gson 依赖</span></div>
+
+<h3>Step 6：探索 fat jar 内部结构</h3>
+
+<div class="cmd-output"><span class="prompt">$</span> jar tf target/fat-jar-demo-1.0.0.jar | head -20
+
+META-INF/
+META-INF/MANIFEST.MF
+com/example/<span class="highlight">App.class</span>              <span class="comment">← 你的代码</span>
+com/google/gson/<span class="dep">Gson.class</span>          <span class="comment">← Gson 的类被解压合并进来了</span>
+com/google/gson/<span class="dep">GsonBuilder.class</span>
+com/google/gson/<span class="dep">JsonArray.class</span>
+com/google/gson/<span class="dep">JsonElement.class</span>
+<span class="comment">... 总共约 300+ 个 class 文件</span></div>
+
+<p>所有依赖的 class 文件被"打散"后和你的代码混在一起，形成了一个扁平的结构。这就是 shade-plugin 的工作原理。</p>
+
+<h2>交互式测验</h2>
+
+<div class="quiz" id="quiz1">
+  <div class="quiz-title">Q1: shade-plugin 和 spring-boot-maven-plugin 打 fat jar 的核心区别是什么？</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz1', this, false)">A. shade-plugin 更慢，spring-boot-plugin 更快</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz1', this, true)">B. shade-plugin 解压所有依赖的 class 合并成扁平结构；spring-boot-plugin 保留依赖 jar 的完整形态放在 BOOT-INF/lib/</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz1', this, false)">C. shade-plugin 只能用于 Spring Boot 项目</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz1', this, false)">D. 两者没有本质区别，只是配置方式不同</div>
+  <div class="quiz-feedback" id="quiz1-feedback"></div>
+</div>
+
+<div class="quiz" id="quiz2">
+  <div class="quiz-title">Q2: resources-plugin 的 filtering 功能有什么潜在风险？</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz2', this, false)">A. 会导致资源文件被删除</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz2', this, false)">B. 会让构建速度变慢 10 倍以上</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz2', this, true)">C. 文件中所有 ${...} 都会被尝试替换，可能误伤 Spring 等框架的占位符</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz2', this, false)">D. 只能在 pom.xml 中使用，不能在 properties 文件中使用</div>
+  <div class="quiz-feedback" id="quiz2-feedback"></div>
+</div>
+
+<div class="quiz" id="quiz3">
+  <div class="quiz-title">Q3: exec-maven-plugin 为什么被称为"逃生舱"？</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz3', this, false)">A. 因为它可以让构建失败后自动重试</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz3', this, true)">B. 因为它能执行任意命令，是其他插件无法满足需求时的最后手段，但会引入平台依赖</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz3', this, false)">C. 因为它可以跳过整个构建过程</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz3', this, false)">D. 因为它能自动修复构建错误</div>
+  <div class="quiz-feedback" id="quiz3-feedback"></div>
+</div>
+
+<h2>本课小结</h2>
+
+<p>这节课实战了 5 个高频插件，加上 Spring Boot 的 fat jar 方案：</p>
+
+<p><strong>resources-plugin：</strong>资源复制与过滤。filtering 功能可以在打包时替换占位符为实际值，但要注意不要误伤框架的 <code>${...}</code> 语法。</p>
+
+<p><strong>shade-plugin：</strong>fat jar 打包利器。把所有依赖的 class 解压合并到一个 jar 中。Transformer 解决 META-INF 冲突，Relocation 解决类名冲突，Filter 排除无用文件。非 Spring Boot 项目的首选。</p>
+
+<p><strong>assembly-plugin：</strong>自定义发行包。可以组装 jar + 依赖 + 脚本 + 配置文件成 tar.gz/zip，适合需要完整目录结构的发布场景。</p>
+
+<p><strong>build-helper-plugin：</strong>添加额外的源码/测试目录。用于编译自动生成代码或引入非标准位置的源码。</p>
+
+<p><strong>exec-plugin：</strong>构建中执行任意命令。是"逃生舱"而非首选——有专用插件时优先用专用插件。全栈项目中常用来调用 npm 构建前端。</p>
+
+<p><strong>spring-boot-maven-plugin：</strong>Spring Boot 的 fat jar 方案。和 shade-plugin 思路不同——保留依赖 jar 的完整形态，用自定义 ClassLoader 加载，避免了类名冲突。</p>
+
+<h2>课后练习</h2>
+
+<ol>
+  <li>在 fat-jar-demo 项目中添加更多依赖（如 commons-lang3），重新打包，用 <code>jar tf</code> 观察 fat jar 的体积和内部结构变化</li>
+  <li>配置 shade-plugin 的 relocation，把 <code>com.google.gson</code> 重定位到 <code>com.example.shaded.gson</code>，用 <code>jar tf</code> 验证类路径确实被改变了</li>
+  <li>用 assembly-plugin 创建一个自定义 descriptor，生成包含 <code>bin/</code>（启动脚本）、<code>lib/</code>（依赖 jar）、<code>conf/</code>（配置文件）的 tar.gz 发行包</li>
+  <li>在项目中添加 exec-plugin，在 <code>generate-resources</code> phase 执行一个 shell 脚本，让它生成一个包含构建时间戳的 <code>build-info.txt</code> 到 <code>target/classes/</code></li>
+</ol>
+
+<div class="followup-reminder">
+  <strong>有疑问？随时提问</strong>
+  比如"shade-plugin 的 relocation 在实际项目中什么时候用？""assembly-plugin 和 shade-plugin 能同时用吗？""spring-boot-maven-plugin 的 ClassLoader 是怎么工作的？"——也可以直接说「下一课」进入多模块项目。
+</div>
+
+</div>
+
+<div class="lesson-footer">
+  <span><a href="0007-plugin-mechanism.html">← 上一课</a></span>
+  <span>下一课：<a href="0009-multi-module.html" class="next-lesson">多模块项目 — Maven 的 Monorepo →</a></span>
+  <a href="../GLOSSARY.md">术语表</a>
+</div>
+
+<script>
+function checkAnswer(quizId, el, isCorrect) {
+  const quiz = document.getElementById(quizId);
+  const options = quiz.querySelectorAll('.quiz-option');
+  const feedback = document.getElementById(quizId + '-feedback');
+  if (quiz.dataset.answered) return;
+  quiz.dataset.answered = 'true';
+  options.forEach(opt => { opt.style.cursor = 'default'; opt.style.opacity = '0.6'; });
+  if (isCorrect) {
+    el.classList.add('correct'); el.style.opacity = '1';
+    feedback.textContent = '正确！你已经掌握了 Maven 常用插件的核心用法。';
+    feedback.style.background = '#d4edda'; feedback.style.color = '#155724';
+  } else {
+    el.classList.add('wrong'); el.style.opacity = '1';
+    options.forEach(opt => { if (opt.onclick.toString().includes('true')) { opt.classList.add('correct'); opt.style.opacity = '1'; } });
+    feedback.textContent = '不太对。回顾一下对应章节，理解每个插件的核心差异和适用场景。';
+    feedback.style.background = '#f8d7da'; feedback.style.color = '#721c24';
+  }
+  feedback.classList.add('show');
+}
+</script>
+
+</body>
+</html>

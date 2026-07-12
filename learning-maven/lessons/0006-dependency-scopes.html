@@ -1,0 +1,574 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>第 6 课 — 依赖作用域与可选依赖</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    .quiz { background: #f8fafc; border: 2px solid var(--color-accent); border-radius: 10px; padding: 1.5rem; margin: 2em 0; }
+    .quiz-title { font-family: var(--font-sans); font-weight: 700; font-size: 0.95rem; color: var(--color-accent); margin-bottom: 1rem; }
+    .quiz-option { display: block; padding: 0.6rem 1rem; margin: 0.4rem 0; border: 1px solid var(--color-border); border-radius: 6px; cursor: pointer; font-family: var(--font-sans); font-size: 0.9rem; transition: all 0.2s; background: #fff; }
+    .quiz-option:hover { border-color: var(--color-accent); background: var(--color-accent-light); }
+    .quiz-option.correct { border-color: var(--color-success-border); background: var(--color-success); }
+    .quiz-option.wrong { border-color: #dc3545; background: #f8d7da; }
+    .quiz-feedback { font-family: var(--font-sans); font-size: 0.85rem; margin-top: 0.75rem; padding: 0.5rem 0.75rem; border-radius: 4px; display: none; }
+    .quiz-feedback.show { display: block; }
+    .cmd-output { background: #1e1e1e; color: #d4d4d4; border-radius: 6px; padding: 1rem 1.25rem; font-family: var(--font-mono); font-size: 0.82rem; line-height: 1.6; overflow-x: auto; margin: 1em 0; white-space: pre; }
+    .cmd-output .prompt { color: #6a9955; }
+    .cmd-output .highlight { color: #dcdcaa; }
+    .cmd-output .comment { color: #6a9955; }
+    .cmd-output .scope-tag { font-weight: 700; }
+    .cmd-output .scope-compile { color: #2563eb; }
+    .cmd-output .scope-provided { color: #7c3aed; }
+    .cmd-output .scope-runtime { color: #059669; }
+    .cmd-output .scope-test { color: #d97706; }
+    /* Scope matrix */
+    .scope-matrix { width: 100%; border-collapse: collapse; margin: 1.5em 0; font-size: 0.88rem; }
+    .scope-matrix th { background: var(--color-code-bg); font-family: var(--font-sans); font-weight: 600; padding: 0.6rem 0.8rem; border-bottom: 2px solid var(--color-border); text-align: center; }
+    .scope-matrix th:first-child { text-align: left; }
+    .scope-matrix td { padding: 0.5rem 0.8rem; border-bottom: 1px solid var(--color-border); text-align: center; }
+    .scope-matrix td:first-child { text-align: left; font-family: var(--font-mono); font-weight: 600; }
+    .scope-matrix .yes { color: #059669; font-weight: 700; }
+    .scope-matrix .no { color: #dc2626; font-weight: 700; }
+    /* Scope detail cards */
+    .scope-detail-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1.5em 0; }
+    .scope-detail { border: 1px solid var(--color-border); border-radius: 8px; padding: 1rem 1.25rem; background: #fff; position: relative; overflow: hidden; }
+    .scope-detail::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 3px; }
+    .scope-detail.s-compile::before { background: #2563eb; }
+    .scope-detail.s-provided::before { background: #7c3aed; }
+    .scope-detail.s-runtime::before { background: #059669; }
+    .scope-detail.s-test::before { background: #d97706; }
+    .scope-detail.s-system::before { background: #dc2626; }
+    .scope-detail.s-import::before { background: #6b7280; }
+    .scope-detail .sd-name { font-family: var(--font-mono); font-weight: 700; font-size: 0.95rem; margin-bottom: 0.3rem; }
+    .scope-detail.s-compile .sd-name { color: #2563eb; }
+    .scope-detail.s-provided .sd-name { color: #7c3aed; }
+    .scope-detail.s-runtime .sd-name { color: #059669; }
+    .scope-detail.s-test .sd-name { color: #d97706; }
+    .scope-detail.s-system .sd-name { color: #dc2626; }
+    .scope-detail.s-import .sd-name { color: #6b7280; }
+    .scope-detail .sd-desc { font-family: var(--font-sans); font-size: 0.82rem; color: var(--color-text-secondary); line-height: 1.5; }
+    .scope-detail .sd-frontend { font-family: var(--font-sans); font-size: 0.75rem; color: #0369a1; margin-top: 0.4rem; padding: 0.2rem 0.5rem; background: #e0f2fe; border-radius: 3px; display: inline-block; }
+    .scope-detail .sd-example { font-family: var(--font-mono); font-size: 0.75rem; color: var(--color-text-secondary); margin-top: 0.3rem; }
+    @media (max-width: 768px) { .scope-detail-grid { grid-template-columns: 1fr; } }
+    /* Transitive scope table */
+    .transitive-table { width: 100%; border-collapse: collapse; margin: 1.5em 0; font-size: 0.85rem; }
+    .transitive-table th { background: var(--color-code-bg); font-family: var(--font-sans); font-weight: 600; padding: 0.5rem 0.7rem; border-bottom: 2px solid var(--color-border); }
+    .transitive-table td { padding: 0.4rem 0.7rem; border-bottom: 1px solid var(--color-border); font-family: var(--font-mono); font-size: 0.8rem; }
+    .transitive-table .result { font-weight: 600; }
+    .transitive-table .r-compile { color: #2563eb; }
+    .transitive-table .r-provided { color: #7c3aed; }
+    .transitive-table .r-runtime { color: #059669; }
+    .transitive-table .r-test { color: #d97706; }
+    .transitive-table .r-none { color: #999; font-style: italic; }
+    /* Spring Boot starter analysis */
+    .starter-analysis { margin: 1.5em 0; }
+    .starter-row { display: flex; align-items: center; gap: 0.75rem; padding: 0.6rem 0; border-bottom: 1px solid var(--color-border); flex-wrap: wrap; }
+    .starter-row:last-child { border-bottom: none; }
+    .starter-dep { font-family: var(--font-mono); font-size: 0.82rem; font-weight: 600; color: var(--color-text); min-width: 220px; }
+    .starter-scope { font-family: var(--font-mono); font-size: 0.75rem; padding: 0.15rem 0.5rem; border-radius: 3px; font-weight: 600; }
+    .starter-scope.sc-compile { background: #dbeafe; color: #1e40af; }
+    .starter-scope.sc-runtime { background: #d1fae5; color: #065f46; }
+    .starter-scope.sc-provided { background: #ede9fe; color: #5b21b6; }
+    .starter-reason { font-family: var(--font-sans); font-size: 0.78rem; color: var(--color-text-secondary); flex: 1; min-width: 200px; }
+  </style>
+</head>
+<body>
+
+<div class="lesson-meta">
+  <span class="lesson-number">Lesson 06</span> &middot; 依赖作用域与可选依赖 &middot; 预计阅读 30 分钟
+</div>
+
+<div class="prose">
+
+<h1>依赖作用域与可选依赖</h1>
+
+<p>前几课讲依赖时，每个 <code>&lt;dependency&gt;</code> 都没有加 <code>scope</code> 字段——因为默认值 <code>compile</code> 覆盖了大多数场景。但 Spring Boot 项目的 pom.xml 里，你会频繁看到 <code>&lt;scope&gt;runtime&lt;/scope&gt;</code> 和 <code>&lt;scope&gt;provided&lt;/scope&gt;</code>。理解 scope 是读懂真实项目配置的关键。</p>
+
+<div class="analogy-box">
+  <p>前端的依赖分类比较粗：<code>dependencies</code>（运行时也要）、<code>devDependencies</code>（只在开发/构建时要）、<code>peerDependencies</code>（让宿主提供）。Maven 的 scope 把这三种场景拆得更细，一共 6 种 scope，精确控制依赖在编译、测试、运行、传递四个维度上的可见性。</p>
+  <p>如果说前端的依赖分类是"两室一厅"，Maven 就是"四室两厅"——粒度更细，控制更精确。</p>
+</div>
+
+<h2>六种 Scope 总览</h2>
+
+<p>先看全局，再逐一深入。scope 控制的是依赖在<strong>四个阶段</strong>的可见性：</p>
+
+<table class="scope-matrix">
+  <tr>
+    <th>Scope</th>
+    <th>编译时</th>
+    <th>测试时</th>
+    <th>运行时</th>
+    <th>传递依赖</th>
+    <th>前端类比</th>
+  </tr>
+  <tr>
+    <td>compile</td>
+    <td class="yes">✓</td>
+    <td class="yes">✓</td>
+    <td class="yes">✓</td>
+    <td class="yes">✓</td>
+    <td>dependencies</td>
+  </tr>
+  <tr>
+    <td>provided</td>
+    <td class="yes">✓</td>
+    <td class="yes">✓</td>
+    <td class="no">✗</td>
+    <td class="no">✗</td>
+    <td>peerDependencies</td>
+  </tr>
+  <tr>
+    <td>runtime</td>
+    <td class="no">✗</td>
+    <td class="yes">✓</td>
+    <td class="yes">✓</td>
+    <td class="yes">✓</td>
+    <td>—（前端无直接对应）</td>
+  </tr>
+  <tr>
+    <td>test</td>
+    <td class="no">✗</td>
+    <td class="yes">✓</td>
+    <td class="no">✗</td>
+    <td class="no">✗</td>
+    <td>devDependencies</td>
+  </tr>
+  <tr>
+    <td>system</td>
+    <td class="yes">✓</td>
+    <td class="yes">✓</td>
+    <td class="yes">✓</td>
+    <td class="no">✗</td>
+    <td>—（已废弃）</td>
+  </tr>
+  <tr>
+    <td>import</td>
+    <td colspan="4" style="text-align: center; color: var(--color-text-secondary);">仅用于 dependencyManagement 中导入 BOM</td>
+    <td>—</td>
+  </tr>
+</table>
+
+<h2>逐一详解</h2>
+
+<div class="scope-detail-grid">
+  <div class="scope-detail s-compile">
+    <div class="sd-name">compile（默认值）</div>
+    <div class="sd-desc">编译、测试、运行时都可用。会传递给依赖这个项目的项目。绝大多数依赖都是这个 scope。</div>
+    <div class="sd-frontend">≈ dependencies</div>
+    <div class="sd-example">例：spring-core, jackson-databind</div>
+  </div>
+  <div class="scope-detail s-provided">
+    <div class="sd-name">provided</div>
+    <div class="sd-desc">编译和测试时需要，运行时由容器/环境提供，不打包。不会传递。典型场景：Servlet API——你的代码编译时需要它，但部署到 Tomcat 时 Tomcat 自带了。</div>
+    <div class="sd-frontend">≈ peerDependencies</div>
+    <div class="sd-example">例：servlet-api, lombok</div>
+  </div>
+  <div class="scope-detail s-runtime">
+    <div class="sd-name">runtime</div>
+    <div class="sd-desc">编译时不需要（源码不直接引用），但测试和运行时需要。会传递。典型场景：JDBC 驱动——你的代码面向 java.sql 接口编程（编译时不需要具体驱动），运行时才加载驱动实现。</div>
+    <div class="sd-frontend">前端无直接对应。最接近的场景：动态 import()</div>
+    <div class="sd-example">例：mysql-connector-j, slf4j 实现</div>
+  </div>
+  <div class="scope-detail s-test">
+    <div class="sd-name">test</div>
+    <div class="sd-desc">仅测试编译和测试运行时可用。不参与主代码编译，不打入最终包，不传递。</div>
+    <div class="sd-frontend">≈ devDependencies</div>
+    <div class="sd-example">例：junit-jupiter, mockito-core</div>
+  </div>
+  <div class="scope-detail s-system">
+    <div class="sd-name">system（已废弃）</div>
+    <div class="sd-desc">依赖本机 JDK 中的 jar 文件。需要手动指定 systemPath。Java 9+ 的模块化已经让这种方式过时了。看到就绕开。</div>
+    <div class="sd-frontend">—</div>
+    <div class="sd-example">例：旧项目中的 tools.jar</div>
+  </div>
+  <div class="scope-detail s-import">
+    <div class="sd-name">import</div>
+    <div class="sd-desc">只能用在 dependencyManagement 中，配合 type=pom 导入 BOM。第 3 课讲过。</div>
+    <div class="sd-frontend">—</div>
+    <div class="sd-example">例：导入 spring-boot-dependencies BOM</div>
+  </div>
+</div>
+
+<h2>深入理解 provided：前端工程师最熟悉的陌生概念</h2>
+
+<p>provided 是前端工程师最容易困惑的 scope，因为它对应的 <code>peerDependencies</code> 在前端也是一个微妙的概念。</p>
+
+<div class="analogy-box">
+  <p>前端场景：你写一个 React 组件库，<code>react</code> 应该声明为 <code>peerDependencies</code>——你的代码编译时需要 React 的类型定义，但运行时由使用你库的应用提供 React 本体。你不应该把 React 打包进自己的库里。</p>
+  <p>Maven 的 provided 做的是同一件事：编译时可用（代码能编译通过），运行时由环境提供（不打包进最终产物）。</p>
+</div>
+
+<p>最经典的例子——Servlet API：</p>
+
+<pre><code><span class="xml-tag">&lt;dependency&gt;</span>
+  <span class="xml-tag">&lt;groupId&gt;</span>jakarta.servlet<span class="xml-tag">&lt;/groupId&gt;</span>
+  <span class="xml-tag">&lt;artifactId&gt;</span>jakarta.servlet-api<span class="xml-tag">&lt;/artifactId&gt;</span>
+  <span class="xml-tag">&lt;version&gt;</span>6.0.0<span class="xml-tag">&lt;/version&gt;</span>
+  <span class="xml-tag">&lt;scope&gt;</span>provided<span class="xml-tag">&lt;/scope&gt;</span>
+<span class="xml-tag">&lt;/dependency&gt;</span></code></pre>
+
+<p>为什么是 provided？因为你的代码 import 了 <code>jakarta.servlet.http.HttpServlet</code>（编译时需要），但部署到 Tomcat 时，Tomcat 自带了 Servlet API 的实现。如果你把它打包进 war，就会和 Tomcat 自带的版本冲突。</p>
+
+<p>Spring Boot 中常见的 provided scope 依赖：</p>
+
+<table>
+  <tr><th>依赖</th><th>为什么是 provided</th></tr>
+  <tr><td><code>lombok</code></td><td>编译期注解处理器，运行时需要它的字节码增强已经完成了</td></tr>
+  <tr><td><code>spring-boot-starter-tomcat</code></td><td>打 war 部署到外部 Tomcat 时，Tomcat 自己提供</td></tr>
+  <tr><td><code>jakarta.servlet-api</code></td><td>同上，容器提供</td></tr>
+</table>
+
+<div class="callout callout-info">
+  <div class="callout-title">Spring Boot 的特殊之处</div>
+  <p>如果你用 Spring Boot 打 jar（内嵌 Tomcat），tomcat starter 实际上是 compile scope——因为你需要把 Tomcat 打包进去。只有打 war 部署到外部容器时，才需要改成 provided。这就是 Spring Boot 的灵活性：同一套代码，通过改变 scope 就能适配不同的部署方式。</p>
+</div>
+
+<h2>深入理解 runtime：编译时不可见</h2>
+
+<p>runtime 是前端没有直接对应的概念。它的核心含义是：<strong>源码不直接引用这个库的类，但运行时需要它在 classpath 上</strong>。</p>
+
+<p>最典型的例子——JDBC 驱动：</p>
+
+<pre><code><span class="xml-tag">&lt;dependency&gt;</span>
+  <span class="xml-tag">&lt;groupId&gt;</span>com.mysql<span class="xml-tag">&lt;/groupId&gt;</span>
+  <span class="xml-tag">&lt;artifactId&gt;</span>mysql-connector-j<span class="xml-tag">&lt;/artifactId&gt;</span>
+  <span class="xml-tag">&lt;scope&gt;</span>runtime<span class="xml-tag">&lt;/scope&gt;</span>
+<span class="xml-tag">&lt;/dependency&gt;</span></code></pre>
+
+<p>你的代码这样写数据库访问：</p>
+
+<pre><code><span class="xml-comment">// 只引用 java.sql 包的接口（JDK 自带）</span>
+import java.sql.Connection;
+import java.sql.DriverManager;
+
+Connection conn = DriverManager.getConnection("jdbc:mysql://localhost/mydb", "user", "pass");</code></pre>
+
+<p>注意：代码里没有任何 <code>com.mysql</code> 的 import。你面向的是 <code>java.sql</code> 接口编程，MySQL 驱动是通过 Java 的 SPI 机制在运行时自动加载的。所以编译时不需要 MySQL 驱动的 jar，但运行时必须有。</p>
+
+<div class="sidenote">
+  <span class="sidenote-label">前端类比</span>
+  最接近的前端场景是动态 <code>import()</code>——你在运行时按需加载一个模块，编译时 TypeScript 不知道它的具体实现。但前端的这种场景很少用依赖管理来区分，Maven 在这方面更精细。
+</div>
+
+<h2>Scope 的传递规则</h2>
+
+<p>这是 scope 最复杂也最重要的部分。当项目 A 依赖项目 B，B 的依赖会以什么 scope 传递给 A？</p>
+
+<table class="transitive-table">
+  <tr>
+    <th>B 的依赖 scope</th>
+    <th>A 通过 B 拿到的 scope</th>
+    <th>说明</th>
+  </tr>
+  <tr>
+    <td>compile</td>
+    <td class="result r-compile">compile</td>
+    <td>正常传递，最常见的情况</td>
+  </tr>
+  <tr>
+    <td>provided</td>
+    <td class="result r-none">不传递</td>
+    <td>provided 不传递——B 说"运行时环境提供"，A 的环境自己决定</td>
+  </tr>
+  <tr>
+    <td>runtime</td>
+    <td class="result r-runtime">runtime</td>
+    <td>传递为 runtime——A 编译时也不需要，运行时才用</td>
+  </tr>
+  <tr>
+    <td>test</td>
+    <td class="result r-none">不传递</td>
+    <td>test 不传递——B 的测试工具不应该影响 A</td>
+  </tr>
+</table>
+
+<p>用一句话总结：<strong>只有 compile 和 runtime 会传递</strong>，provided 和 test 都不会传递给下游。</p>
+
+<div class="callout callout-warning">
+  <div class="callout-title">常见陷阱</div>
+  <p>如果你在库项目 B 中把一个依赖声明为 <code>provided</code>，使用 B 的项目 A 不会自动获得这个依赖。如果 A 在运行时实际需要它（比如通过反射调用），就会报 <code>ClassNotFoundException</code>。这就是为什么 Spring Boot Starter 的设计中，大部分依赖都是 compile scope——确保传递性。</p>
+</div>
+
+<h2>optional 依赖</h2>
+
+<p>除了 scope，Maven 还有一个 <code>&lt;optional&gt;</code> 标记。它控制的是传递行为：</p>
+
+<pre><code><span class="xml-tag">&lt;dependency&gt;</span>
+  <span class="xml-tag">&lt;groupId&gt;</span>com.example<span class="xml-tag">&lt;/groupId&gt;</span>
+  <span class="xml-tag">&lt;artifactId&gt;</span>redis-support<span class="xml-tag">&lt;/artifactId&gt;</span>
+  <span class="xml-tag">&lt;version&gt;</span>1.0<span class="xml-tag">&lt;/version&gt;</span>
+  <span class="xml-tag">&lt;optional&gt;</span>true<span class="xml-tag">&lt;/optional&gt;</span>
+<span class="xml-tag">&lt;/dependency&gt;</span></code></pre>
+
+<p><code>optional=true</code> 的效果：项目 B 自己可以用这个依赖，但如果项目 A 依赖 B，<strong>不会传递</strong>获得这个依赖。A 如果也需要，必须自己显式声明。</p>
+
+<div class="analogy-box">
+  <p>前端类比：optional 类似于 npm 的 <code>optionalDependencies</code>——安装失败不报错，而且不会强制传递给下游。</p>
+  <p>更准确的类比：想象一个 UI 库声明了 <code>echarts</code> 为 optional——库本身有图表组件，但只有你真正用到时才需要安装 echarts。这和 Ant Design 的按需加载思路类似。</p>
+</div>
+
+<p>Spring Boot 中大量使用了 optional。比如 <code>spring-boot-starter-web</code> 对 <code>spring-boot-starter-json</code> 的依赖不是 optional（你需要 JSON 支持），但对某些模板引擎（如 Thymeleaf）的集成就是 optional 的——只有你选择使用时才需要引入。</p>
+
+<h3>optional vs provided vs scope=test</h3>
+
+<p>三者都"不传递"，但动机不同：</p>
+
+<table>
+  <tr><th>标记</th><th>不传递的原因</th><th>运行时可用？</th><th>典型场景</th></tr>
+  <tr>
+    <td><code>scope=provided</code></td>
+    <td>运行时由环境提供，不需要传递</td>
+    <td class="yes">✓（环境提供）</td>
+    <td>Servlet API、Lombok</td>
+  </tr>
+  <tr>
+    <td><code>scope=test</code></td>
+    <td>测试工具不应影响下游项目</td>
+    <td class="no">✗（运行时不需要）</td>
+    <td>JUnit、Mockito</td>
+  </tr>
+  <tr>
+    <td><code>optional=true</code></td>
+    <td>功能可选，不是所有使用者都需要</td>
+    <td class="yes">✓（如果显式声明）</td>
+    <td>可选的缓存/消息队列支持</td>
+  </tr>
+</table>
+
+<h2>实操：分析 Spring Boot Starter 的 Scope 设计</h2>
+
+<p>让我们分析一个真实的 Spring Boot 项目 pom.xml，理解每个依赖为什么选择特定的 scope。</p>
+
+<h3>Step 1：创建项目并查看依赖</h3>
+
+<pre><code>mvn archetype:generate \
+  -DgroupId=com.example \
+  -DartifactId=scope-demo \
+  -DarchetypeArtifactId=maven-archetype-quickstart \
+  -DinteractiveMode=false
+cd scope-demo</code></pre>
+
+<h3>Step 2：添加不同 scope 的依赖</h3>
+
+<pre><code><span class="xml-tag">&lt;dependencies&gt;</span>
+  <span class="xml-comment">&lt;!-- compile（默认）：核心框架，编译运行都需要 --&gt;</span>
+  <span class="xml-tag">&lt;dependency&gt;</span>
+    <span class="xml-tag">&lt;groupId&gt;</span>org.springframework.boot<span class="xml-tag">&lt;/groupId&gt;</span>
+    <span class="xml-tag">&lt;artifactId&gt;</span>spring-boot-starter-web<span class="xml-tag">&lt;/artifactId&gt;</span>
+    <span class="xml-tag">&lt;version&gt;</span>3.2.0<span class="xml-tag">&lt;/version&gt;</span>
+  <span class="xml-tag">&lt;/dependency&gt;</span>
+
+  <span class="xml-comment">&lt;!-- runtime：编译时不引用具体类，运行时才加载 --&gt;</span>
+  <span class="xml-tag">&lt;dependency&gt;</span>
+    <span class="xml-tag">&lt;groupId&gt;</span>com.mysql<span class="xml-tag">&lt;/groupId&gt;</span>
+    <span class="xml-tag">&lt;artifactId&gt;</span>mysql-connector-j<span class="xml-tag">&lt;/artifactId&gt;</span>
+    <span class="xml-tag">&lt;version&gt;</span>8.2.0<span class="xml-tag">&lt;/version&gt;</span>
+    <span class="xml-tag">&lt;scope&gt;</span>runtime<span class="xml-tag">&lt;/scope&gt;</span>
+  <span class="xml-tag">&lt;/dependency&gt;</span>
+
+  <span class="xml-comment">&lt;!-- provided：编译需要注解处理，运行时不需要 --&gt;</span>
+  <span class="xml-tag">&lt;dependency&gt;</span>
+    <span class="xml-tag">&lt;groupId&gt;</span>org.projectlombok<span class="xml-tag">&lt;/groupId&gt;</span>
+    <span class="xml-tag">&lt;artifactId&gt;</span>lombok<span class="xml-tag">&lt;/artifactId&gt;</span>
+    <span class="xml-tag">&lt;version&gt;</span>1.18.30<span class="xml-tag">&lt;/version&gt;</span>
+    <span class="xml-tag">&lt;scope&gt;</span>provided<span class="xml-tag">&lt;/scope&gt;</span>
+  <span class="xml-tag">&lt;/dependency&gt;</span>
+
+  <span class="xml-comment">&lt;!-- test：仅测试时需要 --&gt;</span>
+  <span class="xml-tag">&lt;dependency&gt;</span>
+    <span class="xml-tag">&lt;groupId&gt;</span>org.springframework.boot<span class="xml-tag">&lt;/groupId&gt;</span>
+    <span class="xml-tag">&lt;artifactId&gt;</span>spring-boot-starter-test<span class="xml-tag">&lt;/artifactId&gt;</span>
+    <span class="xml-tag">&lt;version&gt;</span>3.2.0<span class="xml-tag">&lt;/version&gt;</span>
+    <span class="xml-tag">&lt;scope&gt;</span>test<span class="xml-tag">&lt;/scope&gt;</span>
+  <span class="xml-tag">&lt;/dependency&gt;</span>
+<span class="xml-tag">&lt;/dependencies&gt;</span></code></pre>
+
+<h3>Step 3：观察依赖树中的 scope 标记</h3>
+
+<div class="cmd-output"><span class="prompt">$</span> mvn dependency:tree
+
+com.example:scope-demo:jar:1.0-SNAPSHOT
+├── org.springframework.boot:spring-boot-starter-web:jar:3.2.0:<span class="scope-tag scope-compile">compile</span>
+│   ├── org.springframework.boot:spring-boot-starter:jar:3.2.0:<span class="scope-tag scope-compile">compile</span>
+│   │   ├── ...
+│   │   └── org.yaml:snakeyaml:jar:2.2:<span class="scope-tag scope-compile">compile</span>
+│   └── org.springframework:spring-webmvc:jar:6.1.1:<span class="scope-tag scope-compile">compile</span>
+├── com.mysql:mysql-connector-j:jar:8.2.0:<span class="scope-tag scope-runtime">runtime</span>
+├── org.projectlombok:lombok:jar:1.18.30:<span class="scope-tag scope-provided">provided</span>
+└── org.springframework.boot:spring-boot-starter-test:jar:3.2.0:<span class="scope-tag scope-test">test</span>
+    ├── org.springframework.boot:spring-boot-test:jar:3.2.0:<span class="scope-tag scope-test">test</span>
+    └── org.junit.jupiter:junit-jupiter:jar:5.10.1:<span class="scope-tag scope-test">test</span></div>
+
+<p>注意每个依赖末尾的 scope 标记。spring-boot-starter-web 及其传递依赖都是 <span class="scope-tag scope-compile" style="color: #2563eb;">compile</span>，mysql-connector-j 是 <span class="scope-tag scope-runtime" style="color: #059669;">runtime</span>，lombok 是 <span class="scope-tag scope-provided" style="color: #7c3aed;">provided</span>，starter-test 及其传递依赖都是 <span class="scope-tag scope-test" style="color: #d97706;">test</span>。</p>
+
+<h3>Step 4：验证 scope 的实际效果</h3>
+
+<p>测试 compile scope 和 runtime scope 的区别——在 main 代码中尝试 import MySQL 驱动的类：</p>
+
+<div class="cmd-output"><span class="comment"># 在 App.java 中写入：</span>
+import com.mysql.cj.jdbc.Driver;  <span class="comment">← MySQL 驱动的具体类</span>
+
+<span class="prompt">$</span> mvn compile
+
+<span class="comment">[ERROR] /scope-demo/src/main/java/com/example/App.java:[3,25]</span>
+<span class="comment">  package com.mysql.cj.jdbc does not exist</span>
+
+<span class="comment">← 编译失败！因为 mysql-connector-j 是 runtime scope，编译时不可见</span></div>
+
+<p>这就是 runtime scope 的实际效果——编译时你无法引用这个库的任何类。只有把 scope 改成 compile（或去掉 scope 声明），编译才能通过。</p>
+
+<p>再测试 test scope——在 main 代码中 import JUnit：</p>
+
+<div class="cmd-output"><span class="comment"># 在 App.java 中写入：</span>
+import org.junit.jupiter.api.Test;  <span class="comment">← JUnit 的类</span>
+
+<span class="prompt">$</span> mvn compile
+
+<span class="comment">[ERROR] package org.junit.jupiter.api does not exist</span>
+
+<span class="comment">← 编译失败！test scope 的依赖在主代码编译时不可见</span></div>
+
+<p>但在测试代码中就可以正常使用：</p>
+
+<div class="cmd-output"><span class="comment"># 在 AppTest.java 中写入同样的 import：</span>
+import org.junit.jupiter.api.Test;
+
+<span class="prompt">$</span> mvn test-compile  <span class="comment">← 只编译测试代码</span>
+
+<span class="success">[INFO] BUILD SUCCESS</span>
+
+<span class="comment">← 成功！test scope 的依赖在测试编译时可见</span></div>
+
+<h2>Spring Boot Starter 的 Scope 设计哲学</h2>
+
+<p>分析 Spring Boot 官方 starter 的 scope 设计，能帮你理解"为什么这样选"：</p>
+
+<div class="starter-analysis">
+  <div class="starter-row">
+    <div class="starter-dep">spring-boot-starter-web</div>
+    <div class="starter-scope sc-compile">compile</div>
+    <div class="starter-reason">核心框架，编译运行都需要，必须传递</div>
+  </div>
+  <div class="starter-row">
+    <div class="starter-dep">spring-boot-starter-tomcat</div>
+    <div class="starter-scope sc-compile">compile</div>
+    <div class="starter-reason">内嵌 Tomcat，打 jar 时需要。打 war 时改为 provided</div>
+  </div>
+  <div class="starter-row">
+    <div class="starter-dep">spring-boot-starter-test</div>
+    <div class="starter-scope sc-provided">test</div>
+    <div class="starter-reason">测试工具，不应进入生产包，不应传递</div>
+  </div>
+  <div class="starter-row">
+    <div class="starter-dep">spring-boot-devtools</div>
+    <div class="starter-scope sc-runtime">runtime</div>
+    <div class="starter-reason">开发时热部署工具，编译时不需要引用它的类</div>
+  </div>
+  <div class="starter-row">
+    <div class="starter-dep">lombok</div>
+    <div class="starter-scope sc-provided">provided</div>
+    <div class="starter-reason">编译期注解处理器，运行时不需要</div>
+  </div>
+</div>
+
+<div class="callout callout-tip">
+  <div class="callout-title">实用建议</div>
+  <p>对于大部分 Spring Boot 项目，你只需要记住三条规则：</p>
+  <p><strong>默认不写 scope</strong>（即 compile）——适用于绝大多数依赖。</p>
+  <p><strong>test scope</strong>——所有测试框架（JUnit、Mockito、spring-boot-starter-test）。</p>
+  <p><strong>provided scope</strong>——只在打 war 且容器已提供该库时使用（如 Servlet API、Lombok）。</p>
+  <p>runtime scope 在 Spring Boot 项目中不常见，因为大部分依赖你都需要在编译时引用。</p>
+</div>
+
+<h2>交互式测验</h2>
+
+<div class="quiz" id="quiz1">
+  <div class="quiz-title">Q1: 一个依赖声明为 provided scope，它在什么时候可用？</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz1', this, false)">A. 编译和运行时都可用</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz1', this, true)">B. 编译和测试时可用，运行时由环境提供</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz1', this, false)">C. 仅测试时可用</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz1', this, false)">D. 仅运行时可用</div>
+  <div class="quiz-feedback" id="quiz1-feedback"></div>
+</div>
+
+<div class="quiz" id="quiz2">
+  <div class="quiz-title">Q2: 项目 B 有一个 compile scope 的依赖 X，项目 A 依赖 B。X 在 A 中的 scope 是什么？</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz2', this, true)">A. compile</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz2', this, false)">B. runtime</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz2', this, false)">C. provided</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz2', this, false)">D. 不传递</div>
+  <div class="quiz-feedback" id="quiz2-feedback"></div>
+</div>
+
+<div class="quiz" id="quiz3">
+  <div class="quiz-title">Q3: optional=true 和 scope=provided 的共同点是什么？</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz3', this, false)">A. 运行时都不可用</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz3', this, false)">B. 编译时都不可用</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz3', this, true)">C. 都不会传递给下游项目</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz3', this, false)">D. 没有共同点</div>
+  <div class="quiz-feedback" id="quiz3-feedback"></div>
+</div>
+
+<h2>本课小结</h2>
+
+<p>这节课深入了 Maven 依赖作用域的精细控制机制：</p>
+
+<p><strong>六种 scope 各司其职：</strong>compile（默认，全阶段可用）、provided（编译有/运行无）、runtime（编译无/运行有）、test（仅测试）、system（废弃）、import（BOM 专用）。</p>
+
+<p><strong>provided 是前端最熟悉的：</strong>对应 peerDependencies，编译时需要但运行时由环境提供。Servlet API、Lombok 是典型场景。</p>
+
+<p><strong>runtime 是后端特有的精细控制：</strong>源码不直接引用，运行时通过 SPI/反射加载。JDBC 驱动是经典案例。</p>
+
+<p><strong>传递规则简单但重要：</strong>只有 compile 和 runtime 会传递给下游。provided 和 test 不传递。</p>
+
+<p><strong>optional 控制可选性：</strong>标记为 optional 的依赖不传递，适用于"有更好，没有也行"的功能模块。</p>
+
+<h2>课后练习</h2>
+
+<ol>
+  <li>在你的 Spring Boot 项目中运行 <code>mvn dependency:tree</code>，标注每个依赖的 scope，思考为什么选择这个 scope</li>
+  <li>故意把一个 compile scope 的依赖改成 test scope，运行 <code>mvn compile</code>，观察哪些代码报错</li>
+  <li>把 lombok 的 scope 从 provided 改成 compile，运行 <code>mvn package</code>，检查打出的 jar 里是否包含了 lombok 的类（用 <code>jar tf target/xxx.jar | grep lombok</code>）</li>
+  <li>创建一个多模块项目的雏形：项目 A 依赖项目 B，在 B 中分别用 compile 和 provided 声明一个依赖，在 A 中观察传递效果</li>
+</ol>
+
+<div class="followup-reminder">
+  <strong>有疑问？随时提问</strong>
+  比如"runtime scope 和 optional 能不能一起用？""Spring Boot 的 fat jar 是怎么处理不同 scope 的？""scope 对 dependencyManagement 有影响吗？"——这些问题可以在后续讨论，也可以现在问。
+</div>
+
+</div>
+
+<div class="lesson-footer">
+  <span><a href="0005-repository-settings.html">← 上一课</a></span>
+  <span>下一课：<a href="0007-plugin-mechanism.html" class="next-lesson">插件机制 →</a></span>
+  <a href="../GLOSSARY.md">术语表</a>
+</div>
+
+<script>
+function checkAnswer(quizId, el, isCorrect) {
+  const quiz = document.getElementById(quizId);
+  const options = quiz.querySelectorAll('.quiz-option');
+  const feedback = document.getElementById(quizId + '-feedback');
+  if (quiz.dataset.answered) return;
+  quiz.dataset.answered = 'true';
+  options.forEach(opt => { opt.style.cursor = 'default'; opt.style.opacity = '0.6'; });
+  if (isCorrect) {
+    el.classList.add('correct'); el.style.opacity = '1';
+    feedback.textContent = '正确！你已经掌握了 Maven 依赖作用域的核心概念。';
+    feedback.style.background = '#d4edda'; feedback.style.color = '#155724';
+  } else {
+    el.classList.add('wrong'); el.style.opacity = '1';
+    options.forEach(opt => { if (opt.onclick.toString().includes('true')) { opt.classList.add('correct'); opt.style.opacity = '1'; } });
+    feedback.textContent = '不太对。回顾一下对应章节，理解各 scope 在编译/测试/运行阶段的可见性。';
+    feedback.style.background = '#f8d7da'; feedback.style.color = '#721c24';
+  }
+  feedback.classList.add('show');
+}
+</script>
+
+</body>
+</html>

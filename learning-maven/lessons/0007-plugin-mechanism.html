@@ -1,0 +1,625 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>第 7 课 — 插件机制：Maven 的 npm scripts</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    .quiz { background: #f8fafc; border: 2px solid var(--color-accent); border-radius: 10px; padding: 1.5rem; margin: 2em 0; }
+    .quiz-title { font-family: var(--font-sans); font-weight: 700; font-size: 0.95rem; color: var(--color-accent); margin-bottom: 1rem; }
+    .quiz-option { display: block; padding: 0.6rem 1rem; margin: 0.4rem 0; border: 1px solid var(--color-border); border-radius: 6px; cursor: pointer; font-family: var(--font-sans); font-size: 0.9rem; transition: all 0.2s; background: #fff; }
+    .quiz-option:hover { border-color: var(--color-accent); background: var(--color-accent-light); }
+    .quiz-option.correct { border-color: var(--color-success-border); background: var(--color-success); }
+    .quiz-option.wrong { border-color: #dc3545; background: #f8d7da; }
+    .quiz-feedback { font-family: var(--font-sans); font-size: 0.85rem; margin-top: 0.75rem; padding: 0.5rem 0.75rem; border-radius: 4px; display: none; }
+    .quiz-feedback.show { display: block; }
+    .cmd-output { background: #1e1e1e; color: #d4d4d4; border-radius: 6px; padding: 1rem 1.25rem; font-family: var(--font-mono); font-size: 0.82rem; line-height: 1.6; overflow-x: auto; margin: 1em 0; white-space: pre; }
+    .cmd-output .prompt { color: #6a9955; }
+    .cmd-output .highlight { color: #dcdcaa; }
+    .cmd-output .comment { color: #6a9955; }
+    .cmd-output .phase { color: #569cd6; }
+    .cmd-output .plugin { color: #dcdcaa; }
+    .cmd-output .success { color: #4ec9b0; }
+    /* Plugin anatomy */
+    .plugin-anatomy { display: flex; flex-direction: column; gap: 0; margin: 1.5em 0; align-items: center; }
+    .anatomy-layer { width: 100%; max-width: 520px; border: 1px solid var(--color-border); border-radius: 8px; padding: 0.8rem 1.25rem; background: #fff; text-align: center; }
+    .anatomy-layer .al-name { font-family: var(--font-mono); font-weight: 700; font-size: 0.9rem; }
+    .anatomy-layer .al-desc { font-family: var(--font-sans); font-size: 0.8rem; color: var(--color-text-secondary); }
+    .anatomy-layer.lifecycle { border-color: #2563eb; background: #dbeafe; }
+    .anatomy-layer.phase { border-color: #7c3aed; background: #ede9fe; }
+    .anatomy-layer.plugin { border-color: #059669; background: #d1fae5; }
+    .anatomy-layer.goal { border-color: #d97706; background: #fef3c7; }
+    .anatomy-arrow { font-size: 1.2rem; color: var(--color-text-secondary); padding: 0.2rem 0; }
+    /* Plugin cards */
+    .plugin-cards { display: grid; grid-template-columns: 1fr; gap: 1rem; margin: 1.5em 0; }
+    .plugin-card { border: 1px solid var(--color-border); border-radius: 8px; padding: 1.25rem; background: #fff; }
+    .plugin-card .pc-name { font-family: var(--font-mono); font-weight: 700; font-size: 0.9rem; color: var(--color-accent); margin-bottom: 0.3rem; }
+    .plugin-card .pc-desc { font-family: var(--font-sans); font-size: 0.85rem; color: var(--color-text-secondary); line-height: 1.5; margin-bottom: 0.5rem; }
+    .plugin-card .pc-goals { font-family: var(--font-mono); font-size: 0.78rem; color: #6d28d9; }
+    .plugin-card .pc-frontend { font-family: var(--font-sans); font-size: 0.75rem; color: #0369a1; margin-top: 0.3rem; }
+    /* Binding visual */
+    .binding-visual { margin: 1.5em 0; }
+    .binding-row { display: flex; align-items: center; gap: 0.75rem; padding: 0.6rem 0; border-bottom: 1px solid var(--color-border); flex-wrap: wrap; }
+    .binding-row:last-child { border-bottom: none; }
+    .binding-phase { font-family: var(--font-mono); font-weight: 600; font-size: 0.82rem; color: #7c3aed; min-width: 180px; }
+    .binding-arrow { color: var(--color-text-secondary); }
+    .binding-plugin { font-family: var(--font-mono); font-size: 0.78rem; color: #059669; }
+    /* Config comparison */
+    .config-compare { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; margin: 1.5em 0; }
+    .config-col { border: 1px solid var(--color-border); border-radius: 8px; padding: 1.25rem; background: #fff; }
+    .config-col h4 { font-family: var(--font-sans); font-size: 0.9rem; margin: 0 0 0.75rem 0; padding-bottom: 0.5rem; border-bottom: 2px solid; }
+    .config-col.before h4 { color: #dc2626; border-color: #dc2626; }
+    .config-col.after h4 { color: #059669; border-color: #059669; }
+    @media (max-width: 768px) { .config-compare { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+
+<div class="lesson-meta">
+  <span class="lesson-number">Lesson 07</span> &middot; 插件机制：Maven 的 npm scripts &middot; 预计阅读 30 分钟
+</div>
+
+<div class="prose">
+
+<h1>插件机制：Maven 的 npm scripts</h1>
+
+<p>前 6 课建立了 Maven 的基础认知。从这节课开始进入第三部分——插件系统。如果说生命周期定义了"什么时候做什么"，插件就是"真正干活的人"。理解插件机制，你就能定制 Maven 构建过程的每一步。</p>
+
+<div class="analogy-box">
+  <p>前端的 <code>package.json</code> 里的 <code>scripts</code> 定义了一系列命令：<code>"build": "webpack --mode production"</code>。Maven 的插件机制做的是同一件事，但更结构化——不是自由写 shell 命令，而是把"功能单元"（插件）绑定到生命周期的"钩子"（phase）上。</p>
+  <p>npm scripts 是"你写代码定义流水线"，Maven 插件是"流水线已搭好，你选函数挂上去"。</p>
+</div>
+
+<h2>插件的四层架构</h2>
+
+<p>理解插件需要先理解 Maven 的四层抽象：</p>
+
+<div class="plugin-anatomy">
+  <div class="anatomy-layer lifecycle">
+    <div class="al-name">Lifecycle（生命周期）</div>
+    <div class="al-desc">default / clean / site — 三条流水线</div>
+  </div>
+  <div class="anatomy-arrow">↓ 包含</div>
+  <div class="anatomy-layer phase">
+    <div class="al-name">Phase（阶段）</div>
+    <div class="al-desc">compile / test / package ... — 流水线上的工位</div>
+  </div>
+  <div class="anatomy-arrow">↓ 绑定</div>
+  <div class="anatomy-layer plugin">
+    <div class="al-name">Plugin（插件）</div>
+    <div class="al-desc">maven-compiler-plugin / maven-surefire-plugin — 工位上的工人</div>
+  </div>
+  <div class="anatomy-arrow">↓ 执行</div>
+  <div class="anatomy-layer goal">
+    <div class="al-name">Goal（目标）</div>
+    <div class="al-desc">compile / test / jar — 工人的具体动作</div>
+  </div>
+</div>
+
+<p>一个 plugin 可以有多个 goal。比如 <code>maven-compiler-plugin</code> 有两个 goal：<code>compile</code>（编译主代码）和 <code>testCompile</code>（编译测试代码），分别绑定在不同的 phase 上。</p>
+
+<div class="sidenote">
+  <span class="sidenote-label">命令语法</span>
+  <code>mvn plugin:goal</code> 的格式就是"直接调用某个插件的某个 goal"。比如 <code>mvn compiler:compile</code> 等价于直接调用 compiler 插件的 compile goal，跳过生命周期。
+</div>
+
+<h2>核心插件三剑客</h2>
+
+<p>Maven 有数百个插件，但日常开发中最核心的只有三个。掌握它们，你就掌握了 80% 的构建定制需求。</p>
+
+<div class="plugin-cards">
+  <div class="plugin-card">
+    <div class="pc-name">maven-compiler-plugin</div>
+    <div class="pc-desc">编译 Java 源码。控制 Java 版本、编译器参数、注解处理器等。这是你最常配置的插件。</div>
+    <div class="pc-goals">Goals: compile (绑定 compile phase) / testCompile (绑定 test-compile phase)</div>
+    <div class="pc-frontend">≈ tsc / babel — 把源码编译成可执行格式</div>
+  </div>
+  <div class="plugin-card">
+    <div class="pc-name">maven-surefire-plugin</div>
+    <div class="pc-desc">运行单元测试。控制测试范围、并行度、报告格式、跳过策略等。</div>
+    <div class="pc-goals">Goals: test (绑定 test phase)</div>
+    <div class="pc-frontend">≈ jest / vitest — 运行测试套件</div>
+  </div>
+  <div class="plugin-card">
+    <div class="pc-name">maven-jar-plugin</div>
+    <div class="pc-desc">将编译产物打包成 .jar 文件。控制 MANIFEST.MF、入口类、排除文件等。</div>
+    <div class="pc-goals">Goals: jar (绑定 package phase)</div>
+    <div class="pc-frontend">≈ webpack --mode production / npm pack — 打包成可分发格式</div>
+  </div>
+</div>
+
+<h2>插件绑定到 Phase 的机制</h2>
+
+<p>第 4 课讲过，每个 phase 默认绑定了哪些插件。这些默认绑定来自 Super POM。但你可以覆盖或添加自己的绑定。</p>
+
+<p>默认的 jar 打包绑定如下：</p>
+
+<div class="binding-visual">
+  <div class="binding-row">
+    <div class="binding-phase">process-resources</div>
+    <div class="binding-arrow">→</div>
+    <div class="binding-plugin">maven-resources-plugin:resources</div>
+  </div>
+  <div class="binding-row">
+    <div class="binding-phase">compile</div>
+    <div class="binding-arrow">→</div>
+    <div class="binding-plugin">maven-compiler-plugin:compile</div>
+  </div>
+  <div class="binding-row">
+    <div class="binding-phase">test-compile</div>
+    <div class="binding-arrow">→</div>
+    <div class="binding-plugin">maven-compiler-plugin:testCompile</div>
+  </div>
+  <div class="binding-row">
+    <div class="binding-phase">test</div>
+    <div class="binding-arrow">→</div>
+    <div class="binding-plugin">maven-surefire-plugin:test</div>
+  </div>
+  <div class="binding-row">
+    <div class="binding-phase">package</div>
+    <div class="binding-arrow">→</div>
+    <div class="binding-plugin">maven-jar-plugin:jar</div>
+  </div>
+  <div class="binding-row">
+    <div class="binding-phase">install</div>
+    <div class="binding-arrow">→</div>
+    <div class="binding-plugin">maven-install-plugin:install</div>
+  </div>
+</div>
+
+<div class="callout callout-info">
+  <div class="callout-title">绑定的两种模式</div>
+  <p><strong>默认绑定（Default Bindings）：</strong>Super POM 根据 packaging 类型（jar/war/pom）预设。你不需要写任何配置就能编译打包。</p>
+  <p><strong>自定义绑定（Custom Bindings）：</strong>在 pom.xml 的 <code>&lt;plugins&gt;</code> 中显式声明。用于修改默认配置或添加新的插件绑定。</p>
+</div>
+
+<h2>插件配置：configuration 标签</h2>
+
+<p>插件配置写在 pom.xml 的 <code>&lt;build&gt;&lt;plugins&gt;</code> 下。基本结构：</p>
+
+<pre><code><span class="xml-tag">&lt;build&gt;</span>
+  <span class="xml-tag">&lt;plugins&gt;</span>
+    <span class="xml-tag">&lt;plugin&gt;</span>
+      <span class="xml-tag">&lt;groupId&gt;</span>org.apache.maven.plugins<span class="xml-tag">&lt;/groupId&gt;</span>
+      <span class="xml-tag">&lt;artifactId&gt;</span>maven-compiler-plugin<span class="xml-tag">&lt;/artifactId&gt;</span>
+      <span class="xml-tag">&lt;version&gt;</span>3.11.0<span class="xml-tag">&lt;/version&gt;</span>
+      <span class="xml-tag">&lt;configuration&gt;</span>
+        <span class="xml-comment">&lt;!-- 插件特有的配置参数 --&gt;</span>
+      <span class="xml-tag">&lt;/configuration&gt;</span>
+      <span class="xml-tag">&lt;executions&gt;</span>
+        <span class="xml-comment">&lt;!-- 自定义绑定到 phase（可选） --&gt;</span>
+      <span class="xml-tag">&lt;/executions&gt;</span>
+    <span class="xml-tag">&lt;/plugin&gt;</span>
+  <span class="xml-tag">&lt;/plugins&gt;</span>
+<span class="xml-tag">&lt;/build&gt;</span></code></pre>
+
+<p>两个关键区域：<code>&lt;configuration&gt;</code> 控制插件行为，<code>&lt;executions&gt;</code> 控制绑定关系。</p>
+
+<h3>实操一：配置 compiler-plugin 指定 Java 版本</h3>
+
+<p>这是每个 Spring Boot 项目都要做的事。默认情况下 Maven 用 Java 1.5 编译（Super POM 的默认值），你需要覆盖它。</p>
+
+<div class="config-compare">
+  <div class="config-col before">
+    <h4>方式一：通过 properties（推荐）</h4>
+    <pre style="margin: 0; font-size: 0.78rem;"><span class="xml-tag">&lt;properties&gt;</span>
+  <span class="xml-tag">&lt;maven.compiler.source&gt;</span>17<span class="xml-tag">&lt;/maven.compiler.source&gt;</span>
+  <span class="xml-tag">&lt;maven.compiler.target&gt;</span>17<span class="xml-tag">&lt;/maven.compiler.target&gt;</span>
+<span class="xml-tag">&lt;/properties&gt;</span></pre>
+    <p style="font-family: var(--font-sans); font-size: 0.8rem; color: var(--color-text-secondary); margin-top: 0.75rem;">简洁，通过属性间接控制插件。Spring Boot parent 已经帮你设好了。</p>
+  </div>
+  <div class="config-col after">
+    <h4>方式二：直接配置插件</h4>
+    <pre style="margin: 0; font-size: 0.78rem;"><span class="xml-tag">&lt;plugin&gt;</span>
+  <span class="xml-tag">&lt;artifactId&gt;</span>maven-compiler-plugin<span class="xml-tag">&lt;/artifactId&gt;</span>
+  <span class="xml-tag">&lt;version&gt;</span>3.11.0<span class="xml-tag">&lt;/version&gt;</span>
+  <span class="xml-tag">&lt;configuration&gt;</span>
+    <span class="xml-tag">&lt;source&gt;</span>17<span class="xml-tag">&lt;/source&gt;</span>
+    <span class="xml-tag">&lt;target&gt;</span>17<span class="xml-tag">&lt;/target&gt;</span>
+  <span class="xml-tag">&lt;/configuration&gt;</span>
+<span class="xml-tag">&lt;/plugin&gt;</span></pre>
+    <p style="font-family: var(--font-sans); font-size: 0.8rem; color: var(--color-text-secondary); margin-top: 0.75rem;">直接配置插件参数。需要更多编译器选项时用这种方式。</p>
+  </div>
+</div>
+
+<div class="sidenote">
+  <span class="sidenote-label">Java 9+ 新语法</span>
+  Java 9 开始可以用 <code>&lt;release&gt;</code> 替代 <code>source</code> + <code>target</code>，它同时控制了 API 级别和字节码版本：<code>&lt;release&gt;17&lt;/release&gt;</code>。更简洁，推荐新项目使用。
+</div>
+
+<p>更完整的 compiler-plugin 配置示例：</p>
+
+<pre><code><span class="xml-tag">&lt;plugin&gt;</span>
+  <span class="xml-tag">&lt;groupId&gt;</span>org.apache.maven.plugins<span class="xml-tag">&lt;/groupId&gt;</span>
+  <span class="xml-tag">&lt;artifactId&gt;</span>maven-compiler-plugin<span class="xml-tag">&lt;/artifactId&gt;</span>
+  <span class="xml-tag">&lt;version&gt;</span>3.11.0<span class="xml-tag">&lt;/version&gt;</span>
+  <span class="xml-tag">&lt;configuration&gt;</span>
+    <span class="xml-tag">&lt;release&gt;</span>17<span class="xml-tag">&lt;/release&gt;</span>
+    <span class="xml-comment">&lt;!-- 编译时显示警告信息 --&gt;</span>
+    <span class="xml-tag">&lt;compilerArgs&gt;</span>
+      <span class="xml-tag">&lt;arg&gt;</span>-Xlint:unchecked<span class="xml-tag">&lt;/arg&gt;</span>
+      <span class="xml-tag">&lt;arg&gt;</span>-Xlint:deprecation<span class="xml-tag">&lt;/arg&gt;</span>
+    <span class="xml-tag">&lt;/compilerArgs&gt;</span>
+    <span class="xml-comment">&lt;!-- 启用注解处理器（如 Lombok） --&gt;</span>
+    <span class="xml-tag">&lt;annotationProcessorPaths&gt;</span>
+      <span class="xml-tag">&lt;path&gt;</span>
+        <span class="xml-tag">&lt;groupId&gt;</span>org.projectlombok<span class="xml-tag">&lt;/groupId&gt;</span>
+        <span class="xml-tag">&lt;artifactId&gt;</span>lombok<span class="xml-tag">&lt;/artifactId&gt;</span>
+        <span class="xml-tag">&lt;version&gt;</span>1.18.30<span class="xml-tag">&lt;/version&gt;</span>
+      <span class="xml-tag">&lt;/path&gt;</span>
+    <span class="xml-tag">&lt;/annotationProcessorPaths&gt;</span>
+  <span class="xml-tag">&lt;/configuration&gt;</span>
+<span class="xml-tag">&lt;/plugin&gt;</span></code></pre>
+
+<h3>实操二：配置 surefire-plugin 控制测试行为</h3>
+
+<p>surefire 插件负责运行测试。常见配置需求：</p>
+
+<pre><code><span class="xml-tag">&lt;plugin&gt;</span>
+  <span class="xml-tag">&lt;groupId&gt;</span>org.apache.maven.plugins<span class="xml-tag">&lt;/groupId&gt;</span>
+  <span class="xml-tag">&lt;artifactId&gt;</span>maven-surefire-plugin<span class="xml-tag">&lt;/artifactId&gt;</span>
+  <span class="xml-tag">&lt;version&gt;</span>3.1.2<span class="xml-tag">&lt;/version&gt;</span>
+  <span class="xml-tag">&lt;configuration&gt;</span>
+    <span class="xml-comment">&lt;!-- 跳过特定测试类 --&gt;</span>
+    <span class="xml-tag">&lt;excludes&gt;</span>
+      <span class="xml-tag">&lt;exclude&gt;</span>**/*IntegrationTest.java<span class="xml-tag">&lt;/exclude&gt;</span>
+      <span class="xml-tag">&lt;exclude&gt;</span>**/*SlowTest.java<span class="xml-tag">&lt;/exclude&gt;</span>
+    <span class="xml-tag">&lt;/excludes&gt;</span>
+
+    <span class="xml-comment">&lt;!-- 只运行特定测试 --&gt;</span>
+    <span class="xml-comment">&lt;!--
+    &lt;includes&gt;
+      &lt;include&gt;**/*Test.java&lt;/include&gt;
+    &lt;/includes&gt;
+    --&gt;</span>
+
+    <span class="xml-comment">&lt;!-- 测试失败不中断构建（CI 场景） --&gt;</span>
+    <span class="xml-tag">&lt;testFailureIgnore&gt;</span>false<span class="xml-tag">&lt;/testFailureIgnore&gt;</span>
+
+    <span class="xml-comment">&lt;!-- 并行执行测试 --&gt;</span>
+    <span class="xml-tag">&lt;parallel&gt;</span>methods<span class="xml-tag">&lt;/parallel&gt;</span>
+    <span class="xml-tag">&lt;threadCount&gt;</span>4<span class="xml-tag">&lt;/threadCount&gt;</span>
+  <span class="xml-tag">&lt;/configuration&gt;</span>
+<span class="xml-tag">&lt;/plugin&gt;</span></code></pre>
+
+<div class="callout callout-tip">
+  <div class="callout-title">命令行 vs 配置</div>
+  <p>很多 surefire 配置可以通过命令行参数临时覆盖，不需要改 pom.xml：</p>
+  <p><code>mvn test -Dtest=UserServiceTest</code> — 只运行一个测试类</p>
+  <p><code>mvn test -Dtest="!SlowTest"</code> — 排除特定测试</p>
+  <p><code>mvn test -DfailIfNoTests=false</code> — 没有测试也不报错</p>
+  <p>前端类比：类似 <code>jest --testPathPattern=UserService --testPathIgnorePatterns=slow</code></p>
+</div>
+
+<h3>实操三：配置 jar-plugin 定制打包</h3>
+
+<p>jar 插件控制最终产物的内容：</p>
+
+<pre><code><span class="xml-tag">&lt;plugin&gt;</span>
+  <span class="xml-tag">&lt;groupId&gt;</span>org.apache.maven.plugins<span class="xml-tag">&lt;/groupId&gt;</span>
+  <span class="xml-tag">&lt;artifactId&gt;</span>maven-jar-plugin<span class="xml-tag">&lt;/artifactId&gt;</span>
+  <span class="xml-tag">&lt;version&gt;</span>3.3.0<span class="xml-tag">&lt;/version&gt;</span>
+  <span class="xml-tag">&lt;configuration&gt;</span>
+    <span class="xml-comment">&lt;!-- 指定主类（可执行 jar） --&gt;</span>
+    <span class="xml-tag">&lt;archive&gt;</span>
+      <span class="xml-tag">&lt;manifest&gt;</span>
+        <span class="xml-tag">&lt;mainClass&gt;</span>com.example.App<span class="xml-tag">&lt;/mainClass&gt;</span>
+      <span class="xml-tag">&lt;/manifest&gt;</span>
+    <span class="xml-tag">&lt;/archive&gt;</span>
+    <span class="xml-comment">&lt;!-- 排除某些文件不打入 jar --&gt;</span>
+    <span class="xml-tag">&lt;excludes&gt;</span>
+      <span class="xml-tag">&lt;exclude&gt;</span>**/logback-test.xml<span class="xml-tag">&lt;/exclude&gt;</span>
+    <span class="xml-tag">&lt;/excludes&gt;</span>
+  <span class="xml-tag">&lt;/configuration&gt;</span>
+<span class="xml-tag">&lt;/plugin&gt;</span></code></pre>
+
+<div class="sidenote">
+  <span class="sidenote-label">Spring Boot 的特殊性</span>
+  Spring Boot 不用 maven-jar-plugin 打最终产物，而是用 <code>spring-boot-maven-plugin</code> 的 <code>repackage</code> goal 生成 fat jar（包含所有依赖的 jar）。下节课会详细讲。
+</div>
+
+<h2>自定义绑定：executions</h2>
+
+<p>默认绑定来自 Super POM，但你可以用 <code>&lt;executions&gt;</code> 添加新的绑定或覆盖默认行为。</p>
+
+<pre><code><span class="xml-tag">&lt;plugin&gt;</span>
+  <span class="xml-tag">&lt;groupId&gt;</span>org.apache.maven.plugins<span class="xml-tag">&lt;/groupId&gt;</span>
+  <span class="xml-tag">&lt;artifactId&gt;</span>maven-antrun-plugin<span class="xml-tag">&lt;/artifactId&gt;</span>
+  <span class="xml-tag">&lt;version&gt;</span>3.1.0<span class="xml-tag">&lt;/version&gt;</span>
+  <span class="xml-tag">&lt;executions&gt;</span>
+    <span class="xml-tag">&lt;execution&gt;</span>
+      <span class="xml-comment">&lt;!-- 自定义执行 ID --&gt;</span>
+      <span class="xml-tag">&lt;id&gt;</span>print-build-info<span class="xml-tag">&lt;/id&gt;</span>
+      <span class="xml-comment">&lt;!-- 绑定到哪个 phase --&gt;</span>
+      <span class="xml-tag">&lt;phase&gt;</span>compile<span class="xml-tag">&lt;/phase&gt;</span>
+      <span class="xml-comment">&lt;!-- 调用插件的哪个 goal --&gt;</span>
+      <span class="xml-tag">&lt;goals&gt;</span>
+        <span class="xml-tag">&lt;goal&gt;</span>run<span class="xml-tag">&lt;/goal&gt;</span>
+      <span class="xml-tag">&lt;/goals&gt;</span>
+      <span class="xml-comment">&lt;!-- 这个 goal 的配置 --&gt;</span>
+      <span class="xml-tag">&lt;configuration&gt;</span>
+        <span class="xml-tag">&lt;target&gt;</span>
+          <span class="xml-tag">&lt;echo&gt;</span>Building at ${maven.build.timestamp}<span class="xml-tag">&lt;/echo&gt;</span>
+        <span class="xml-tag">&lt;/target&gt;</span>
+      <span class="xml-tag">&lt;/configuration&gt;</span>
+    <span class="xml-tag">&lt;/execution&gt;</span>
+  <span class="xml-tag">&lt;/executions&gt;</span>
+<span class="xml-tag">&lt;/plugin&gt;</span></code></pre>
+
+<div class="analogy-box">
+  <p>前端类比：<code>&lt;executions&gt;</code> 类似于 husky 的 Git hooks 配置——把一个脚本绑定到特定的生命周期事件上。</p>
+  <p>husky：<code>"pre-commit": "lint-staged"</code> — 在 pre-commit 时执行 lint-staged</p>
+  <p>Maven：<code>&lt;phase&gt;compile&lt;/phase&gt;&lt;goal&gt;run&lt;/goal&gt;</code> — 在 compile 时执行 antrun 的 run goal</p>
+</div>
+
+<h3>覆盖默认绑定</h3>
+
+<p>如果你想让某个插件<strong>不</strong>在默认 phase 执行，用 <code>&lt;phase&gt;none&lt;/phase&gt;</code>：</p>
+
+<pre><code><span class="xml-tag">&lt;plugin&gt;</span>
+  <span class="xml-tag">&lt;artifactId&gt;</span>maven-surefire-plugin<span class="xml-tag">&lt;/artifactId&gt;</span>
+  <span class="xml-tag">&lt;executions&gt;</span>
+    <span class="xml-tag">&lt;execution&gt;</span>
+      <span class="xml-tag">&lt;id&gt;</span>default-test<span class="xml-tag">&lt;/id&gt;</span>
+      <span class="xml-tag">&lt;phase&gt;</span>none<span class="xml-tag">&lt;/phase&gt;</span>  <span class="xml-comment">&lt;!-- 取消 test phase 的绑定 --&gt;</span>
+    <span class="xml-tag">&lt;/execution&gt;</span>
+  <span class="xml-tag">&lt;/executions&gt;</span>
+<span class="xml-tag">&lt;/plugin&gt;</span></code></pre>
+
+<p>这比 <code>-DskipTests</code> 更彻底——直接从生命周期中移除了测试执行。但一般不推荐这样做，用 <code>-DskipTests</code> 更灵活。</p>
+
+<h2>pluginManagement vs plugins</h2>
+
+<p>这个区别和 <code>dependencyManagement</code> vs <code>dependencies</code> 完全一致：</p>
+
+<table>
+  <tr><th>标签</th><th>作用</th><th>是否实际执行</th><th>前端类比</th></tr>
+  <tr>
+    <td><code>&lt;plugins&gt;</code></td>
+    <td>声明并激活插件</td>
+    <td class="yes">✓ 立即生效</td>
+    <td><code>dependencies</code> — 实际安装包</td>
+  </tr>
+  <tr>
+    <td><code>&lt;pluginManagement&gt;</code></td>
+    <td>声明插件配置，但不激活</td>
+    <td class="no">✗ 只是预设</td>
+    <td><code>dependencyManagement</code> — 只控制版本</td>
+  </tr>
+</table>
+
+<p><code>pluginManagement</code> 的典型用法是在父 POM 中统一管理插件版本和配置，子模块继承后自动生效：</p>
+
+<pre><code><span class="xml-comment">&lt;!-- 父 POM --&gt;</span>
+<span class="xml-tag">&lt;build&gt;</span>
+  <span class="xml-tag">&lt;pluginManagement&gt;</span>
+    <span class="xml-tag">&lt;plugins&gt;</span>
+      <span class="xml-tag">&lt;plugin&gt;</span>
+        <span class="xml-tag">&lt;artifactId&gt;</span>maven-compiler-plugin<span class="xml-tag">&lt;/artifactId&gt;</span>
+        <span class="xml-tag">&lt;version&gt;</span>3.11.0<span class="xml-tag">&lt;/version&gt;</span>
+        <span class="xml-tag">&lt;configuration&gt;</span>
+          <span class="xml-tag">&lt;release&gt;</span>17<span class="xml-tag">&lt;/release&gt;</span>
+        <span class="xml-tag">&lt;/configuration&gt;</span>
+      <span class="xml-tag">&lt;/plugin&gt;</span>
+    <span class="xml-tag">&lt;/plugins&gt;</span>
+  <span class="xml-tag">&lt;/pluginManagement&gt;</span>
+<span class="xml-tag">&lt;/build&gt;</span>
+
+<span class="xml-comment">&lt;!-- 子模块不需要重复声明，自动继承版本和配置 --&gt;</span></code></pre>
+
+<div class="callout callout-info">
+  <div class="callout-title">Spring Boot parent 已经帮你做了</div>
+  <p>当你继承 <code>spring-boot-starter-parent</code> 时，它的 <code>pluginManagement</code> 已经锁定了 compiler-plugin、surefire-plugin、jar-plugin 等核心插件的版本和默认配置。这就是为什么你的 Spring Boot 项目不需要显式声明这些插件——parent 已经管好了。</p>
+</div>
+
+<h2>实操：完整配置演练</h2>
+
+<h3>Step 1：创建项目</h3>
+
+<pre><code>mvn archetype:generate \
+  -DgroupId=com.example \
+  -DartifactId=plugin-demo \
+  -DarchetypeArtifactId=maven-archetype-quickstart \
+  -DinteractiveMode=false
+cd plugin-demo</code></pre>
+
+<h3>Step 2：配置 compiler-plugin</h3>
+
+<p>编辑 pom.xml，添加 Java 版本配置：</p>
+
+<pre><code><span class="xml-tag">&lt;properties&gt;</span>
+  <span class="xml-tag">&lt;maven.compiler.source&gt;</span>17<span class="xml-tag">&lt;/maven.compiler.source&gt;</span>
+  <span class="xml-tag">&lt;maven.compiler.target&gt;</span>17<span class="xml-tag">&lt;/maven.compiler.target&gt;</span>
+  <span class="xml-tag">&lt;project.build.sourceEncoding&gt;</span>UTF-8<span class="xml-tag">&lt;/project.build.sourceEncoding&gt;</span>
+<span class="xml-tag">&lt;/properties&gt;</span></code></pre>
+
+<h3>Step 3：配置 surefire-plugin 排除特定测试</h3>
+
+<p>先创建两个测试文件：</p>
+
+<pre><code><span class="comment">// src/test/java/com/example/AppTest.java</span>
+package com.example;
+import org.junit.jupiter.api.Test;
+public class AppTest {
+    @Test void shouldAnswer() { assert true; }
+}
+
+<span class="comment">// src/test/java/com/example/SlowTest.java</span>
+package com.example;
+import org.junit.jupiter.api.Test;
+public class SlowTest {
+    @Test void slowTest() { Thread.sleep(5000); }
+}</code></pre>
+
+<p>在 pom.xml 中配置 surefire 排除 SlowTest：</p>
+
+<pre><code><span class="xml-tag">&lt;build&gt;</span>
+  <span class="xml-tag">&lt;plugins&gt;</span>
+    <span class="xml-tag">&lt;plugin&gt;</span>
+      <span class="xml-tag">&lt;artifactId&gt;</span>maven-surefire-plugin<span class="xml-tag">&lt;/artifactId&gt;</span>
+      <span class="xml-tag">&lt;version&gt;</span>3.1.2<span class="xml-tag">&lt;/version&gt;</span>
+      <span class="xml-tag">&lt;configuration&gt;</span>
+        <span class="xml-tag">&lt;excludes&gt;</span>
+          <span class="xml-tag">&lt;exclude&gt;</span>**/SlowTest.java<span class="xml-tag">&lt;/exclude&gt;</span>
+        <span class="xml-tag">&lt;/excludes&gt;</span>
+      <span class="xml-tag">&lt;/configuration&gt;</span>
+    <span class="xml-tag">&lt;/plugin&gt;</span>
+  <span class="xml-tag">&lt;/plugins&gt;</span>
+<span class="xml-tag">&lt;/build&gt;</span></code></pre>
+
+<h3>Step 4：运行测试，观察效果</h3>
+
+<div class="cmd-output"><span class="prompt">$</span> mvn test
+
+<span class="phase">[INFO]</span> --- <span class="plugin">maven-surefire-plugin:3.1.2:test</span> ---
+<span class="phase">[INFO]</span> Running com.example.AppTest
+<span class="phase">[INFO]</span> Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+<span class="phase">[INFO]</span>
+<span class="comment">&lt;!-- 注意：SlowTest 没有被运行 --&gt;</span>
+<span class="phase">[INFO]</span> <span class="success">BUILD SUCCESS</span></div>
+
+<p>SlowTest 被排除了。如果去掉 excludes 配置，两个测试都会运行，构建时间会增加 5 秒。</p>
+
+<h3>Step 5：查看 effective POM 中的插件配置</h3>
+
+<div class="cmd-output"><span class="prompt">$</span> mvn help:effective-pom | grep -A 20 "maven-compiler-plugin"
+
+<span class="comment">&lt;!-- 你会看到 Super POM + 你的配置合并后的完整结果 --&gt;</span>
+<span class="comment">&lt;!-- 包括默认的 source/target、你配置的 17、以及各种默认参数 --&gt;</span></div>
+
+<p>这是排查"为什么我的配置没生效"的利器——看 effective-pom 就知道最终合并后的配置是什么。</p>
+
+<h2>常用插件速查表</h2>
+
+<p>除了三剑客，这些插件也经常出现：</p>
+
+<table>
+  <tr><th>插件</th><th>作用</th><th>绑定 phase</th><th>前端类比</th></tr>
+  <tr>
+    <td><code>maven-resources-plugin</code></td>
+    <td>复制资源文件</td>
+    <td>process-resources</td>
+    <td>copy-webpack-plugin</td>
+  </tr>
+  <tr>
+    <td><code>maven-clean-plugin</code></td>
+    <td>删除 target/</td>
+    <td>clean</td>
+    <td>rm -rf dist/</td>
+  </tr>
+  <tr>
+    <td><code>maven-install-plugin</code></td>
+    <td>安装到本地仓库</td>
+    <td>install</td>
+    <td>npm link</td>
+  </tr>
+  <tr>
+    <td><code>maven-deploy-plugin</code></td>
+    <td>发布到远程仓库</td>
+    <td>deploy</td>
+    <td>npm publish</td>
+  </tr>
+  <tr>
+    <td><code>maven-site-plugin</code></td>
+    <td>生成项目文档站点</td>
+    <td>site</td>
+    <td>typedoc / vitepress</td>
+  </tr>
+  <tr>
+    <td><code>maven-enforcer-plugin</code></td>
+    <td>强制环境约束（JDK 版本等）</td>
+    <td>validate</td>
+    <td>engines 字段</td>
+  </tr>
+</table>
+
+<h2>交互式测验</h2>
+
+<div class="quiz" id="quiz1">
+  <div class="quiz-title">Q1: Maven 插件的 goal 和 phase 的关系是什么？</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz1', this, false)">A. 一个 goal 只能绑定到一个 phase</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz1', this, true)">B. 一个 phase 可以绑定多个 goal，一个 plugin 也可以有多个 goal</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz1', this, false)">C. goal 和 phase 是一一对应的</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz1', this, false)">D. goal 是 phase 的子集</div>
+  <div class="quiz-feedback" id="quiz1-feedback"></div>
+</div>
+
+<div class="quiz" id="quiz2">
+  <div class="quiz-title">Q2: pluginManagement 和 plugins 的区别是什么？</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz2', this, false)">A. 没有区别，只是命名风格不同</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz2', this, true)">B. pluginManagement 只预设配置不激活，plugins 声明并立即激活</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz2', this, false)">C. pluginManagement 用于测试插件，plugins 用于生产插件</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz2', this, false)">D. pluginManagement 只能在 parent POM 中使用</div>
+  <div class="quiz-feedback" id="quiz2-feedback"></div>
+</div>
+
+<div class="quiz" id="quiz3">
+  <div class="quiz-title">Q3: 想让某个插件不在默认 phase 执行，应该怎么做？</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz3', this, false)">A. 删除 Super POM 中的默认绑定</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz3', this, false)">B. 在 configuration 中设置 enabled=false</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz3', this, true)">C. 在 executions 中将对应 execution 的 phase 设为 none</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz3', this, false)">D. 在命令行加 -Dskip.plugin=true</div>
+  <div class="quiz-feedback" id="quiz3-feedback"></div>
+</div>
+
+<h2>本课小结</h2>
+
+<p>这节课解构了 Maven 插件系统的核心机制：</p>
+
+<p><strong>四层架构：</strong>Lifecycle → Phase → Plugin → Goal。Lifecycle 是流水线，Phase 是工位，Plugin 是工人，Goal 是工人的具体动作。</p>
+
+<p><strong>三剑客：</strong>compiler-plugin（编译）、surefire-plugin（测试）、jar-plugin（打包）。掌握这三个就能应对日常 80% 的构建定制。</p>
+
+<p><strong>配置方式：</strong>properties 间接控制（简洁）vs configuration 直接配置（灵活）。Spring Boot parent 已经帮你设好了大部分默认值。</p>
+
+<p><strong>自定义绑定：</strong>executions 让你把任意插件的任意 goal 绑定到任意 phase。phase=none 可以取消默认绑定。</p>
+
+<p><strong>pluginManagement：</strong>和 dependencyManagement 同理——只预设不激活，用于父 POM 统一管理。</p>
+
+<h2>课后练习</h2>
+
+<ol>
+  <li>在你的 Spring Boot 项目中运行 <code>mvn help:effective-pom</code>，搜索所有 <code>&lt;plugin&gt;</code> 标签，数一数总共有多少个插件被激活</li>
+  <li>修改 compiler-plugin 配置，添加 <code>&lt;compilerArgs&gt;&lt;arg&gt;-Xlint:all&lt;/arg&gt;&lt;/compilerArgs&gt;</code>，重新编译，观察是否出现更多警告信息</li>
+  <li>配置 surefire-plugin 的 <code>&lt;parallel&gt;methods&lt;/parallel&gt;</code>，对比并行和串行执行测试的时间差异</li>
+  <li>用 <code>&lt;execution&gt;&lt;phase&gt;none&lt;/phase&gt;&lt;/execution&gt;</code> 禁用 maven-surefire-plugin，运行 <code>mvn test</code>，确认测试确实没有执行</li>
+</ol>
+
+<div class="followup-reminder">
+  <strong>有疑问？随时提问</strong>
+  比如"怎么开发自定义 Maven 插件？""spring-boot-maven-plugin 的 repackage 是怎么工作的？""Maven 插件的执行顺序怎么控制？"——下节课会讲更多实战插件，也可以现在问。
+</div>
+
+</div>
+
+<div class="lesson-footer">
+  <span><a href="0006-dependency-scopes.html">← 上一课</a></span>
+  <span>下一课：<a href="0008-common-plugins.html" class="next-lesson">常用插件实战 →</a></span>
+  <a href="../GLOSSARY.md">术语表</a>
+</div>
+
+<script>
+function checkAnswer(quizId, el, isCorrect) {
+  const quiz = document.getElementById(quizId);
+  const options = quiz.querySelectorAll('.quiz-option');
+  const feedback = document.getElementById(quizId + '-feedback');
+  if (quiz.dataset.answered) return;
+  quiz.dataset.answered = 'true';
+  options.forEach(opt => { opt.style.cursor = 'default'; opt.style.opacity = '0.6'; });
+  if (isCorrect) {
+    el.classList.add('correct'); el.style.opacity = '1';
+    feedback.textContent = '正确！你已经理解了 Maven 插件系统的核心机制。';
+    feedback.style.background = '#d4edda'; feedback.style.color = '#155724';
+  } else {
+    el.classList.add('wrong'); el.style.opacity = '1';
+    options.forEach(opt => { if (opt.onclick.toString().includes('true')) { opt.classList.add('correct'); opt.style.opacity = '1'; } });
+    feedback.textContent = '不太对。回顾一下对应章节，理解 plugin/phase/goal 的层级关系。';
+    feedback.style.background = '#f8d7da'; feedback.style.color = '#721c24';
+  }
+  feedback.classList.add('show');
+}
+</script>
+
+</body>
+</html>

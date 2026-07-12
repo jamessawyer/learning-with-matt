@@ -1,0 +1,522 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>第 3 课 — 依赖管理：像 pnpm 一样思考</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    .quiz { background: #f8fafc; border: 2px solid var(--color-accent); border-radius: 10px; padding: 1.5rem; margin: 2em 0; }
+    .quiz-title { font-family: var(--font-sans); font-weight: 700; font-size: 0.95rem; color: var(--color-accent); margin-bottom: 1rem; }
+    .quiz-option { display: block; padding: 0.6rem 1rem; margin: 0.4rem 0; border: 1px solid var(--color-border); border-radius: 6px; cursor: pointer; font-family: var(--font-sans); font-size: 0.9rem; transition: all 0.2s; background: #fff; }
+    .quiz-option:hover { border-color: var(--color-accent); background: var(--color-accent-light); }
+    .quiz-option.correct { border-color: var(--color-success-border); background: var(--color-success); }
+    .quiz-option.wrong { border-color: #dc3545; background: #f8d7da; }
+    .quiz-feedback { font-family: var(--font-sans); font-size: 0.85rem; margin-top: 0.75rem; padding: 0.5rem 0.75rem; border-radius: 4px; display: none; }
+    .quiz-feedback.show { display: block; }
+    .cmd-output { background: #1e1e1e; color: #d4d4d4; border-radius: 6px; padding: 1rem 1.25rem; font-family: var(--font-mono); font-size: 0.82rem; line-height: 1.6; overflow-x: auto; margin: 1em 0; white-space: pre; }
+    .cmd-output .prompt { color: #6a9955; }
+    .cmd-output .highlight { color: #dcdcaa; }
+    .cmd-output .comment { color: #6a9955; }
+    .cmd-output .conflict { color: #f48771; }
+    .compare-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; margin: 1.5em 0; }
+    .compare-col { border: 1px solid var(--color-border); border-radius: 8px; padding: 1.25rem; background: #fff; }
+    .compare-col h4 { font-family: var(--font-sans); font-size: 0.9rem; margin: 0 0 0.75rem 0; padding-bottom: 0.5rem; border-bottom: 2px solid; }
+    .compare-col.frontend h4 { color: #7c3aed; border-color: #7c3aed; }
+    .compare-col.backend h4 { color: var(--color-accent); border-color: var(--color-accent); }
+    @media (max-width: 768px) { .compare-grid { grid-template-columns: 1fr; } }
+    /* Flow diagram */
+    .flow { display: flex; align-items: center; gap: 0; margin: 1.5em 0; flex-wrap: wrap; justify-content: center; }
+    .flow-step { font-family: var(--font-sans); font-size: 0.85rem; padding: 0.6rem 1rem; border-radius: 6px; border: 1px solid var(--color-border); background: #fff; text-align: center; min-width: 120px; }
+    .flow-step.active { border-color: var(--color-accent); background: var(--color-accent-light); font-weight: 600; }
+    .flow-arrow { font-size: 1.2rem; color: var(--color-text-secondary); padding: 0 0.3rem; }
+    /* Dependency tree visual */
+    .dep-tree { font-family: var(--font-mono); font-size: 0.82rem; line-height: 1.8; white-space: pre; background: var(--color-code-bg); border: 1px solid var(--color-code-border); border-radius: 6px; padding: 1.25rem 1.5rem; margin: 1em 0; overflow-x: auto; }
+    .dep-tree .omitted { color: #999; font-style: italic; }
+    .dep-tree .conflict { color: #dc3545; font-weight: 600; }
+    .dep-tree .resolved { color: #059669; }
+    /* Scope comparison cards */
+    .scope-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; margin: 1.5em 0; }
+    .scope-card { border: 1px solid var(--color-border); border-radius: 8px; padding: 1rem; background: #fff; }
+    .scope-card .scope-name { font-family: var(--font-mono); font-weight: 700; font-size: 0.85rem; color: var(--color-accent); margin-bottom: 0.3rem; }
+    .scope-card .scope-desc { font-family: var(--font-sans); font-size: 0.8rem; color: var(--color-text-secondary); }
+    .scope-card .scope-avail { font-family: var(--font-sans); font-size: 0.75rem; margin-top: 0.5rem; padding: 0.2rem 0.5rem; border-radius: 3px; display: inline-block; }
+    .scope-card .scope-avail.yes { background: #d4edda; color: #155724; }
+    .scope-card .scope-avail.no { background: #f8d7da; color: #721c24; }
+    @media (max-width: 768px) { .scope-cards { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+
+<div class="lesson-meta">
+  <span class="lesson-number">Lesson 03</span> &middot; 依赖管理：像 pnpm 一样思考 &middot; 预计阅读 30 分钟
+</div>
+
+<div class="prose">
+
+<h1>依赖管理：像 pnpm 一样思考</h1>
+
+<p>上节课我们拆解了 pom.xml 的结构。这节课深入 Maven 最核心的能力——依赖管理。作为前端工程师，你已经习惯了 <code>npm install</code> 一键装包的便利。但 Java 的依赖管理比前端复杂得多，因为 Java 没有 ESM/CJS 的清晰边界，也没有 <code>node_modules</code> 的物理隔离。理解 Maven 的依赖解析机制，是你在 Java 世界不踩坑的关键。</p>
+
+<div class="analogy-box">
+  <p>前端的依赖管理是"文件系统隔离"——每个项目的 <code>node_modules/</code> 是独立的，天然避免了版本冲突。Maven 的依赖管理是"全局共享 + 智能仲裁"——所有项目共用 <code>~/.m2/repository/</code>，靠算法解决冲突。</p>
+  <p>如果你用过 pnpm 的全局 store + 硬链接机制，Maven 的思路你会很熟悉。</p>
+</div>
+
+<h2>Maven 坐标（GAV）详解</h2>
+
+<p>上两课提到过 GAV，这里系统展开。Maven 用三个维度定位任何一个"包"：</p>
+
+<table>
+  <tr><th>坐标</th><th>含义</th><th>前端类比</th><th>示例</th></tr>
+  <tr>
+    <td><code>groupId</code></td>
+    <td>组织/项目标识</td>
+    <td>npm scope</td>
+    <td><code>org.springframework.boot</code></td>
+  </tr>
+  <tr>
+    <td><code>artifactId</code></td>
+    <td>模块/库名称</td>
+    <td>包名</td>
+    <td><code>spring-boot-starter-web</code></td>
+  </tr>
+  <tr>
+    <td><code>version</code></td>
+    <td>版本号</td>
+    <td>semver</td>
+    <td><code>3.2.0</code></td>
+  </tr>
+</table>
+
+<p>但 Maven 坐标不止这三个字段。完整的坐标还可以包含：</p>
+
+<pre><code><span class="xml-comment">&lt;!-- 完整坐标的 5 个维度 --&gt;</span>
+groupId:    org.example         <span class="comment">← 谁发布的（组织）</span>
+artifactId: my-library          <span class="comment">← 叫什么（模块名）</span>
+version:    1.0.0               <span class="comment">← 哪个版本</span>
+packaging:  jar                 <span class="comment">← 什么格式（jar/war/pom/ear）</span>
+classifier: sources             <span class="comment">← 附加分类（可选）</span></code></pre>
+
+<p><strong>classifier</strong> 是前端没有的概念。同一个 artifact 可以有多个 classifier 变体：</p>
+
+<table>
+  <tr><th>classifier</th><th>内容</th><th>用途</th></tr>
+  <tr><td>（无）</td><td>编译后的字节码</td><td>正常运行依赖</td></tr>
+  <tr><td>sources</td><td>源码</td><td>IDE 跳转查看源码</td></tr>
+  <tr><td>javadoc</td><td>API 文档</td><td>IDE 悬浮提示</td></tr>
+  <tr><td>tests</td><td>测试类</td><td>其他项目复用测试工具</td></tr>
+  <tr><td>linux-x86_64</td><td>平台特定实现</td><td>Netty 等原生库</td></tr>
+</table>
+
+<div class="sidenote">
+  <span class="sidenote-label">前端类比</span>
+  classifier 类似于 npm 包的 <code>optionalDependencies</code> 中按平台区分的变体，比如 <code>@esbuild/darwin-arm64</code>。Maven 把这些变体统一用 classifier 管理。
+</div>
+
+<h2>依赖解析流程：从本地到远程</h2>
+
+<p>当你在 pom.xml 里写了一个 <code>&lt;dependency&gt;</code>，Maven 怎么找到它？这个过程和 npm 类似，但多了一层本地缓存：</p>
+
+<div class="flow">
+  <div class="flow-step active">pom.xml<br><small>声明依赖</small></div>
+  <div class="flow-arrow">→</div>
+  <div class="flow-step">~/.m2/repository/<br><small>本地仓库</small></div>
+  <div class="flow-arrow">→</div>
+  <div class="flow-step">远程仓库<br><small>（公司私服/镜像）</small></div>
+  <div class="flow-arrow">→</div>
+  <div class="flow-step">Maven Central<br><small>中央仓库</small></div>
+</div>
+
+<p>具体流程：</p>
+
+<ol>
+  <li><strong>查本地仓库</strong>：在 <code>~/.m2/repository/</code> 中按 GAV 路径查找。路径规则是 <code>groupId/artifactId/version/</code>，如 <code>org/springframework/boot/spring-boot-starter-web/3.2.0/</code></li>
+  <li><strong>查远程仓库</strong>：本地没有就依次查配置的远程仓库（通常先查镜像，再查 Central）</li>
+  <li><strong>下载到本地</strong>：找到后下载到 <code>~/.m2/repository/</code> 缓存，下次直接用</li>
+  <li><strong>报错</strong>：所有仓库都找不到，构建失败</li>
+</ol>
+
+<div class="sidenote">
+  <span class="sidenote-label">对比 pnpm</span>
+  pnpm 的全局 store 在 <code>~/.local/share/pnpm/store/</code>，项目通过硬链接引用。Maven 的本地仓库 <code>~/.m2/repository/</code> 也是全局共享，但每个项目构建时 Maven 会"复制"到 classpath，而不是硬链接。
+</div>
+
+<p>你可以手动触发依赖下载：</p>
+
+<pre><code>mvn dependency:resolve</code></pre>
+
+<p>这相当于前端的 <code>npm install</code>——只下载依赖，不编译不测试。</p>
+
+<h2>传递依赖：依赖的依赖</h2>
+
+<p>这是 Maven 依赖管理最核心的概念，也是前端工程师最容易踩坑的地方。</p>
+
+<div class="analogy-box">
+  <p>前端也有传递依赖——你装了 <code>express</code>，npm 自动帮你装 <code>express</code> 依赖的 <code>body-parser</code>、<code>cookie</code> 等几十个包。Maven 的做法一样：你声明了 A，Maven 自动拉取 A 依赖的 B、C、D。</p>
+  <p>区别在于：前端的传递依赖被"锁"在项目自己的 <code>node_modules/</code> 里，不同项目互不干扰。Maven 的传递依赖会"扁平化"到你的 classpath 上，所有依赖共享同一个版本——这就可能产生冲突。</p>
+</div>
+
+<p>看一个真实的例子。Spring Boot 的 <code>spring-boot-starter-web</code> 的依赖树：</p>
+
+<div class="dep-tree">com.example:my-app:1.0.0-SNAPSHOT
+└── org.springframework.boot:spring-boot-starter-web:3.2.0
+    ├── org.springframework.boot:spring-boot-starter:3.2.0
+    │   ├── org.springframework.boot:spring-boot:3.2.0
+    │   │   ├── org.springframework:spring-core:6.1.1
+    │   │   └── org.springframework:spring-context:6.1.1
+    │   ├── org.springframework.boot:spring-boot-autoconfigure:3.2.0
+    │   ├── org.yaml:snakeyaml:2.2
+    │   └── jakarta.annotation:jakarta.annotation-api:2.1.1
+    ├── org.springframework.boot:spring-boot-starter-json:3.2.0
+    │   ├── com.fasterxml.jackson.core:jackson-databind:2.15.3
+    │   └── com.fasterxml.jackson.datatype:jackson-datatype-jsr310:2.15.3
+    ├── org.springframework:spring-web:6.1.1
+    └── org.springframework:spring-webmvc:6.1.1</div>
+
+<p>你只声明了一个依赖，Maven 帮你拉了十几个。查看依赖树的命令：</p>
+
+<pre><code>mvn dependency:tree</code></pre>
+
+<div class="sidenote">
+  <span class="sidenote-label">前端类比</span>
+  <code>mvn dependency:tree</code> 等价于 <code>npm ls</code> 或 <code>pnpm why express</code>——查看某个包是怎么被引入的。
+</div>
+
+<h2>依赖冲突：Jar Hell</h2>
+
+<p>传递依赖带来一个严重问题：<strong>版本冲突</strong>。这在 Java 世界有个著名的名字——<strong>Jar Hell</strong>（类比 Callback Hell）。</p>
+
+<h3>冲突是怎么产生的</h3>
+
+<p>假设你的项目同时依赖 A 和 B：</p>
+
+<div class="dep-tree">my-app
+├── A:1.0
+│   └── commons-lang:2.5    <span class="conflict">← A 需要 2.5</span>
+└── B:1.0
+    └── commons-lang:3.12   <span class="conflict">← B 需要 3.12</span></div>
+
+<p>A 和 B 都依赖 <code>commons-lang</code>，但版本不同。Maven 的 classpath 是扁平的——同一个库只能有一个版本。Maven 必须选一个，另一个就被丢弃。</p>
+
+<h3>Maven 的仲裁策略：最近优先</h3>
+
+<p>Maven 解决冲突的规则很直接：<strong>路径最短的依赖胜出</strong>（Nearest Definition Wins）。</p>
+
+<div class="dep-tree">my-app
+├── A:1.0                <span class="comment">← 第 1 层（你的直接依赖）</span>
+│   └── commons-lang:2.5 <span class="comment">← 第 2 层</span>
+└── commons-lang:3.12    <span class="conflict">← 第 1 层 ← 这个胜出！</span></div>
+
+<p>如果你直接在 pom.xml 里声明了 <code>commons-lang:3.12</code>，它就是"第 1 层"，比 A 传递过来的"第 2 层"更近，所以 3.12 胜出。</p>
+
+<p>如果都在同一层（都是传递依赖），Maven 按声明顺序——<strong>先声明的胜出</strong>。</p>
+
+<div class="callout callout-warning">
+  <div class="callout-title">危险信号</div>
+  <p>"最近优先"不等于"正确"。如果 A 需要 commons-lang 2.5 的 API，而你强制用了 3.12，运行时可能报 <code>NoClassDefFoundError</code> 或 <code>MethodNotFoundException</code>。这就是 Jar Hell 的可怕之处——编译通过，运行时崩溃。</p>
+</div>
+
+<h3>排查冲突：dependency:tree 的 -Dverbose 模式</h3>
+
+<p>默认情况下，<code>mvn dependency:tree</code> 会隐藏被仲裁掉的依赖。加上 <code>-Dverbose</code> 可以看到全貌：</p>
+
+<div class="cmd-output"><span class="prompt">$</span> mvn dependency:tree -Dverbose
+
+com.example:my-app:jar:1.0.0
+├── A:jar:1.0:compile
+│   └── commons-lang:jar:2.5:compile        <span class="conflict">(conflict with 3.12)</span>
+├── B:jar:1.0:compile
+│   └── commons-lang:jar:3.12:compile       <span class="resolved">(managed from 2.5)</span>
+└── commons-lang:jar:3.12:compile           <span class="resolved">← 最终生效</span></div>
+
+<p>看到 <code>(conflict with ...)</code> 就是冲突标记。这告诉你："Maven 选了 3.12，但 A 原本要的是 2.5"。</p>
+
+<h2>解决冲突的三种手段</h2>
+
+<h3>手段一：直接声明版本（最短路径）</h3>
+
+<p>在你的 pom.xml 里直接声明冲突依赖的正确版本：</p>
+
+<pre><code><span class="xml-tag">&lt;dependencies&gt;</span>
+  <span class="xml-comment">&lt;!-- 你的直接依赖 --&gt;</span>
+  <span class="xml-tag">&lt;dependency&gt;</span>
+    <span class="xml-tag">&lt;groupId&gt;</span>com.example<span class="xml-tag">&lt;/groupId&gt;</span>
+    <span class="xml-tag">&lt;artifactId&gt;</span>library-a<span class="xml-tag">&lt;/artifactId&gt;</span>
+    <span class="xml-tag">&lt;version&gt;</span>1.0<span class="xml-tag">&lt;/version&gt;</span>
+  <span class="xml-tag">&lt;/dependency&gt;</span>
+
+  <span class="xml-comment">&lt;!-- 强制指定冲突依赖的版本 --&gt;</span>
+  <span class="xml-tag">&lt;dependency&gt;</span>
+    <span class="xml-tag">&lt;groupId&gt;</span>commons-lang<span class="xml-tag">&lt;/groupId&gt;</span>
+    <span class="xml-tag">&lt;artifactId&gt;</span>commons-lang<span class="xml-tag">&lt;/artifactId&gt;</span>
+    <span class="xml-tag">&lt;version&gt;</span>3.12<span class="xml-tag">&lt;/version&gt;</span>
+  <span class="xml-tag">&lt;/dependency&gt;</span>
+<span class="xml-tag">&lt;/dependencies&gt;</span></code></pre>
+
+<p>简单粗暴，但不够优雅——如果项目变大，这种"打补丁"的方式会越来越难维护。</p>
+
+<h3>手段二：exclusion（排除传递依赖）</h3>
+
+<p>告诉 Maven："我要 A，但不要 A 带进来的 commons-lang"：</p>
+
+<pre><code><span class="xml-tag">&lt;dependency&gt;</span>
+  <span class="xml-tag">&lt;groupId&gt;</span>com.example<span class="xml-tag">&lt;/groupId&gt;</span>
+  <span class="xml-tag">&lt;artifactId&gt;</span>library-a<span class="xml-tag">&lt;/artifactId&gt;</span>
+  <span class="xml-tag">&lt;version&gt;</span>1.0<span class="xml-tag">&lt;/version&gt;</span>
+  <span class="xml-tag">&lt;exclusions&gt;</span>
+    <span class="xml-tag">&lt;exclusion&gt;</span>
+      <span class="xml-tag">&lt;groupId&gt;</span>commons-lang<span class="xml-tag">&lt;/groupId&gt;</span>
+      <span class="xml-tag">&lt;artifactId&gt;</span>commons-lang<span class="xml-tag">&lt;/artifactId&gt;</span>
+    <span class="xml-tag">&lt;/exclusion&gt;</span>
+  <span class="xml-tag">&lt;/exclusions&gt;</span>
+<span class="xml-tag">&lt;/dependency&gt;</span></code></pre>
+
+<div class="analogy-box">
+  <p><code>&lt;exclusions&gt;</code> 类似于 npm 的 <code>overrides</code>（npm v8.3+）或 pnpm 的 <code>pnpm.overrides</code>——控制传递依赖的版本或排除不需要的传递依赖。</p>
+  <p>前端场景：你装了某个 UI 库，但它带了一个你不想要的 polyfill，你用 overrides 排除它。Maven 的 exclusion 做的是同一件事。</p>
+</div>
+
+<h3>手段三：dependencyManagement（版本管理中枢）</h3>
+
+<p>这是最优雅的方式，尤其在多模块项目中。</p>
+
+<pre><code><span class="xml-tag">&lt;dependencyManagement&gt;</span>
+  <span class="xml-tag">&lt;dependencies&gt;</span>
+    <span class="xml-tag">&lt;dependency&gt;</span>
+      <span class="xml-tag">&lt;groupId&gt;</span>commons-lang<span class="xml-tag">&lt;/groupId&gt;</span>
+      <span class="xml-tag">&lt;artifactId&gt;</span>commons-lang<span class="xml-tag">&lt;/artifactId&gt;</span>
+      <span class="xml-tag">&lt;version&gt;</span>3.12<span class="xml-tag">&lt;/version&gt;</span>
+    <span class="xml-tag">&lt;/dependency&gt;</span>
+  <span class="xml-tag">&lt;/dependencies&gt;</span>
+<span class="xml-tag">&lt;/dependencyManagement&gt;</span></code></pre>
+
+<div class="callout callout-info">
+  <div class="callout-title">dependencyManagement vs dependencies 的区别</div>
+  <p><code>&lt;dependencies&gt;</code>：声明"我要用这个库"，Maven 立即下载。</p>
+  <p><code>&lt;dependencyManagement&gt;</code>：声明"如果任何人（包括传递依赖）需要这个库，统一用这个版本"，但<strong>不会实际引入</strong>依赖。它只是一个"版本锁定表"。</p>
+  <p>前端类比：<code>dependencies</code> 是 <code>npm install express</code>，<code>dependencyManagement</code> 是 <code>pnpm.overrides</code>——只控制版本，不引入包。</p>
+</div>
+
+<p>这就是 Spring Boot parent 的工作原理！<code>spring-boot-starter-parent</code> 的 pom.xml 里有一个巨大的 <code>&lt;dependencyManagement&gt;</code>，锁定了所有 Spring 相关库的兼容版本。所以你的 <code>&lt;dependency&gt;</code> 不需要写 version。</p>
+
+<h2>BOM：依赖管理的终极形态</h2>
+
+<p><strong>BOM</strong>（Bill of Materials）是一种特殊的 POM，它<strong>只有 dependencyManagement，没有 dependencies</strong>。它的唯一目的是"统一管理一组依赖的版本"。</p>
+
+<div class="analogy-box">
+  <p>BOM 就像前端的一个"版本锁定包"。想象有一个 <code>@myorg/version-lock</code> 包，它不导出任何代码，只在 <code>package.json</code> 里声明了所有库的精确版本。你的项目引入它，就自动获得了一套经过测试的兼容版本组合。</p>
+  <p>Spring Boot 的 BOM 就是这样的角色——它确保你用的 Spring、Jackson、Tomcat 等几十个库的版本互相兼容。</p>
+</div>
+
+<p>Spring Boot BOM 的使用方式：</p>
+
+<pre><code><span class="xml-comment">&lt;!-- 方式一：通过 parent 继承（最常用） --&gt;</span>
+<span class="xml-tag">&lt;parent&gt;</span>
+  <span class="xml-tag">&lt;groupId&gt;</span>org.springframework.boot<span class="xml-tag">&lt;/groupId&gt;</span>
+  <span class="xml-tag">&lt;artifactId&gt;</span>spring-boot-starter-parent<span class="xml-tag">&lt;/artifactId&gt;</span>
+  <span class="xml-tag">&lt;version&gt;</span>3.2.0<span class="xml-tag">&lt;/version&gt;</span>
+<span class="xml-tag">&lt;/parent&gt;</span>
+
+<span class="xml-comment">&lt;!-- 方式二：通过 import 引入（不想继承 parent 时） --&gt;</span>
+<span class="xml-tag">&lt;dependencyManagement&gt;</span>
+  <span class="xml-tag">&lt;dependencies&gt;</span>
+    <span class="xml-tag">&lt;dependency&gt;</span>
+      <span class="xml-tag">&lt;groupId&gt;</span>org.springframework.boot<span class="xml-tag">&lt;/groupId&gt;</span>
+      <span class="xml-tag">&lt;artifactId&gt;</span>spring-boot-dependencies<span class="xml-tag">&lt;/artifactId&gt;</span>
+      <span class="xml-tag">&lt;version&gt;</span>3.2.0<span class="xml-tag">&lt;/version&gt;</span>
+      <span class="xml-tag">&lt;type&gt;</span>pom<span class="xml-tag">&lt;/type&gt;</span>
+      <span class="xml-tag">&lt;scope&gt;</span>import<span class="xml-tag">&lt;/scope&gt;</span>
+    <span class="xml-tag">&lt;/dependency&gt;</span>
+  <span class="xml-tag">&lt;/dependencies&gt;</span>
+<span class="xml-tag">&lt;/dependencyManagement&gt;</span></code></pre>
+
+<p>方式二用于你的项目已经有其他 parent（比如公司内部的 parent POM），不能继承 Spring Boot parent 的场景。<code>scope=import</code> 是 <code>dependencyManagement</code> 专属的 scope，表示"导入这个 BOM 的版本管理表"。</p>
+
+<h2>依赖作用域速览</h2>
+
+<p>Maven 的 <code>scope</code> 比前端的 <code>dependencies</code> / <code>devDependencies</code> 更精细。先建立一个全局印象，下节课会详细展开：</p>
+
+<div class="scope-cards">
+  <div class="scope-card">
+    <div class="scope-name">compile</div>
+    <div class="scope-desc">默认值。编译、测试、运行都需要。类比 <code>dependencies</code></div>
+    <div class="scope-avail yes">编译 ✓ 测试 ✓ 运行 ✓</div>
+  </div>
+  <div class="scope-card">
+    <div class="scope-name">provided</div>
+    <div class="scope-desc">编译需要，运行时由容器提供。类比 <code>peerDependencies</code></div>
+    <div class="scope-avail yes">编译 ✓ 测试 ✓ 运行 ✗</div>
+  </div>
+  <div class="scope-card">
+    <div class="scope-name">runtime</div>
+    <div class="scope-desc">编译不需要，运行时才需要。如 JDBC 驱动</div>
+    <div class="scope-avail no">编译 ✗ 测试 ✓ 运行 ✓</div>
+  </div>
+  <div class="scope-card">
+    <div class="scope-name">test</div>
+    <div class="scope-desc">仅测试时需要。类比 <code>devDependencies</code></div>
+    <div class="scope-avail no">编译 ✗ 测试 ✓ 运行 ✗</div>
+  </div>
+  <div class="scope-card">
+    <div class="scope-name">system</div>
+    <div class="scope-desc">依赖本机 JDK 中的库（已废弃，别用）</div>
+    <div class="scope-avail no">不推荐使用</div>
+  </div>
+  <div class="scope-card">
+    <div class="scope-name">import</div>
+    <div class="scope-desc">仅用于 dependencyManagement 中导入 BOM</div>
+    <div class="scope-avail no">BOM 专用</div>
+  </div>
+</div>
+
+<h2>实操：制造并解决依赖冲突</h2>
+
+<p>让我们动手体验一次 Jar Hell。</p>
+
+<h3>Step 1：创建一个实验项目</h3>
+
+<pre><code>mvn archetype:generate \
+  -DgroupId=com.example \
+  -DartifactId=conflict-demo \
+  -DarchetypeArtifactId=maven-archetype-quickstart \
+  -DinteractiveMode=false
+cd conflict-demo</code></pre>
+
+<h3>Step 2：制造冲突</h3>
+
+<p>在 pom.xml 中添加两个依赖，它们会传递引入不同版本的 commons-codec：</p>
+
+<pre><code><span class="xml-tag">&lt;dependencies&gt;</span>
+  <span class="xml-comment">&lt;!-- HttpClient 4.5.14 传递依赖 commons-codec:1.11 --&gt;</span>
+  <span class="xml-tag">&lt;dependency&gt;</span>
+    <span class="xml-tag">&lt;groupId&gt;</span>org.apache.httpcomponents<span class="xml-tag">&lt;/groupId&gt;</span>
+    <span class="xml-tag">&lt;artifactId&gt;</span>httpclient<span class="xml-tag">&lt;/artifactId&gt;</span>
+    <span class="xml-tag">&lt;version&gt;</span>4.5.14<span class="xml-tag">&lt;/version&gt;</span>
+  <span class="xml-tag">&lt;/dependency&gt;</span>
+
+  <span class="xml-comment">&lt;!-- 直接声明一个不同版本 --&gt;</span>
+  <span class="xml-tag">&lt;dependency&gt;</span>
+    <span class="xml-tag">&lt;groupId&gt;</span>commons-codec<span class="xml-tag">&lt;/groupId&gt;</span>
+    <span class="xml-tag">&lt;artifactId&gt;</span>commons-codec<span class="xml-tag">&lt;/artifactId&gt;</span>
+    <span class="xml-tag">&lt;version&gt;</span>1.15<span class="xml-tag">&lt;/version&gt;</span>
+  <span class="xml-tag">&lt;/dependency&gt;</span>
+<span class="xml-tag">&lt;/dependencies&gt;</span></code></pre>
+
+<h3>Step 3：查看依赖树</h3>
+
+<pre><code>mvn dependency:tree -Dverbose</code></pre>
+
+<p>输出中你会看到：</p>
+
+<div class="cmd-output">com.example:conflict-demo:jar:1.0-SNAPSHOT
+├── org.apache.httpcomponents:httpclient:jar:4.5.14:compile
+│   ├── ...
+│   └── commons-codec:commons-codec:jar:1.11:compile    <span class="conflict">(version managed from 1.15)</span>
+└── commons-codec:commons-codec:jar:1.15:compile        <span class="resolved">← 最终生效 1.15</span></div>
+
+<p>Maven 选了 1.15（你的直接声明），httpclient 传递需要的 1.11 被丢弃。大部分情况下这没问题（高版本向后兼容），但如果遇到不兼容的情况，就会出问题。</p>
+
+<h3>Step 4：用 dependencyManagement 统一管理</h3>
+
+<pre><code><span class="xml-tag">&lt;dependencyManagement&gt;</span>
+  <span class="xml-tag">&lt;dependencies&gt;</span>
+    <span class="xml-tag">&lt;dependency&gt;</span>
+      <span class="xml-tag">&lt;groupId&gt;</span>commons-codec<span class="xml-tag">&lt;/groupId&gt;</span>
+      <span class="xml-tag">&lt;artifactId&gt;</span>commons-codec<span class="xml-tag">&lt;/artifactId&gt;</span>
+      <span class="xml-tag">&lt;version&gt;</span>1.15<span class="xml-tag">&lt;/version&gt;</span>
+    <span class="xml-tag">&lt;/dependency&gt;</span>
+  <span class="xml-tag">&lt;/dependencies&gt;</span>
+<span class="xml-tag">&lt;/dependencyManagement&gt;</span></code></pre>
+
+<p>这样即使未来添加更多依赖，commons-codec 的版本也会被锁定在 1.15，不会出现意外。</p>
+
+<h2>交互式测验</h2>
+
+<div class="quiz" id="quiz1">
+  <div class="quiz-title">Q1: Maven 解决依赖冲突的默认策略是什么？</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz1', this, false)">A. 使用最高版本</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz1', this, false)">B. 使用最低版本</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz1', this, true)">C. 路径最短的依赖胜出（最近优先）</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz1', this, false)">D. 随机选择一个版本</div>
+  <div class="quiz-feedback" id="quiz1-feedback"></div>
+</div>
+
+<div class="quiz" id="quiz2">
+  <div class="quiz-title">Q2: &lt;dependencyManagement&gt; 和 &lt;dependencies&gt; 的核心区别是什么？</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz2', this, false)">A. 没有区别，只是写法不同</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz2', this, true)">B. dependencyManagement 只控制版本，不实际引入依赖</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz2', this, false)">C. dependencyManagement 用于测试依赖，dependencies 用于生产依赖</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz2', this, false)">D. dependencyManagement 只能出现在 parent POM 中</div>
+  <div class="quiz-feedback" id="quiz2-feedback"></div>
+</div>
+
+<div class="quiz" id="quiz3">
+  <div class="quiz-title">Q3: 想查看被 Maven 仲裁掉的隐藏依赖，应该用什么参数？</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz3', this, false)">A. mvn dependency:tree --all</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz3', this, false)">B. mvn dependency:tree -Dshow=all</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz3', this, true)">C. mvn dependency:tree -Dverbose</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz3', this, false)">D. mvn dependency:tree --conflicts</div>
+  <div class="quiz-feedback" id="quiz3-feedback"></div>
+</div>
+
+<h2>本课小结</h2>
+
+<p>这节课深入了 Maven 依赖管理的核心机制。关键收获：</p>
+
+<p><strong>依赖解析是三级查找：</strong>本地仓库 → 远程仓库 → 中央仓库。找到后缓存到本地，下次直接用。</p>
+
+<p><strong>传递依赖是双刃剑：</strong>方便（自动拉取依赖链），但也带来冲突风险（Jar Hell）。</p>
+
+<p><strong>Maven 的仲裁策略是"最近优先"：</strong>直接声明 > 传递依赖，同层按声明顺序。这不保证正确，只保证确定。</p>
+
+<p><strong>三种解决冲突的手段：</strong>直接声明版本（简单粗暴）、exclusion（精确排除）、dependencyManagement（优雅统一）。实际开发中优先用 dependencyManagement。</p>
+
+<p><strong>BOM 是 dependencyManagement 的打包分发形态：</strong>Spring Boot BOM 帮你锁定了所有 Spring 生态库的兼容版本，这就是为什么你的依赖不需要写 version。</p>
+
+<h2>课后练习</h2>
+
+<ol>
+  <li>在你的 Spring Boot 项目中运行 <code>mvn dependency:tree</code>，数一数总共有多少个传递依赖（答案可能会让你吃惊）</li>
+  <li>运行 <code>mvn dependency:tree -Dverbose | grep "conflict"</code>，看看有没有潜在的版本冲突</li>
+  <li>故意在 pom.xml 中声明一个低版本的传递依赖（比如 <code>spring-core:5.0.0</code>），运行 <code>mvn compile</code>，观察会发生什么</li>
+  <li>浏览 <code>~/.m2/repository/</code> 目录，找到你项目的 GAV 对应的路径，理解仓库的目录结构</li>
+</ol>
+
+<div class="followup-reminder">
+  <strong>有疑问？随时提问</strong>
+  比如"为什么 Maven 不像 npm 一样用 lock 文件？""SNAPSHOT 版本的更新机制是什么？""怎么配置国内镜像加速下载？"——这些问题会在后续课程中解答，也可以现在问。
+</div>
+
+</div>
+
+<div class="lesson-footer">
+  <span><a href="0002-pom-deep-dive.html">← 上一课</a></span>
+  <span>下一课：<a href="0004-build-lifecycle.html" class="next-lesson">构建生命周期 →</a></span>
+  <a href="../GLOSSARY.md">术语表</a>
+</div>
+
+<script>
+function checkAnswer(quizId, el, isCorrect) {
+  const quiz = document.getElementById(quizId);
+  const options = quiz.querySelectorAll('.quiz-option');
+  const feedback = document.getElementById(quizId + '-feedback');
+  if (quiz.dataset.answered) return;
+  quiz.dataset.answered = 'true';
+  options.forEach(opt => { opt.style.cursor = 'default'; opt.style.opacity = '0.6'; });
+  if (isCorrect) {
+    el.classList.add('correct'); el.style.opacity = '1';
+    feedback.textContent = '正确！你已经掌握了 Maven 依赖管理的核心机制。';
+    feedback.style.background = '#d4edda'; feedback.style.color = '#155724';
+  } else {
+    el.classList.add('wrong'); el.style.opacity = '1';
+    options.forEach(opt => { if (opt.onclick.toString().includes('true')) { opt.classList.add('correct'); opt.style.opacity = '1'; } });
+    feedback.textContent = '不太对。回顾一下对应章节，理解 Maven 的仲裁逻辑。';
+    feedback.style.background = '#f8d7da'; feedback.style.color = '#721c24';
+  }
+  feedback.classList.add('show');
+}
+</script>
+
+</body>
+</html>

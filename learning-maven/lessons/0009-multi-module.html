@@ -1,0 +1,769 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>第 9 课 — 多模块项目：Maven 的 Monorepo</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    .quiz { background: #f8fafc; border: 2px solid var(--color-accent); border-radius: 10px; padding: 1.5rem; margin: 2em 0; }
+    .quiz-title { font-family: var(--font-sans); font-weight: 700; font-size: 0.95rem; color: var(--color-accent); margin-bottom: 1rem; }
+    .quiz-option { display: block; padding: 0.6rem 1rem; margin: 0.4rem 0; border: 1px solid var(--color-border); border-radius: 6px; cursor: pointer; font-family: var(--font-sans); font-size: 0.9rem; transition: all 0.2s; background: #fff; }
+    .quiz-option:hover { border-color: var(--color-accent); background: var(--color-accent-light); }
+    .quiz-option.correct { border-color: var(--color-success-border); background: var(--color-success); }
+    .quiz-option.wrong { border-color: #dc3545; background: #f8d7da; }
+    .quiz-feedback { font-family: var(--font-sans); font-size: 0.85rem; margin-top: 0.75rem; padding: 0.5rem 0.75rem; border-radius: 4px; display: none; }
+    .quiz-feedback.show { display: block; }
+    .cmd-output { background: #1e1e1e; color: #d4d4d4; border-radius: 6px; padding: 1rem 1.25rem; font-family: var(--font-mono); font-size: 0.82rem; line-height: 1.6; overflow-x: auto; margin: 1em 0; white-space: pre; }
+    .cmd-output .prompt { color: #6a9955; }
+    .cmd-output .highlight { color: #dcdcaa; }
+    .cmd-output .comment { color: #6a9955; }
+    .cmd-output .dir-name { color: #569cd6; }
+    .cmd-output .success { color: #4ec9b0; }
+    /* Module tree */
+    .module-tree { font-family: var(--font-mono); font-size: 0.82rem; line-height: 2; white-space: pre; background: var(--color-code-bg); border: 1px solid var(--color-code-border); border-radius: 6px; padding: 1.25rem 1.5rem; margin: 1.5em 0; overflow-x: auto; }
+    .module-tree .root { color: #2563eb; font-weight: 700; }
+    .module-tree .module { color: #059669; font-weight: 600; }
+    .module-tree .packaging { color: #999; font-style: italic; }
+    .module-tree .desc { color: #888; font-size: 0.78rem; }
+    /* Dir structure */
+    .dir-tree { font-family: var(--font-mono); font-size: 0.82rem; line-height: 1.8; white-space: pre; background: var(--color-code-bg); border: 1px solid var(--color-code-border); border-radius: 6px; padding: 1.25rem 1.5rem; margin: 1.5em 0; overflow-x: auto; }
+    .dir-tree .folder { color: #2563eb; font-weight: 600; }
+    .dir-tree .file { color: #444; }
+    .dir-tree .highlight { color: #d97706; font-weight: 600; }
+    .dir-tree .comment { color: #888; font-style: italic; }
+    /* Mode comparison */
+    .mode-compare { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; margin: 1.5em 0; }
+    .mode-col { border: 1px solid var(--color-border); border-radius: 8px; padding: 1.25rem; background: #fff; }
+    .mode-col h4 { font-family: var(--font-sans); font-size: 0.9rem; margin: 0 0 0.75rem 0; padding-bottom: 0.5rem; border-bottom: 2px solid; }
+    .mode-col.inherit h4 { color: #2563eb; border-color: #2563eb; }
+    .mode-col.aggregate h4 { color: #d97706; border-color: #d97706; }
+    .mode-col .mode-tag { font-family: var(--font-mono); font-size: 0.75rem; font-weight: 700; display: inline-block; padding: 0.15rem 0.5rem; border-radius: 3px; margin-bottom: 0.5rem; }
+    .mode-col.inherit .mode-tag { background: #dbeafe; color: #2563eb; }
+    .mode-col.aggregate .mode-tag { background: #fef3c7; color: #d97706; }
+    @media (max-width: 768px) { .mode-compare { grid-template-columns: 1fr; } }
+    /* Inheritance flow */
+    .inherit-flow { display: flex; flex-direction: column; gap: 0; margin: 1.5em 0; align-items: center; }
+    .if-block { width: 100%; max-width: 560px; border: 1px solid var(--color-border); border-radius: 8px; padding: 0.8rem 1.25rem; background: #fff; }
+    .if-block .if-title { font-family: var(--font-sans); font-weight: 700; font-size: 0.85rem; margin-bottom: 0.3rem; }
+    .if-block .if-content { font-family: var(--font-mono); font-size: 0.78rem; color: var(--color-text-secondary); line-height: 1.6; }
+    .if-block.parent { border-color: #2563eb; background: #f0f9ff; }
+    .if-block.child { border-color: #059669; background: #f0fdf4; }
+    .if-arrow { font-size: 1.2rem; color: var(--color-text-secondary); padding: 0.2rem 0; }
+    /* Layer cards */
+    .layer-cards { display: grid; grid-template-columns: 1fr; gap: 1rem; margin: 1.5em 0; }
+    .layer-card { border: 1px solid var(--color-border); border-radius: 8px; padding: 1.25rem; background: #fff; border-left: 4px solid; }
+    .layer-card .lc-name { font-family: var(--font-mono); font-weight: 700; font-size: 0.9rem; margin-bottom: 0.2rem; }
+    .layer-card .lc-desc { font-family: var(--font-sans); font-size: 0.85rem; color: var(--color-text-secondary); line-height: 1.5; margin-bottom: 0.4rem; }
+    .layer-card .lc-deps { font-family: var(--font-mono); font-size: 0.78rem; color: #7c3aed; }
+    .layer-card .lc-frontend { font-family: var(--font-sans); font-size: 0.75rem; color: #0369a1; margin-top: 0.3rem; }
+    .layer-card.api { border-left-color: #dc2626; }
+    .layer-card.api .lc-name { color: #dc2626; }
+    .layer-card.service { border-left-color: #d97706; }
+    .layer-card.service .lc-name { color: #d97706; }
+    .layer-card.dao { border-left-color: #059669; }
+    .layer-card.dao .lc-name { color: #059669; }
+    .layer-card.common { border-left-color: #7c3aed; }
+    .layer-card.common .lc-name { color: #7c3aed; }
+    /* Dependency arrow diagram */
+    .dep-flow { display: flex; align-items: center; gap: 0; margin: 1.5em 0; flex-wrap: wrap; justify-content: center; }
+    .dep-node { font-family: var(--font-mono); font-weight: 700; font-size: 0.85rem; padding: 0.6rem 1.2rem; border-radius: 6px; border: 2px solid; text-align: center; }
+    .dep-node.api-node { border-color: #dc2626; background: #fef2f2; color: #dc2626; }
+    .dep-node.service-node { border-color: #d97706; background: #fffbeb; color: #d97706; }
+    .dep-node.dao-node { border-color: #059669; background: #f0fdf4; color: #059669; }
+    .dep-node.common-node { border-color: #7c3aed; background: #faf5ff; color: #7c3aed; }
+    .dep-arrow { font-size: 1.3rem; color: var(--color-text-secondary); padding: 0 0.4rem; }
+  </style>
+</head>
+<body>
+
+<div class="lesson-meta">
+  <span class="lesson-number">Lesson 09</span> &middot; 多模块项目：Maven 的 Monorepo &middot; 预计阅读 35 分钟
+</div>
+
+<div class="prose">
+
+<h1>多模块项目：Maven 的 Monorepo</h1>
+
+<p>前 8 课都在和"单模块项目"打交道——一个 pom.xml 管理所有代码。但真实的 Spring Boot 项目几乎不会这么简单。当项目变大，你会想把 API 定义、业务逻辑、数据访问拆分成独立的模块，各自有自己的 pom.xml，但共享统一的版本管理和构建配置。这就是 Maven 的多模块项目。</p>
+
+<div class="analogy-box">
+  <p>如果你用过 pnpm workspaces、Turborepo 或 Nx，Maven 的多模块项目就是同一件事。一个"根 package.json"管理所有子包的公共配置，每个子包有自己的 <code>package.json</code>，但版本号和依赖版本由根统一控制。</p>
+  <p>区别在于：前端的 monorepo 各包通过 <code>workspace:*</code> 互相引用；Maven 的模块通过 GAV 坐标（groupId:artifactId:version）互相依赖。本质一样，语法不同。</p>
+</div>
+
+<h2>为什么需要多模块</h2>
+
+<p>单模块项目把所有代码放在一个 <code>src/main/java</code> 下。当项目增长到一定规模，问题就来了：</p>
+
+<table>
+  <tr><th>问题</th><th>单模块的痛</th><th>多模块的解</th></tr>
+  <tr>
+    <td>代码耦合</td>
+    <td>Controller 可以直接 new 一个 DAO 对象，没有边界约束</td>
+    <td>api 模块不依赖 service/dao，编译期就能发现越界调用</td>
+  </tr>
+  <tr>
+    <td>构建速度</td>
+    <td>改一行代码要编译整个项目</td>
+    <td>只重编受影响的模块，Maven 的 reactor 自动计算依赖关系</td>
+  </tr>
+  <tr>
+    <td>依赖管理</td>
+    <td>一个 pom.xml 里堆满 dependency，版本散落各处</td>
+    <td>父 POM 的 dependencyManagement 统一管理，子模块只声明 artifactId</td>
+  </tr>
+  <tr>
+    <td>复用性</td>
+    <td>想在新项目复用某个工具类？只能复制粘贴</td>
+    <td>common 模块独立发布，其他项目直接引入 GAV 坐标</td>
+  </tr>
+  <tr>
+    <td>团队协作</td>
+    <td>所有人改同一个 pom.xml，冲突频繁</td>
+    <td>各团队负责自己的模块，只在父 POM 协调版本</td>
+  </tr>
+</table>
+
+<div class="sidenote">
+  <span class="sidenote-label">前端类比</span>
+  和 monorepo 的优势完全一致：代码隔离、增量构建、统一依赖、独立发布、团队协作。你在前端用 Turborepo 解决的那些问题，Maven 用多模块解决。
+</div>
+
+<h2>parent + modules 结构</h2>
+
+<p>多模块项目由两部分组成：<strong>父 POM</strong>（parent）和<strong>子模块</strong>（modules）。父 POM 的 <code>&lt;modules&gt;</code> 标签列出所有子模块，子模块通过 <code>&lt;parent&gt;</code> 标签指回父 POM。</p>
+
+<div class="module-tree"><span class="root">my-project</span> <span class="packaging">(pom)</span> <span class="desc">← 父模块，packaging 必须是 pom</span>
+├── <span class="module">my-api</span> <span class="packaging">(jar)</span>     <span class="desc">← 子模块：API 接口定义</span>
+├── <span class="module">my-service</span> <span class="packaging">(jar)</span> <span class="desc">← 子模块：业务逻辑</span>
+├── <span class="module">my-dao</span> <span class="packaging">(jar)</span>     <span class="desc">← 子模块：数据访问</span>
+└── <span class="module">my-common</span> <span class="packaging">(jar)</span> <span class="desc">← 子模块：公共工具</span></div>
+
+<p>对应的目录结构：</p>
+
+<div class="dir-tree"><span class="folder">my-project/</span>
+├── <span class="highlight">pom.xml</span>               <span class="comment">← 父 POM（聚合 + 公共配置）</span>
+├── <span class="folder">my-api/</span>
+│   ├── <span class="file">pom.xml</span>           <span class="comment">← 子模块 POM</span>
+│   └── <span class="folder">src/main/java/</span>
+├── <span class="folder">my-service/</span>
+│   ├── <span class="file">pom.xml</span>
+│   └── <span class="folder">src/main/java/</span>
+├── <span class="folder">my-dao/</span>
+│   ├── <span class="file">pom.xml</span>
+│   └── <span class="folder">src/main/java/</span>
+└── <span class="folder">my-common/</span>
+    ├── <span class="file">pom.xml</span>
+    └── <span class="folder">src/main/java/</span></div>
+
+<h3>父 POM 的基本结构</h3>
+
+<pre><code><span class="xml-comment">&lt;!-- my-project/pom.xml — 父 POM --&gt;</span>
+<span class="xml-tag">&lt;project&gt;</span>
+  <span class="xml-tag">&lt;groupId&gt;</span>com.example<span class="xml-tag">&lt;/groupId&gt;</span>
+  <span class="xml-tag">&lt;artifactId&gt;</span>my-project<span class="xml-tag">&lt;/artifactId&gt;</span>
+  <span class="xml-tag">&lt;version&gt;</span>1.0.0-SNAPSHOT<span class="xml-tag">&lt;/version&gt;</span>
+  <span class="xml-comment">&lt;!-- 关键：packaging 必须是 pom --&gt;</span>
+  <span class="xml-tag">&lt;packaging&gt;</span>pom<span class="xml-tag">&lt;/packaging&gt;</span>
+
+  <span class="xml-comment">&lt;!-- 声明子模块 --&gt;</span>
+  <span class="xml-tag">&lt;modules&gt;</span>
+    <span class="xml-tag">&lt;module&gt;</span>my-common<span class="xml-tag">&lt;/module&gt;</span>
+    <span class="xml-tag">&lt;module&gt;</span>my-api<span class="xml-tag">&lt;/module&gt;</span>
+    <span class="xml-tag">&lt;module&gt;</span>my-dao<span class="xml-tag">&lt;/module&gt;</span>
+    <span class="xml-tag">&lt;module&gt;</span>my-service<span class="xml-tag">&lt;/module&gt;</span>
+  <span class="xml-tag">&lt;/modules&gt;</span>
+<span class="xml-tag">&lt;/project&gt;</span></code></pre>
+
+<div class="callout callout-info">
+  <div class="callout-title">packaging=pom 的含义</div>
+  <p>默认 packaging 是 <code>jar</code>。父模块不产生 jar 文件，它的 packaging 必须设为 <code>pom</code>。这告诉 Maven："这个模块只负责聚合和配置管理，不编译代码、不打 jar 包。"</p>
+  <p>前端类比：类似于 monorepo 根目录的 <code>package.json</code> 里 <code>"private": true</code>——它不是一个可发布的包，只是管理子包的工具。</p>
+</div>
+
+<h3>子模块 POM 的基本结构</h3>
+
+<pre><code><span class="xml-comment">&lt;!-- my-project/my-api/pom.xml — 子模块 POM --&gt;</span>
+<span class="xml-tag">&lt;project&gt;</span>
+  <span class="xml-comment">&lt;!-- 指回父 POM --&gt;</span>
+  <span class="xml-tag">&lt;parent&gt;</span>
+    <span class="xml-tag">&lt;groupId&gt;</span>com.example<span class="xml-tag">&lt;/groupId&gt;</span>
+    <span class="xml-tag">&lt;artifactId&gt;</span>my-project<span class="xml-tag">&lt;/artifactId&gt;</span>
+    <span class="xml-tag">&lt;version&gt;</span>1.0.0-SNAPSHOT<span class="xml-tag">&lt;/version&gt;</span>
+  <span class="xml-tag">&lt;/parent&gt;</span>
+
+  <span class="xml-comment">&lt;!-- 子模块只需要声明 artifactId --&gt;</span>
+  <span class="xml-comment">&lt;!-- groupId 和 version 从父 POM 继承 --&gt;</span>
+  <span class="xml-tag">&lt;artifactId&gt;</span>my-api<span class="xml-tag">&lt;/artifactId&gt;</span>
+
+  <span class="xml-tag">&lt;dependencies&gt;</span>
+    <span class="xml-comment">&lt;!-- 依赖 common 模块 --&gt;</span>
+    <span class="xml-tag">&lt;dependency&gt;</span>
+      <span class="xml-tag">&lt;groupId&gt;</span>com.example<span class="xml-tag">&lt;/groupId&gt;</span>
+      <span class="xml-tag">&lt;artifactId&gt;</span>my-common<span class="xml-tag">&lt;/artifactId&gt;</span>
+      <span class="xml-comment">&lt;!-- version 不需要写，从父 POM 继承 --&gt;</span>
+    <span class="xml-tag">&lt;/dependency&gt;</span>
+  <span class="xml-tag">&lt;/dependencies&gt;</span>
+<span class="xml-tag">&lt;/project&gt;</span></code></pre>
+
+<div class="sidenote">
+  <span class="sidenote-label">前端类比</span>
+  子模块的 <code>&lt;parent&gt;</code> 类似于 monorepo 子包的 <code>package.json</code> 里引用 workspace 根配置。子模块不需要重复 groupId 和 version——从父 POM 继承，就像子包不需要重复写版本号。
+</div>
+
+<h2>继承 vs 聚合：两种父模块模式</h2>
+
+<p>这是多模块项目最容易混淆的概念。父 POM 同时扮演两个角色：</p>
+
+<div class="mode-compare">
+  <div class="mode-col inherit">
+    <div class="mode-tag">&lt;parent&gt;</div>
+    <h4>继承（Inheritance）</h4>
+    <p style="font-family: var(--font-sans); font-size: 0.85rem; color: var(--color-text-secondary);">子模块通过 <code>&lt;parent&gt;</code> 标签继承父 POM 的配置：properties、dependencyManagement、plugins 等。子模块"获得"了父 POM 的一切。</p>
+    <p style="font-family: var(--font-sans); font-size: 0.85rem; color: var(--color-text-secondary); margin-top: 0.5rem;"><strong>关键词：</strong>配置复用</p>
+    <p style="font-family: var(--font-sans); font-size: 0.78rem; color: #0369a1; margin-top: 0.5rem;">前端类比：子包继承根 package.json 的 eslintConfig、browserslist 等配置。</p>
+  </div>
+  <div class="mode-col aggregate">
+    <div class="mode-tag">&lt;modules&gt;</div>
+    <h4>聚合（Aggregation）</h4>
+    <p style="font-family: var(--font-sans); font-size: 0.85rem; color: var(--color-text-secondary);">父 POM 通过 <code>&lt;modules&gt;</code> 标签声明"我管理哪些子模块"。在父模块上执行 <code>mvn</code> 命令时，Maven 会自动对每个子模块也执行同样的命令。</p>
+    <p style="font-family: var(--font-sans); font-size: 0.85rem; color: var(--color-text-secondary); margin-top: 0.5rem;"><strong>关键词：</strong>批量操作</p>
+    <p style="font-family: var(--font-sans); font-size: 0.78rem; color: #0369a1; margin-top: 0.5rem;">前端类比：Turborepo 的 <code>turbo run build</code> 对所有子包执行 build 任务。</p>
+  </div>
+</div>
+
+<p>实际项目中，父 POM <strong>同时使用</strong>这两种模式。但理解它们的区别很重要——因为存在"只聚合不继承"的场景：</p>
+
+<pre><code><span class="xml-comment">&lt;!-- 场景：父 POM 只聚合，子模块不继承它 --&gt;</span>
+
+<span class="xml-comment">&lt;!-- 父 POM --&gt;</span>
+<span class="xml-tag">&lt;project&gt;</span>
+  <span class="xml-tag">&lt;artifactId&gt;</span>my-aggregator<span class="xml-tag">&lt;/artifactId&gt;</span>
+  <span class="xml-tag">&lt;packaging&gt;</span>pom<span class="xml-tag">&lt;/packaging&gt;</span>
+  <span class="xml-tag">&lt;modules&gt;</span>
+    <span class="xml-tag">&lt;module&gt;</span>module-a<span class="xml-tag">&lt;/module&gt;</span>  <span class="xml-comment">&lt;!-- 只是列在这里 --&gt;</span>
+    <span class="xml-tag">&lt;module&gt;</span>module-b<span class="xml-tag">&lt;/module&gt;</span>
+  <span class="xml-tag">&lt;/modules&gt;</span>
+<span class="xml-tag">&lt;/project&gt;</span>
+
+<span class="xml-comment">&lt;!-- 子模块 module-a/pom.xml — 没有 &lt;parent&gt; 标签 --&gt;</span>
+<span class="xml-tag">&lt;project&gt;</span>
+  <span class="xml-tag">&lt;groupId&gt;</span>com.other<span class="xml-tag">&lt;/groupId&gt;</span>  <span class="xml-comment">&lt;!-- 完全不同的 groupId --&gt;</span>
+  <span class="xml-tag">&lt;artifactId&gt;</span>module-a<span class="xml-tag">&lt;/artifactId&gt;</span>
+  <span class="xml-comment">&lt;!-- 没有 &lt;parent&gt;，不继承任何配置 --&gt;</span>
+  <span class="xml-comment">&lt;!-- 但 mvn 在父模块执行时，仍然会构建这个模块 --&gt;</span>
+<span class="xml-tag">&lt;/project&gt;</span></code></pre>
+
+<div class="callout callout-tip">
+  <div class="callout-title">经验法则</div>
+  <p>99% 的情况下，你会同时使用继承和聚合。子模块通过 <code>&lt;parent&gt;</code> 继承公共配置，父模块通过 <code>&lt;modules&gt;</code> 批量管理构建。Spring Boot 的 <code>spring-boot-starter-parent</code> 就是"只继承不聚合"的典型——它帮你管配置，但不关心你有哪些模块。</p>
+</div>
+
+<h2>dependencyManagement：统一版本管理</h2>
+
+<p>多模块项目最大的好处之一就是<strong>版本统一管理</strong>。所有依赖的版本号集中在父 POM 的 <code>&lt;dependencyManagement&gt;</code> 中，子模块声明依赖时不需要写版本号。</p>
+
+<div class="inherit-flow">
+  <div class="if-block parent">
+    <div class="if-title">父 POM — dependencyManagement</div>
+    <div class="if-content">
+      &lt;dependencyManagement&gt;<br>
+      &nbsp;&nbsp;&lt;dependency&gt; spring-boot:3.2.0 &lt;/dependency&gt;<br>
+      &nbsp;&nbsp;&lt;dependency&gt; mybatis-plus:3.5.5 &lt;/dependency&gt;<br>
+      &nbsp;&nbsp;&lt;dependency&gt; mysql-connector:8.0.33 &lt;/dependency&gt;<br>
+      &nbsp;&nbsp;&lt;dependency&gt; gson:2.10.1 &lt;/dependency&gt;<br>
+      &lt;/dependencyManagement&gt;
+    </div>
+  </div>
+  <div class="if-arrow">↓ 子模块继承</div>
+  <div class="if-block child">
+    <div class="if-title">子模块 — 只声明 artifactId</div>
+    <div class="if-content">
+      &lt;dependencies&gt;<br>
+      &nbsp;&nbsp;&lt;dependency&gt; spring-boot <span style="color:#059669;">← 不需要 version！</span> &lt;/dependency&gt;<br>
+      &nbsp;&nbsp;&lt;dependency&gt; mybatis-plus <span style="color:#059669;">← 不需要 version！</span> &lt;/dependency&gt;<br>
+      &lt;/dependencies&gt;
+    </div>
+  </div>
+</div>
+
+<pre><code><span class="xml-comment">&lt;!-- 父 POM --&gt;</span>
+<span class="xml-tag">&lt;dependencyManagement&gt;</span>
+  <span class="xml-tag">&lt;dependencies&gt;</span>
+    <span class="xml-comment">&lt;!-- 第三方依赖 --&gt;</span>
+    <span class="xml-tag">&lt;dependency&gt;</span>
+      <span class="xml-tag">&lt;groupId&gt;</span>org.mybatis.plus<span class="xml-tag">&lt;/groupId&gt;</span>
+      <span class="xml-tag">&lt;artifactId&gt;</span>mybatis-plus-boot-starter<span class="xml-tag">&lt;/artifactId&gt;</span>
+      <span class="xml-tag">&lt;version&gt;</span>3.5.5<span class="xml-tag">&lt;/version&gt;</span>
+    <span class="xml-tag">&lt;/dependency&gt;</span>
+    <span class="xml-tag">&lt;dependency&gt;</span>
+      <span class="xml-tag">&lt;groupId&gt;</span>com.mysql<span class="xml-tag">&lt;/groupId&gt;</span>
+      <span class="xml-tag">&lt;artifactId&gt;</span>mysql-connector-j<span class="xml-tag">&lt;/artifactId&gt;</span>
+      <span class="xml-tag">&lt;version&gt;</span>8.0.33<span class="xml-tag">&lt;/version&gt;</span>
+    <span class="xml-tag">&lt;/dependency&gt;</span>
+
+    <span class="xml-comment">&lt;!-- 内部模块之间的版本也在这里管理 --&gt;</span>
+    <span class="xml-tag">&lt;dependency&gt;</span>
+      <span class="xml-tag">&lt;groupId&gt;</span>com.example<span class="xml-tag">&lt;/groupId&gt;</span>
+      <span class="xml-tag">&lt;artifactId&gt;</span>my-common<span class="xml-tag">&lt;/artifactId&gt;</span>
+      <span class="xml-tag">&lt;version&gt;</span>${project.version}<span class="xml-tag">&lt;/version&gt;</span>
+    <span class="xml-tag">&lt;/dependency&gt;</span>
+    <span class="xml-tag">&lt;dependency&gt;</span>
+      <span class="xml-tag">&lt;groupId&gt;</span>com.example<span class="xml-tag">&lt;/groupId&gt;</span>
+      <span class="xml-tag">&lt;artifactId&gt;</span>my-api<span class="xml-tag">&lt;/artifactId&gt;</span>
+      <span class="xml-tag">&lt;version&gt;</span>${project.version}<span class="xml-tag">&lt;/version&gt;</span>
+    <span class="xml-tag">&lt;/dependency&gt;</span>
+  <span class="xml-tag">&lt;/dependencies&gt;</span>
+<span class="xml-tag">&lt;/dependencyManagement&gt;</span></code></pre>
+
+<div class="analogy-box">
+  <p>前端类比：这就是 monorepo 根目录 <code>package.json</code> 里的 <code>pnpm.overrides</code> 或 <code>resolutions</code>——在一个地方锁定所有子包使用的依赖版本。子包声明依赖时不需要写版本号，由根配置统一控制。</p>
+  <p>好处：升级版本时只改一处。如果要把 mybatis-plus 从 3.5.5 升到 3.5.6，只需要在父 POM 改一个数字。</p>
+</div>
+
+<h2>properties 继承与覆盖</h2>
+
+<p>父 POM 的 <code>&lt;properties&gt;</code> 会被所有子模块继承。子模块可以覆盖任何属性值。</p>
+
+<pre><code><span class="xml-comment">&lt;!-- 父 POM --&gt;</span>
+<span class="xml-tag">&lt;properties&gt;</span>
+  <span class="xml-tag">&lt;java.version&gt;</span>17<span class="xml-tag">&lt;/java.version&gt;</span>
+  <span class="xml-tag">&lt;maven.compiler.source&gt;</span>17<span class="xml-tag">&lt;/maven.compiler.source&gt;</span>
+  <span class="xml-tag">&lt;maven.compiler.target&gt;</span>17<span class="xml-tag">&lt;/maven.compiler.target&gt;</span>
+  <span class="xml-tag">&lt;project.build.sourceEncoding&gt;</span>UTF-8<span class="xml-tag">&lt;/project.build.sourceEncoding&gt;</span>
+
+  <span class="xml-comment">&lt;!-- 依赖版本集中管理 --&gt;</span>
+  <span class="xml-tag">&lt;spring-boot.version&gt;</span>3.2.0<span class="xml-tag">&lt;/spring-boot.version&gt;</span>
+  <span class="xml-tag">&lt;mybatis-plus.version&gt;</span>3.5.5<span class="xml-tag">&lt;/mybatis-plus.version&gt;</span>
+  <span class="xml-tag">&lt;mysql.version&gt;</span>8.0.33<span class="xml-tag">&lt;/mysql.version&gt;</span>
+<span class="xml-tag">&lt;/properties&gt;</span>
+
+<span class="xml-comment">&lt;!-- dependencyManagement 中使用属性 --&gt;</span>
+<span class="xml-tag">&lt;dependencyManagement&gt;</span>
+  <span class="xml-tag">&lt;dependencies&gt;</span>
+    <span class="xml-tag">&lt;dependency&gt;</span>
+      <span class="xml-tag">&lt;groupId&gt;</span>org.mybatis.plus<span class="xml-tag">&lt;/groupId&gt;</span>
+      <span class="xml-tag">&lt;artifactId&gt;</span>mybatis-plus-boot-starter<span class="xml-tag">&lt;/artifactId&gt;</span>
+      <span class="xml-tag">&lt;version&gt;</span>${mybatis-plus.version}<span class="xml-tag">&lt;/version&gt;</span>
+    <span class="xml-tag">&lt;/dependency&gt;</span>
+  <span class="xml-tag">&lt;/dependencies&gt;</span>
+<span class="xml-tag">&lt;/dependencyManagement&gt;</span></code></pre>
+
+<p>子模块覆盖属性：</p>
+
+<pre><code><span class="xml-comment">&lt;!-- my-service/pom.xml — 子模块 --&gt;</span>
+<span class="xml-tag">&lt;properties&gt;</span>
+  <span class="xml-comment">&lt;!-- 覆盖父 POM 的编码设置（通常不需要） --&gt;</span>
+  <span class="xml-tag">&lt;project.build.sourceEncoding&gt;</span>GBK<span class="xml-tag">&lt;/project.build.sourceEncoding&gt;</span>
+<span class="xml-tag">&lt;/properties&gt;</span></code></pre>
+
+<div class="callout callout-warning">
+  <div class="callout-title">最佳实践</div>
+  <p>一般不推荐子模块覆盖父 POM 的属性——这破坏了"统一管理"的初衷。除非某个模块确实需要不同的编码格式或特殊的编译器参数。版本号属性尤其不应该在子模块中覆盖。</p>
+</div>
+
+<h3>${project.version} 的妙用</h3>
+
+<p><code>${project.version}</code> 是一个内置属性，代表当前项目的版本号。在多模块项目中，它通常用来引用兄弟模块：</p>
+
+<pre><code><span class="xml-comment">&lt;!-- my-service 依赖 my-api --&gt;</span>
+<span class="xml-tag">&lt;dependency&gt;</span>
+  <span class="xml-tag">&lt;groupId&gt;</span>com.example<span class="xml-tag">&lt;/groupId&gt;</span>
+  <span class="xml-tag">&lt;artifactId&gt;</span>my-api<span class="xml-tag">&lt;/artifactId&gt;</span>
+  <span class="xml-tag">&lt;version&gt;</span>${project.version}<span class="xml-tag">&lt;/version&gt;</span>  <span class="xml-comment">&lt;!-- 自动使用当前版本号 --&gt;</span>
+<span class="xml-tag">&lt;/dependency&gt;</span></code></pre>
+
+<p>当父 POM 的版本号从 <code>1.0.0-SNAPSHOT</code> 升到 <code>2.0.0</code> 时，所有模块之间的依赖版本自动同步——不需要逐个修改。</p>
+
+<h2>公共依赖提取到父 POM</h2>
+
+<p>如果多个子模块都需要某个依赖（如 JUnit、Lombok），直接在父 POM 的 <code>&lt;dependencies&gt;</code> 中声明——所有子模块自动继承，不需要重复声明：</p>
+
+<pre><code><span class="xml-comment">&lt;!-- 父 POM --&gt;</span>
+<span class="xml-tag">&lt;dependencies&gt;</span>
+  <span class="xml-comment">&lt;!-- 所有子模块都需要的依赖 --&gt;</span>
+  <span class="xml-tag">&lt;dependency&gt;</span>
+    <span class="xml-tag">&lt;groupId&gt;</span>org.projectlombok<span class="xml-tag">&lt;/groupId&gt;</span>
+    <span class="xml-tag">&lt;artifactId&gt;</span>lombok<span class="xml-tag">&lt;/artifactId&gt;</span>
+    <span class="xml-tag">&lt;version&gt;</span>1.18.30<span class="xml-tag">&lt;/version&gt;</span>
+    <span class="xml-tag">&lt;scope&gt;</span>provided<span class="xml-tag">&lt;/scope&gt;</span>
+  <span class="xml-tag">&lt;/dependency&gt;</span>
+  <span class="xml-tag">&lt;dependency&gt;</span>
+    <span class="xml-tag">&lt;groupId&gt;</span>org.junit.jupiter<span class="xml-tag">&lt;/groupId&gt;</span>
+    <span class="xml-tag">&lt;artifactId&gt;</span>junit-jupiter<span class="xml-tag">&lt;/artifactId&gt;</span>
+    <span class="xml-tag">&lt;version&gt;</span>5.10.1<span class="xml-tag">&lt;/version&gt;</span>
+    <span class="xml-tag">&lt;scope&gt;</span>test<span class="xml-tag">&lt;/scope&gt;</span>
+  <span class="xml-tag">&lt;/dependency&gt;</span>
+<span class="xml-tag">&lt;/dependencies&gt;</span></code></pre>
+
+<div class="analogy-box">
+  <p>前端类比：类似于 monorepo 根 <code>package.json</code> 的 <code>devDependencies</code> 里放 eslint、prettier 等公共工具——所有子包共享，不需要每个包单独安装。</p>
+  <p>注意区别：<code>&lt;dependencies&gt;</code> 放在父 POM 中会被所有子模块<strong>实际引入</strong>；<code>&lt;dependencyManagement&gt;</code> 只是声明版本，子模块需要自己声明才引入。</p>
+</div>
+
+<h2>模块间的依赖关系设计</h2>
+
+<p>多模块项目的核心是<strong>依赖方向</strong>。好的设计应该遵循"上层依赖下层，下层不知道上层"的原则：</p>
+
+<div class="dep-flow">
+  <div class="dep-node api-node">my-api</div>
+  <div class="dep-arrow">→</div>
+  <div class="dep-node service-node">my-service</div>
+  <div class="dep-arrow">→</div>
+  <div class="dep-node dao-node">my-dao</div>
+</div>
+
+<div class="dep-flow">
+  <div class="dep-node common-node">my-common</div>
+  <div class="dep-arrow">←</div>
+  <div class="dep-node api-node">my-api</div>
+  <div class="dep-arrow" style="visibility:hidden">→</div>
+  <div class="dep-node service-node">my-service</div>
+  <div class="dep-arrow" style="visibility:hidden">→</div>
+  <div class="dep-node dao-node">my-dao</div>
+</div>
+
+<p>典型的三层架构模块划分：</p>
+
+<div class="layer-cards">
+  <div class="layer-card api">
+    <div class="lc-name">my-api（接口层）</div>
+    <div class="lc-desc">定义 Controller、DTO、请求/响应对象。对外暴露的 API 契约。可以被其他服务引用作为 SDK。</div>
+    <div class="lc-deps">依赖: my-common</div>
+    <div class="lc-frontend">≈ 前端的 @types 包 — 定义接口契约，不包含实现</div>
+  </div>
+  <div class="layer-card service">
+    <div class="lc-name">my-service（业务层）</div>
+    <div class="lc-desc">实现业务逻辑。调用 DAO 层获取数据，处理业务规则，返回 DTO。</div>
+    <div class="lc-deps">依赖: my-api, my-dao, my-common</div>
+    <div class="lc-frontend">≈ 前端的 composables/hooks — 封装业务逻辑</div>
+  </div>
+  <div class="layer-card dao">
+    <div class="lc-name">my-dao（数据访问层）</div>
+    <div class="lc-desc">数据库操作：MyBatis Mapper、SQL 映射、Entity 定义。只和数据源打交道。</div>
+    <div class="lc-deps">依赖: my-common</div>
+    <div class="lc-frontend">≈ 前端的 API client / fetch 层 — 封装数据获取逻辑</div>
+  </div>
+  <div class="layer-card common">
+    <div class="lc-name">my-common（公共层）</div>
+    <div class="lc-desc">工具类、常量、通用异常、基础配置。被所有其他模块依赖。</div>
+    <div class="lc-deps">依赖: 无（或只有第三方工具库）</div>
+    <div class="lc-frontend">≈ 前端的 utils / shared 包 — 纯工具函数，无业务逻辑</div>
+  </div>
+</div>
+
+<div class="callout callout-warning">
+  <div class="callout-title">依赖方向的红线</div>
+  <p><strong>绝不能出现循环依赖</strong>：my-api 不能依赖 my-service，my-service 不能依赖 my-api（如果 api 已经依赖了 service）。Maven 的 reactor 会在构建时检测到循环依赖并报错。</p>
+  <p>记住原则：<strong>common 在最底层，api 定义契约，service 组装逻辑，dao 操作数据</strong>。依赖方向永远是上→下。</p>
+</div>
+
+<h2>实操：拆分单模块项目为多模块</h2>
+
+<h3>Step 1：创建父项目</h3>
+
+<pre><code>mkdir my-shop && cd my-shop
+
+<span class="comment"># 创建父 POM</span>
+cat > pom.xml << 'EOF'
+<span class="xml-tag">&lt;project</span> xmlns="http://maven.apache.org/POM/4.0.0"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xsi:schemaLocation="http://maven.apache.org/POM/4.0.0
+  http://maven.apache.org/xsd/maven-4.0.0.xsd"<span class="xml-tag">&gt;</span>
+  <span class="xml-tag">&lt;modelVersion&gt;</span>4.0.0<span class="xml-tag">&lt;/modelVersion&gt;</span>
+
+  <span class="xml-tag">&lt;groupId&gt;</span>com.example<span class="xml-tag">&lt;/groupId&gt;</span>
+  <span class="xml-tag">&lt;artifactId&gt;</span>my-shop<span class="xml-tag">&lt;/artifactId&gt;</span>
+  <span class="xml-tag">&lt;version&gt;</span>1.0.0-SNAPSHOT<span class="xml-tag">&lt;/version&gt;</span>
+  <span class="xml-tag">&lt;packaging&gt;</span>pom<span class="xml-tag">&lt;/packaging&gt;</span>
+  <span class="xml-tag">&lt;name&gt;</span>My Shop<span class="xml-tag">&lt;/name&gt;</span>
+
+  <span class="xml-tag">&lt;modules&gt;</span>
+    <span class="xml-tag">&lt;module&gt;</span>my-shop-common<span class="xml-tag">&lt;/module&gt;</span>
+    <span class="xml-tag">&lt;module&gt;</span>my-shop-dao<span class="xml-tag">&lt;/module&gt;</span>
+    <span class="xml-tag">&lt;module&gt;</span>my-shop-api<span class="xml-tag">&lt;/module&gt;</span>
+    <span class="xml-tag">&lt;module&gt;</span>my-shop-service<span class="xml-tag">&lt;/module&gt;</span>
+  <span class="xml-tag">&lt;/modules&gt;</span>
+
+  <span class="xml-tag">&lt;properties&gt;</span>
+    <span class="xml-tag">&lt;maven.compiler.source&gt;</span>17<span class="xml-tag">&lt;/maven.compiler.source&gt;</span>
+    <span class="xml-tag">&lt;maven.compiler.target&gt;</span>17<span class="xml-tag">&lt;/maven.compiler.target&gt;</span>
+    <span class="xml-tag">&lt;project.build.sourceEncoding&gt;</span>UTF-8<span class="xml-tag">&lt;/project.build.sourceEncoding&gt;</span>
+  <span class="xml-tag">&lt;/properties&gt;</span>
+
+  <span class="xml-tag">&lt;dependencyManagement&gt;</span>
+    <span class="xml-tag">&lt;dependencies&gt;</span>
+      <span class="xml-comment">&lt;!-- 内部模块 --&gt;</span>
+      <span class="xml-tag">&lt;dependency&gt;</span>
+        <span class="xml-tag">&lt;groupId&gt;</span>com.example<span class="xml-tag">&lt;/groupId&gt;</span>
+        <span class="xml-tag">&lt;artifactId&gt;</span>my-shop-common<span class="xml-tag">&lt;/artifactId&gt;</span>
+        <span class="xml-tag">&lt;version&gt;</span>${project.version}<span class="xml-tag">&lt;/version&gt;</span>
+      <span class="xml-tag">&lt;/dependency&gt;</span>
+      <span class="xml-tag">&lt;dependency&gt;</span>
+        <span class="xml-tag">&lt;groupId&gt;</span>com.example<span class="xml-tag">&lt;/groupId&gt;</span>
+        <span class="xml-tag">&lt;artifactId&gt;</span>my-shop-dao<span class="xml-tag">&lt;/artifactId&gt;</span>
+        <span class="xml-tag">&lt;version&gt;</span>${project.version}<span class="xml-tag">&lt;/version&gt;</span>
+      <span class="xml-tag">&lt;/dependency&gt;</span>
+      <span class="xml-tag">&lt;dependency&gt;</span>
+        <span class="xml-tag">&lt;groupId&gt;</span>com.example<span class="xml-tag">&lt;/groupId&gt;</span>
+        <span class="xml-tag">&lt;artifactId&gt;</span>my-shop-api<span class="xml-tag">&lt;/artifactId&gt;</span>
+        <span class="xml-tag">&lt;version&gt;</span>${project.version}<span class="xml-tag">&lt;/version&gt;</span>
+      <span class="xml-tag">&lt;/dependency&gt;</span>
+    <span class="xml-tag">&lt;/dependencies&gt;</span>
+  <span class="xml-tag">&lt;/dependencyManagement&gt;</span>
+
+  <span class="xml-comment">&lt;!-- 所有子模块公共依赖 --&gt;</span>
+  <span class="xml-tag">&lt;dependencies&gt;</span>
+    <span class="xml-tag">&lt;dependency&gt;</span>
+      <span class="xml-tag">&lt;groupId&gt;</span>org.projectlombok<span class="xml-tag">&lt;/groupId&gt;</span>
+      <span class="xml-tag">&lt;artifactId&gt;</span>lombok<span class="xml-tag">&lt;/artifactId&gt;</span>
+      <span class="xml-tag">&lt;version&gt;</span>1.18.30<span class="xml-tag">&lt;/version&gt;</span>
+      <span class="xml-tag">&lt;scope&gt;</span>provided<span class="xml-tag">&lt;/scope&gt;</span>
+    <span class="xml-tag">&lt;/dependency&gt;</span>
+  <span class="xml-tag">&lt;/dependencies&gt;</span>
+<span class="xml-tag">&lt;/project&gt;</span>
+EOF</code></pre>
+
+<h3>Step 2：创建 common 模块</h3>
+
+<div class="cmd-output"><span class="prompt">$</span> mkdir -p my-shop-common/src/main/java/com/example/shop/common
+
+cat > my-shop-common/pom.xml << 'EOF'
+<span class="xml-tag">&lt;project&gt;</span>
+  <span class="xml-tag">&lt;parent&gt;</span>
+    <span class="xml-tag">&lt;groupId&gt;</span>com.example<span class="xml-tag">&lt;/groupId&gt;</span>
+    <span class="xml-tag">&lt;artifactId&gt;</span>my-shop<span class="xml-tag">&lt;/artifactId&gt;</span>
+    <span class="xml-tag">&lt;version&gt;</span>1.0.0-SNAPSHOT<span class="xml-tag">&lt;/version&gt;</span>
+  <span class="xml-tag">&lt;/parent&gt;</span>
+  <span class="xml-tag">&lt;artifactId&gt;</span>my-shop-common<span class="xml-tag">&lt;/artifactId&gt;</span>
+<span class="xml-tag">&lt;/project&gt;</span>
+EOF</div>
+
+<pre><code><span class="comment">// my-shop-common/src/main/java/com/example/shop/common/Result.java</span>
+package com.example.shop.common;
+
+import lombok.Data;
+
+<span class="comment">// 统一响应格式——所有模块共享</span>
+@Data
+public class Result&lt;T&gt; {
+    private int code;
+    private String message;
+    private T data;
+
+    public static &lt;T&gt; Result&lt;T&gt; ok(T data) {
+        Result&lt;T&gt; r = new Result&lt;&gt;();
+        r.setCode(200);
+        r.setMessage("success");
+        r.setData(data);
+        return r;
+    }
+
+    public static Result&lt;?&gt; fail(String message) {
+        Result&lt;?&gt; r = new Result&lt;&gt;();
+        r.setCode(500);
+        r.setMessage(message);
+        return r;
+    }
+}</code></pre>
+
+<h3>Step 3：创建 dao 模块</h3>
+
+<pre><code><span class="xml-comment">&lt;!-- my-shop-dao/pom.xml --&gt;</span>
+<span class="xml-tag">&lt;project&gt;</span>
+  <span class="xml-tag">&lt;parent&gt;</span>
+    <span class="xml-tag">&lt;groupId&gt;</span>com.example<span class="xml-tag">&lt;/groupId&gt;</span>
+    <span class="xml-tag">&lt;artifactId&gt;</span>my-shop<span class="xml-tag">&lt;/artifactId&gt;</span>
+    <span class="xml-tag">&lt;version&gt;</span>1.0.0-SNAPSHOT<span class="xml-tag">&lt;/version&gt;</span>
+  <span class="xml-tag">&lt;/parent&gt;</span>
+  <span class="xml-tag">&lt;artifactId&gt;</span>my-shop-dao<span class="xml-tag">&lt;/artifactId&gt;</span>
+
+  <span class="xml-tag">&lt;dependencies&gt;</span>
+    <span class="xml-comment">&lt;!-- 依赖 common --&gt;</span>
+    <span class="xml-tag">&lt;dependency&gt;</span>
+      <span class="xml-tag">&lt;groupId&gt;</span>com.example<span class="xml-tag">&lt;/groupId&gt;</span>
+      <span class="xml-tag">&lt;artifactId&gt;</span>my-shop-common<span class="xml-tag">&lt;/artifactId&gt;</span>
+    <span class="xml-tag">&lt;/dependency&gt;</span>
+  <span class="xml-tag">&lt;/dependencies&gt;</span>
+<span class="xml-tag">&lt;/project&gt;</span></code></pre>
+
+<h3>Step 4：创建 api 模块</h3>
+
+<pre><code><span class="xml-comment">&lt;!-- my-shop-api/pom.xml --&gt;</span>
+<span class="xml-tag">&lt;project&gt;</span>
+  <span class="xml-tag">&lt;parent&gt;</span>
+    <span class="xml-tag">&lt;groupId&gt;</span>com.example<span class="xml-tag">&lt;/groupId&gt;</span>
+    <span class="xml-tag">&lt;artifactId&gt;</span>my-shop<span class="xml-tag">&lt;/artifactId&gt;</span>
+    <span class="xml-tag">&lt;version&gt;</span>1.0.0-SNAPSHOT<span class="xml-tag">&lt;/version&gt;</span>
+  <span class="xml-tag">&lt;/parent&gt;</span>
+  <span class="xml-tag">&lt;artifactId&gt;</span>my-shop-api<span class="xml-tag">&lt;/artifactId&gt;</span>
+
+  <span class="xml-tag">&lt;dependencies&gt;</span>
+    <span class="xml-comment">&lt;!-- 依赖 common --&gt;</span>
+    <span class="xml-tag">&lt;dependency&gt;</span>
+      <span class="xml-tag">&lt;groupId&gt;</span>com.example<span class="xml-tag">&lt;/groupId&gt;</span>
+      <span class="xml-tag">&lt;artifactId&gt;</span>my-shop-common<span class="xml-tag">&lt;/artifactId&gt;</span>
+    <span class="xml-tag">&lt;/dependency&gt;</span>
+  <span class="xml-tag">&lt;/dependencies&gt;</span>
+<span class="xml-tag">&lt;/project&gt;</span></code></pre>
+
+<h3>Step 5：创建 service 模块（依赖最多）</h3>
+
+<pre><code><span class="xml-comment">&lt;!-- my-shop-service/pom.xml --&gt;</span>
+<span class="xml-tag">&lt;project&gt;</span>
+  <span class="xml-tag">&lt;parent&gt;</span>
+    <span class="xml-tag">&lt;groupId&gt;</span>com.example<span class="xml-tag">&lt;/groupId&gt;</span>
+    <span class="xml-tag">&lt;artifactId&gt;</span>my-shop<span class="xml-tag">&lt;/artifactId&gt;</span>
+    <span class="xml-tag">&lt;version&gt;</span>1.0.0-SNAPSHOT<span class="xml-tag">&lt;/version&gt;</span>
+  <span class="xml-tag">&lt;/parent&gt;</span>
+  <span class="xml-tag">&lt;artifactId&gt;</span>my-shop-service<span class="xml-tag">&lt;/artifactId&gt;</span>
+
+  <span class="xml-tag">&lt;dependencies&gt;</span>
+    <span class="xml-comment">&lt;!-- 依赖 api + dao + common --&gt;</span>
+    <span class="xml-tag">&lt;dependency&gt;</span>
+      <span class="xml-tag">&lt;groupId&gt;</span>com.example<span class="xml-tag">&lt;/groupId&gt;</span>
+      <span class="xml-tag">&lt;artifactId&gt;</span>my-shop-api<span class="xml-tag">&lt;/artifactId&gt;</span>
+    <span class="xml-tag">&lt;/dependency&gt;</span>
+    <span class="xml-tag">&lt;dependency&gt;</span>
+      <span class="xml-tag">&lt;groupId&gt;</span>com.example<span class="xml-tag">&lt;/groupId&gt;</span>
+      <span class="xml-tag">&lt;artifactId&gt;</span>my-shop-dao<span class="xml-tag">&lt;/artifactId&gt;</span>
+    <span class="xml-tag">&lt;/dependency&gt;</span>
+    <span class="xml-comment">&lt;!-- common 不需要显式声明——通过 api/dao 传递依赖 --&gt;</span>
+  <span class="xml-tag">&lt;/dependencies&gt;</span>
+<span class="xml-tag">&lt;/project&gt;</span></code></pre>
+
+<h3>Step 6：构建整个项目</h3>
+
+<div class="cmd-output"><span class="prompt">$</span> mvn clean install
+
+<span class="comment">[INFO] Scanning for projects...</span>
+<span class="comment">[INFO] Reactor Build Order:    </span> <span class="highlight">← 注意构建顺序！</span>
+<span class="comment">[INFO]   My Shop [pom]</span>
+<span class="comment">[INFO]   my-shop-common [jar]</span>  <span class="highlight">← 最先构建（没有依赖）</span>
+<span class="comment">[INFO]   my-shop-dao [jar]</span>     <span class="highlight">← 第二（依赖 common）</span>
+<span class="comment">[INFO]   my-shop-api [jar]</span>     <span class="highlight">← 第三（依赖 common）</span>
+<span class="comment">[INFO]   my-shop-service [jar]</span> <span class="highlight">← 最后（依赖 api + dao）</span>
+
+<span class="comment">[INFO] --- maven-clean-plugin ---</span>
+<span class="comment">[INFO] --- maven-compiler-plugin ---</span>
+<span class="comment">[INFO] --- maven-install-plugin ---</span>
+
+<span class="success">[INFO] Reactor Summary for My Shop 1.0.0-SNAPSHOT:</span>
+<span class="success">[INFO] My Shop ............... SUCCESS [  0.100 s]</span>
+<span class="success">[INFO] my-shop-common ........ SUCCESS [  2.345 s]</span>
+<span class="success">[INFO] my-shop-dao ........... SUCCESS [  1.234 s]</span>
+<span class="success">[INFO] my-shop-api ........... SUCCESS [  1.123 s]</span>
+<span class="success">[INFO] my-shop-service ....... SUCCESS [  1.456 s]</span>
+<span class="success">[INFO] BUILD SUCCESS</span></div>
+
+<div class="sidenote">
+  <span class="sidenote-label">Reactor 的魔法</span>
+  Maven 的 reactor 机制自动分析了模块间的依赖关系，计算出正确的构建顺序：common → dao → api → service。你不需要在 <code>&lt;modules&gt;</code> 中手动排序——即使 modules 标签的顺序是 service, api, dao, common，reactor 也会自动调整。
+</div>
+
+<h3>Step 7：验证模块间依赖</h3>
+
+<div class="cmd-output"><span class="prompt">$</span> <span class="comment"># 查看 service 模块的依赖树</span>
+<span class="prompt">$</span> mvn dependency:tree -pl my-shop-service
+
+<span class="comment">com.example:my-shop-service:jar:1.0.0-SNAPSHOT</span>
+├── com.example:<span class="highlight">my-shop-api</span>:jar:1.0.0-SNAPSHOT:compile
+│   └── com.example:<span class="highlight">my-shop-common</span>:jar:1.0.0-SNAPSHOT:compile
+├── com.example:<span class="highlight">my-shop-dao</span>:jar:1.0.0-SNAPSHOT:compile
+│   └── com.example:<span class="highlight">my-shop-common</span>:jar:1.0.0-SNAPSHOT:compile
+└── org.projectlombok:lombok:jar:1.18.30:provided
+
+<span class="comment"># common 出现了两次，但 Maven 自动去重——只引入一次</span></div>
+
+<h2>交互式测验</h2>
+
+<div class="quiz" id="quiz1">
+  <div class="quiz-title">Q1: 父 POM 的 packaging 必须设为什么？</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz1', this, false)">A. jar</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz1', this, false)">B. war</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz1', this, true)">C. pom</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz1', this, false)">D. 不需要设置，默认即可</div>
+  <div class="quiz-feedback" id="quiz1-feedback"></div>
+</div>
+
+<div class="quiz" id="quiz2">
+  <div class="quiz-title">Q2: 继承（Inheritance）和聚合（Aggregation）的区别是什么？</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz2', this, false)">A. 两者完全相同，只是叫法不同</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz2', this, true)">B. 继承是子模块获得父 POM 的配置；聚合是父模块批量管理子模块的构建</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz2', this, false)">C. 继承用于依赖管理，聚合用于插件管理</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz2', this, false)">D. 继承只能在父 POM 中使用，聚合只能在子模块中使用</div>
+  <div class="quiz-feedback" id="quiz2-feedback"></div>
+</div>
+
+<div class="quiz" id="quiz3">
+  <div class="quiz-title">Q3: 子模块引用兄弟模块时，version 应该怎么写？</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz3', this, false)">A. 手动写死版本号，如 1.0.0-SNAPSHOT</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz3', this, true)">B. 使用 ${project.version}，自动跟随父 POM 的版本号</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz3', this, false)">C. 不需要写 version，Maven 自动解析</div>
+  <div class="quiz-option" onclick="checkAnswer('quiz3', this, false)">D. 使用 ${parent.version} 引用父模块版本</div>
+  <div class="quiz-feedback" id="quiz3-feedback"></div>
+</div>
+
+<h2>本课小结</h2>
+
+<p>这节课建立了多模块项目的完整认知框架：</p>
+
+<p><strong>为什么需要多模块：</strong>代码隔离（编译期约束边界）、增量构建、统一依赖管理、独立复用、团队协作。和前端 monorepo 的动机完全一致。</p>
+
+<p><strong>parent + modules 结构：</strong>父 POM 的 packaging 必须是 pom，通过 <code>&lt;modules&gt;</code> 列出子模块，子模块通过 <code>&lt;parent&gt;</code> 指回父 POM。子模块只需要声明 artifactId，groupId 和 version 从父继承。</p>
+
+<p><strong>继承 vs 聚合：</strong>继承是"子模块获得父 POM 的配置"（properties、dependencyManagement、plugins），聚合是"父模块批量构建子模块"。实际项目中两者同时使用。</p>
+
+<p><strong>dependencyManagement：</strong>在父 POM 中统一管理所有依赖和内部模块的版本。子模块声明依赖不需要写版本号。升级版本只改一处。</p>
+
+<p><strong>模块间依赖设计：</strong>遵循"上→下"原则——common 在最底层，api 定义契约，service 组装逻辑，dao 操作数据。绝不能出现循环依赖。</p>
+
+<p><strong>Reactor 机制：</strong>Maven 自动分析模块间依赖关系，计算出正确的构建顺序。你不需要手动排序 modules 标签。</p>
+
+<h2>课后练习</h2>
+
+<ol>
+  <li>按照实操步骤，在终端中创建 my-shop 多模块项目，运行 <code>mvn clean install</code>，观察 Reactor 的构建顺序</li>
+  <li>故意把 <code>&lt;modules&gt;</code> 的顺序打乱（service 放第一个），重新构建，验证 Reactor 是否仍然能正确排序</li>
+  <li>在 my-shop-api 中创建一个 DTO 类（如 <code>UserDTO</code>），在 my-shop-service 中引用它，验证模块间代码引用是否正常工作</li>
+  <li>尝试制造一个循环依赖（让 common 依赖 service），运行 <code>mvn compile</code>，观察 Maven 的报错信息</li>
+</ol>
+
+<div class="followup-reminder">
+  <strong>有疑问？随时提问</strong>
+  比如"模块间依赖的传递规则是怎样的？""如果两个子模块需要不同版本的同一个依赖怎么办？""多模块项目怎么和 Spring Boot parent 配合？"——下节课会深入模块间依赖和构建顺序的细节。
+</div>
+
+</div>
+
+<div class="lesson-footer">
+  <span><a href="0008-common-plugins.html">← 上一课</a></span>
+  <span>下一课：<a href="0010-reactor-build-order.html" class="next-lesson">模块间依赖与构建顺序 →</a></span>
+  <a href="../GLOSSARY.md">术语表</a>
+</div>
+
+<script>
+function checkAnswer(quizId, el, isCorrect) {
+  const quiz = document.getElementById(quizId);
+  const options = quiz.querySelectorAll('.quiz-option');
+  const feedback = document.getElementById(quizId + '-feedback');
+  if (quiz.dataset.answered) return;
+  quiz.dataset.answered = 'true';
+  options.forEach(opt => { opt.style.cursor = 'default'; opt.style.opacity = '0.6'; });
+  if (isCorrect) {
+    el.classList.add('correct'); el.style.opacity = '1';
+    feedback.textContent = '正确！你已经理解了 Maven 多模块项目的核心结构。';
+    feedback.style.background = '#d4edda'; feedback.style.color = '#155724';
+  } else {
+    el.classList.add('wrong'); el.style.opacity = '1';
+    options.forEach(opt => { if (opt.onclick.toString().includes('true')) { opt.classList.add('correct'); opt.style.opacity = '1'; } });
+    feedback.textContent = '不太对。回顾一下对应章节，理解继承与聚合的区别以及多模块的设计原则。';
+    feedback.style.background = '#f8d7da'; feedback.style.color = '#721c24';
+  }
+  feedback.classList.add('show');
+}
+</script>
+
+</body>
+</html>
