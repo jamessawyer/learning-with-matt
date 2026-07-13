@@ -1,0 +1,521 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Redis 系统性学习 — 课程总览</title>
+  <link rel="stylesheet" href="assets/styles.css">
+  <style>
+    .hero {
+      text-align: center;
+      padding: 40px 20px 30px;
+      border-bottom: 2px solid var(--accent);
+      margin-bottom: 2em;
+    }
+    .hero h1 {
+      font-size: 2.4em;
+      margin-bottom: 0.3em;
+    }
+    .hero .subtitle {
+      font-family: var(--font-sans);
+      font-size: 1.05em;
+      color: var(--text-muted);
+    }
+    .hero .progress-bar {
+      margin-top: 20px;
+      height: 8px;
+      background: var(--bg-code);
+      border-radius: 4px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+    }
+    .hero .progress-fill {
+      height: 100%;
+      width: 100%;
+      background: linear-gradient(90deg, #d4380d, #fa8c16, #52c41a);
+      border-radius: 4px;
+    }
+    .hero .progress-label {
+      font-family: var(--font-sans);
+      font-size: 0.85em;
+      color: var(--text-light);
+      margin-top: 6px;
+    }
+
+    .track {
+      margin: 2.5em 0;
+    }
+    .track-header {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 1em;
+    }
+    .track-icon {
+      font-size: 1.6em;
+    }
+    .track-title {
+      font-family: var(--font-sans);
+      font-size: 1.3em;
+      font-weight: 700;
+    }
+    .track-desc {
+      font-family: var(--font-sans);
+      font-size: 0.9em;
+      color: var(--text-muted);
+    }
+
+    .lesson-card {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 18px 22px;
+      margin: 1em 0;
+      background: #fff;
+      box-shadow: var(--shadow);
+      transition: all 0.2s;
+      text-decoration: none;
+      display: block;
+      color: var(--text);
+    }
+    .lesson-card:hover {
+      border-color: var(--accent);
+      box-shadow: 0 2px 8px rgba(212,56,13,0.12);
+      transform: translateY(-1px);
+    }
+    .lesson-card:hover .lesson-title {
+      color: var(--accent);
+    }
+    .lesson-card .lesson-header {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 6px;
+    }
+    .lesson-card .lesson-num {
+      font-family: var(--font-mono);
+      font-size: 0.8em;
+      font-weight: 700;
+      color: #fff;
+      background: var(--accent);
+      padding: 2px 8px;
+      border-radius: 3px;
+      min-width: 28px;
+      text-align: center;
+    }
+    .lesson-card .lesson-title {
+      font-family: var(--font-sans);
+      font-size: 1.1em;
+      font-weight: 600;
+      transition: color 0.2s;
+    }
+    .lesson-card .lesson-status {
+      margin-left: auto;
+      font-family: var(--font-sans);
+      font-size: 0.8em;
+      color: #52c41a;
+      font-weight: 600;
+    }
+    .lesson-card .lesson-summary {
+      font-size: 0.92em;
+      color: var(--text-muted);
+      line-height: 1.6;
+      margin-bottom: 8px;
+    }
+    .lesson-card .lesson-tags {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .lesson-card .tag {
+      font-family: var(--font-mono);
+      font-size: 0.78em;
+      padding: 2px 8px;
+      border-radius: 3px;
+      background: var(--bg-code);
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+    }
+    .lesson-card .tag.hot {
+      background: var(--accent-light);
+      border-color: #f5c078;
+      color: var(--accent);
+    }
+
+    .resources-section {
+      margin-top: 3em;
+      padding-top: 2em;
+      border-top: 2px solid var(--border);
+    }
+    .resources-section h2 {
+      border-bottom: none;
+    }
+    .resource-list {
+      list-style: none;
+      padding: 0;
+    }
+    .resource-list li {
+      padding: 8px 0;
+      border-bottom: 1px dashed var(--border);
+      font-size: 0.92em;
+    }
+    .resource-list li:last-child { border-bottom: none; }
+    .resource-list .res-type {
+      font-family: var(--font-mono);
+      font-size: 0.8em;
+      color: var(--accent2);
+      font-weight: 600;
+      margin-right: 6px;
+    }
+
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 1em;
+      margin: 1.5em 0;
+    }
+    .stat-box {
+      text-align: center;
+      padding: 16px 12px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: #fff;
+    }
+    .stat-box .stat-num {
+      font-family: var(--font-sans);
+      font-size: 2em;
+      font-weight: 700;
+      color: var(--accent);
+    }
+    .stat-box .stat-label {
+      font-family: var(--font-sans);
+      font-size: 0.82em;
+      color: var(--text-muted);
+      margin-top: 4px;
+    }
+
+    .knowledge-map {
+      background: #fff;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 20px 24px;
+      margin: 1.5em 0;
+      font-size: 0.9em;
+    }
+    .knowledge-map h3 {
+      margin-top: 0;
+      color: var(--accent2);
+    }
+    .knowledge-map ul {
+      padding-left: 20px;
+    }
+    .knowledge-map li {
+      margin-bottom: 4px;
+    }
+
+    @media (max-width: 600px) {
+      .stats-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- ====== Hero ====== -->
+  <div class="hero">
+    <h1>Redis 系统性学习</h1>
+    <p class="subtitle">从基础语法到生产架构 · 12 课完整路线 · 理论 + 实践</p>
+    <div class="progress-bar"><div class="progress-fill"></div></div>
+    <p class="progress-label">12 / 12 课已完成 ✅</p>
+  </div>
+
+  <!-- ====== Stats ====== -->
+  <div class="stats-grid">
+    <div class="stat-box">
+      <div class="stat-num">12</div>
+      <div class="stat-label">课程总数</div>
+    </div>
+    <div class="stat-box">
+      <div class="stat-num">3</div>
+      <div class="stat-label">学习主线</div>
+    </div>
+    <div class="stat-box">
+      <div class="stat-num">60+</div>
+      <div class="stat-label">知识要点</div>
+    </div>
+  </div>
+
+  <!-- ====== Track 1: 高性能主线 ====== -->
+  <div class="track">
+    <div class="track-header">
+      <span class="track-icon">🔥</span>
+      <div>
+        <div class="track-title">高性能主线</div>
+        <div class="track-desc">数据类型选型 → 各类型深入 → 底层结构 → 持久化</div>
+      </div>
+    </div>
+
+    <a class="lesson-card" href="lessons/0001-data-type-selection.html">
+      <div class="lesson-header">
+        <span class="lesson-num">01</span>
+        <span class="lesson-title">数据类型选型思维</span>
+        <span class="lesson-status">✅ 已完成</span>
+      </div>
+      <p class="lesson-summary">建立"面对业务需求选对类型"的判断力。5 种类型的核心定位、典型场景、常见误用、选型决策树。</p>
+      <div class="lesson-tags">
+        <span class="tag">String</span>
+        <span class="tag">List</span>
+        <span class="tag">Set</span>
+        <span class="tag">Hash</span>
+        <span class="tag">Sorted Set</span>
+        <span class="tag hot">选型决策树</span>
+      </div>
+    </a>
+
+    <a class="lesson-card" href="lessons/0002-string-deep-dive.html">
+      <div class="lesson-header">
+        <span class="lesson-num">02</span>
+        <span class="lesson-title">String 深入——编码、命令与实战模式</span>
+        <span class="lesson-status">✅ 已完成</span>
+      </div>
+      <p class="lesson-summary">三种内部编码（int / embstr / raw）及 44 字节阈值原理、SET 选项详解、缓存/计数器/分布式锁三大模式。</p>
+      <div class="lesson-tags">
+        <span class="tag">SDS</span>
+        <span class="tag">redisObject</span>
+        <span class="tag">embstr 44B</span>
+        <span class="tag hot">分布式锁</span>
+      </div>
+    </a>
+
+    <a class="lesson-card" href="lessons/0003-list-deep-dive.html">
+      <div class="lesson-header">
+        <span class="lesson-num">03</span>
+        <span class="lesson-title">List 深入——底层演进、命令与实战模式</span>
+        <span class="lesson-status">✅ 已完成</span>
+      </div>
+      <p class="lesson-summary">三代底层演进（linkedlist+ziplist → quicklist → listpack）、连锁更新问题根因、Timeline/消息队列/栈三大模式。</p>
+      <div class="lesson-tags">
+        <span class="tag">quicklist</span>
+        <span class="tag">listpack</span>
+        <span class="tag">连锁更新</span>
+        <span class="tag hot">消息队列</span>
+      </div>
+    </a>
+
+    <a class="lesson-card" href="lessons/0004-set-deep-dive.html">
+      <div class="lesson-header">
+        <span class="lesson-num">04</span>
+        <span class="lesson-title">Set 深入——编码、运算与实战模式</span>
+        <span class="lesson-status">✅ 已完成</span>
+      </div>
+      <p class="lesson-summary">Redis 7 三级编码（intset → listpack → hashtable）、intset 升级机制、集合运算优化策略、标签系统/抽奖/唯一计数。</p>
+      <div class="lesson-tags">
+        <span class="tag">intset</span>
+        <span class="tag">listpack</span>
+        <span class="tag">SINTER 优化</span>
+        <span class="tag hot">标签系统</span>
+      </div>
+    </a>
+
+    <a class="lesson-card" href="lessons/0005-hash-deep-dive.html">
+      <div class="lesson-header">
+        <span class="lesson-num">05</span>
+        <span class="lesson-title">Hash 深入——编码、命令与实战模式</span>
+        <span class="lesson-status">✅ 已完成</span>
+      </div>
+      <p class="lesson-summary">listpack/hashtable 双编码、渐进式 rehash 四阶段、Hash vs String JSON 对比、对象存储/计数器组/购物车、field 级过期。</p>
+      <div class="lesson-tags">
+        <span class="tag">渐进式 rehash</span>
+        <span class="tag">HEXPIRE</span>
+        <span class="tag hot">对象存储</span>
+      </div>
+    </a>
+
+    <a class="lesson-card" href="lessons/0006-sorted-set-deep-dive.html">
+      <div class="lesson-header">
+        <span class="lesson-num">06</span>
+        <span class="lesson-title">Sorted Set 深入——跳表、编码与实战模式</span>
+        <span class="lesson-status">✅ 已完成</span>
+      </div>
+      <p class="lesson-summary">skiplist + dict 组合编码原理、跳表多层链表与随机层数、排行榜/延迟队列/滑动窗口限流、ZSet vs List 消息队列对比。</p>
+      <div class="lesson-tags">
+        <span class="tag">skiplist</span>
+        <span class="tag">跳表 vs 红黑树</span>
+        <span class="tag hot">排行榜</span>
+        <span class="tag hot">延迟队列</span>
+      </div>
+    </a>
+
+    <a class="lesson-card" href="lessons/0007-persistence.html">
+      <div class="lesson-header">
+        <span class="lesson-num">07</span>
+        <span class="lesson-title">持久化——RDB、AOF 与混合持久化</span>
+        <span class="lesson-status">✅ 已完成</span>
+      </div>
+      <p class="lesson-summary">RDB fork+COW 流程、AOF 三种刷盘策略、混合持久化、Redis 7 Multi-Part AOF、RDB vs AOF 选型策略、大 Key 影响。</p>
+      <div class="lesson-tags">
+        <span class="tag">COW</span>
+        <span class="tag">everysec</span>
+        <span class="tag">MP-AOF</span>
+        <span class="tag hot">生产选型</span>
+      </div>
+    </a>
+  </div>
+
+  <!-- ====== Track 2: 高可靠主线 ====== -->
+  <div class="track">
+    <div class="track-header">
+      <span class="track-icon">🛡</span>
+      <div>
+        <div class="track-title">高可靠主线</div>
+        <div class="track-desc">主从复制 → 哨兵机制 → 自动故障转移</div>
+      </div>
+    </div>
+
+    <a class="lesson-card" href="lessons/0008-replication.html">
+      <div class="lesson-header">
+        <span class="lesson-num">08</span>
+        <span class="lesson-title">主从复制——全量同步、增量同步与读写分离</span>
+        <span class="lesson-status">✅ 已完成</span>
+      </div>
+      <p class="lesson-summary">全量同步 6 步流程、部分重同步（replid+offset+backlog）、无盘复制、读写分离与主从延迟、复制风暴与树形复制。</p>
+      <div class="lesson-tags">
+        <span class="tag">PSYNC</span>
+        <span class="tag">repl-backlog</span>
+        <span class="tag">无盘复制</span>
+        <span class="tag hot">读写分离</span>
+      </div>
+    </a>
+
+    <a class="lesson-card" href="lessons/0009-sentinel.html">
+      <div class="lesson-header">
+        <span class="lesson-num">09</span>
+        <span class="lesson-title">哨兵机制——监控、选举与自动故障转移</span>
+        <span class="lesson-status">✅ 已完成</span>
+      </div>
+      <p class="lesson-summary">SDOWN vs ODOWN、Raft 式 Leader 选举、故障转移 4 步、选新 Master 三轮考察、哨兵集群发现机制、TILT 模式。</p>
+      <div class="lesson-tags">
+        <span class="tag">quorum</span>
+        <span class="tag">Raft 选举</span>
+        <span class="tag">parallel-syncs</span>
+        <span class="tag hot">自动故障转移</span>
+      </div>
+    </a>
+  </div>
+
+  <!-- ====== Track 3: 高可扩展主线 ====== -->
+  <div class="track">
+    <div class="track-header">
+      <span class="track-icon">📈</span>
+      <div>
+        <div class="track-title">高可扩展主线</div>
+        <div class="track-desc">数据分片 → 负载均衡 → 集群</div>
+      </div>
+    </div>
+
+    <a class="lesson-card" href="lessons/0010-cluster.html">
+      <div class="lesson-header">
+        <span class="lesson-num">10</span>
+        <span class="lesson-title">集群与数据分片</span>
+        <span class="lesson-status">✅ 已完成</span>
+      </div>
+      <p class="lesson-summary">16384 哈希槽原理、MOVED vs ASK 重定向、Gossip 协议、故障转移、扩缩容 reshard、数据倾斜、Redis 7 新特性。</p>
+      <div class="lesson-tags">
+        <span class="tag">CRC16 % 16384</span>
+        <span class="tag">MOVED / ASK</span>
+        <span class="tag">Gossip</span>
+        <span class="tag hot">reshard</span>
+      </div>
+    </a>
+  </div>
+
+  <!-- ====== Track 4: 实战主线 ====== -->
+  <div class="track">
+    <div class="track-header">
+      <span class="track-icon">⚡</span>
+      <div>
+        <div class="track-title">实战主线</div>
+        <div class="track-desc">缓存策略 → 综合实战</div>
+      </div>
+    </div>
+
+    <a class="lesson-card" href="lessons/0011-cache-strategy.html">
+      <div class="lesson-header">
+        <span class="lesson-num">11</span>
+        <span class="lesson-title">缓存策略——读写模式、三大问题与一致性方案</span>
+        <span class="lesson-status">✅ 已完成</span>
+      </div>
+      <p class="lesson-summary">四种读写模式、缓存穿透/击穿/雪崩解决方案、8 种淘汰策略、LRU vs LFU、缓存与数据库一致性（延迟双删 + Canal binlog）。</p>
+      <div class="lesson-tags">
+        <span class="tag">Cache Aside</span>
+        <span class="tag">布隆过滤器</span>
+        <span class="tag">allkeys-lru</span>
+        <span class="tag hot">延迟双删</span>
+      </div>
+    </a>
+
+    <a class="lesson-card" href="lessons/0012-practice.html">
+      <div class="lesson-header">
+        <span class="lesson-num">12</span>
+        <span class="lesson-title">综合实战——电商系统全景架构</span>
+        <span class="lesson-status">✅ 已完成</span>
+      </div>
+      <p class="lesson-summary">8 个实战案例串联全部知识：Session 管理、商品缓存、排行榜、时间线、购物车、限流器、分布式锁、秒杀系统。含生产部署清单和全课速记表。</p>
+      <div class="lesson-tags">
+        <span class="tag">秒杀系统</span>
+        <span class="tag">分布式锁</span>
+        <span class="tag">生产部署清单</span>
+        <span class="tag hot">全课综合</span>
+      </div>
+    </a>
+  </div>
+
+  <!-- ====== 知识地图 ====== -->
+  <div class="knowledge-map">
+    <h3>📋 核心知识速记</h3>
+    <ul>
+      <li><strong>编码不可逆</strong>：int → embstr → raw、intset → listpack → hashtable、listpack → skiplist，一旦升级不回退</li>
+      <li><strong>44 字节阈值</strong>：embstr 的阈值 = 64（jemalloc 小块）- 16（redisObject）- 4（sdshdr8 头 + \0）</li>
+      <li><strong>跳表 + dict</strong>：ZSet 用 2 倍内存换两种查询都最优——skiplist 范围查询 O(log N + M)，dict 单元素查找 O(1)</li>
+      <li><strong>COW</strong>：fork 后父子共享物理页，写时才复制。THP 2MB 大页会放大 COW 512 倍</li>
+      <li><strong>everysec 真相</strong>：不是每秒精确刷一次，而是后台线程每秒检查。磁盘卡顿时可能丢 ≤2 秒</li>
+      <li><strong>PSYNC</strong>：replid + offset + backlog 三组件判断走全量还是增量。断线时间短 → 增量，断线长 → 全量</li>
+      <li><strong>SDOWN vs ODOWN</strong>：主观下线可能误判，客观下线（≥quorum 共识）才触发故障转移</li>
+      <li><strong>16384 哈希槽</strong>：CRC16 % 16384，心跳位图 2KB vs 65536 的 8KB，≤1000 节点规模适配</li>
+      <li><strong>MOVED vs ASK</strong>：MOVED 是永久重定向（更新映射），ASK 是临时重定向（不更新映射）</li>
+      <li><strong>Cache Aside</strong>：读 miss 查 DB 回填，写先更新 DB 再删缓存。覆盖 90% 场景</li>
+      <li><strong>穿透 vs 击穿 vs 雪崩</strong>：key 不存在 / 热 key 过期 / 批量失效——本质都是缓存失效打 DB</li>
+      <li><strong>allkeys-lru</strong>：生产首选淘汰策略，LRU 近似算法（随机采样 5 个 key 淘汰最旧）</li>
+    </ul>
+  </div>
+
+  <!-- ====== 推荐资源 ====== -->
+  <div class="resources-section">
+    <h2>推荐学习资源</h2>
+    <ul class="resource-list">
+      <li><span class="res-type">[Book]</span><a href="https://book.douban.com/subject/25900156/">《Redis 设计与实现》</a> — 黄健宏，从源码角度剖析底层结构、持久化、复制、集群</li>
+      <li><span class="res-type">[Book]</span><a href="https://book.douban.com/subject/26971561/">《Redis 开发与运维》</a> — 付磊、张益军，大量踩坑经验和最佳实践</li>
+      <li><span class="res-type">[Course]</span><a href="http://gk.link/a/11ZGR">极客时间《Redis 核心技术与实战》</a> — 蒋鑫，围绕高性能/高可靠/高可扩展三条主线</li>
+      <li><span class="res-type">[Doc]</span><a href="https://redis.io/docs/">Redis 官方文档</a> — 第一手权威资料，命令详解和配置说明</li>
+      <li><span class="res-type">[Doc]</span><a href="http://redisdoc.com/">Redis 命令参考（中文）</a> — 黄健宏维护的中文翻译版</li>
+      <li><span class="res-type">[Practice]</span><a href="https://try.redis.io/">Try Redis Online</a> — 在线练习环境，无需安装</li>
+      <li><span class="res-type">[Video]</span><a href="https://www.bilibili.com/video/BV1cr4y1671t">黑马程序员 Redis 入门到实战</a> — B 站免费课程</li>
+    </ul>
+  </div>
+
+  <!-- ====== 后续方向 ====== -->
+  <div class="resources-section">
+    <h2>后续学习方向</h2>
+    <ul class="resource-list">
+      <li><span class="res-type">[Source]</span> Redis 源码阅读 — 从 t_string.c / t_list.c 入手，对照课程知识看实现</li>
+      <li><span class="res-type">[Perf]</span> 性能调优 — latency doctor、slowlog、bigkey 扫描、内存碎片分析</li>
+      <li><span class="res-type">[Module]</span> Redis Modules — RedisJSON、RediSearch、RedisBloom、RedisGraph</li>
+      <li><span class="res-type">[Feature]</span> Redis Streams — 比 List 更专业的消息队列（消费者组、ACK、持久化）</li>
+      <li><span class="res-type">[Future]</span> Redis 8 新特性 — 多线程 I/O 增强、Vector Sets、JSON 原生支持</li>
+    </ul>
+  </div>
+
+  <div class="ask-reminder">
+    全部 12 课已完成 · 挑一个工作中的实际场景，用学到的方案实现一遍，才是把知识变成能力的过程 ⚡
+  </div>
+
+</body>
+</html>

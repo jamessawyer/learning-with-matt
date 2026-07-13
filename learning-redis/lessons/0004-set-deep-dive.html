@@ -1,0 +1,632 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Redis 第 4 课：Set 深入——编码、运算与实战模式</title>
+  <link rel="stylesheet" href="../assets/styles.css">
+  <style>
+    .encoding-table { border-collapse: collapse; width: 100%; margin: 1em 0; }
+    .encoding-table th, .encoding-table td { border: 1px solid var(--border); padding: 8px 12px; text-align: left; }
+    .encoding-table th { background: var(--accent-bg); font-weight: 600; }
+    .encoding-table .highlight-row { background: var(--accent-bg); }
+    .upgrade-steps { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 1em 0; }
+    .upgrade-step { background: var(--card-bg); border: 1px solid var(--border); border-radius: 6px; padding: 6px 14px; font-size: 0.9em; }
+    .upgrade-step .arrow { color: var(--accent); margin: 0 4px; }
+    .upgrade-step.active { background: var(--accent-bg); border-color: var(--accent); font-weight: 600; }
+    .pattern-card { background: var(--card-bg); border: 1px solid var(--border); border-radius: 8px; padding: 1em 1.2em; margin: 1em 0; }
+    .pattern-card h4 { margin: 0 0 0.5em 0; color: var(--accent); }
+    .pattern-card .pattern-tag { display: inline-block; background: var(--accent-bg); border-radius: 4px; padding: 2px 8px; font-size: 0.8em; margin-right: 6px; }
+    .comparison-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 1em; margin: 1em 0; }
+    .comparison-grid > div { background: var(--card-bg); border: 1px solid var(--border); border-radius: 8px; padding: 1em; }
+    .comparison-grid h4 { margin: 0 0 0.5em 0; }
+    .comparison-grid .label { font-weight: 600; color: var(--accent); }
+    .set-op-diagram { display: flex; gap: 2em; flex-wrap: wrap; margin: 1.5em 0; justify-content: center; }
+    .set-op-item { background: var(--card-bg); border: 1px solid var(--border); border-radius: 8px; padding: 0.8em 1em; min-width: 180px; text-align: center; }
+    .set-op-item h5 { margin: 0 0 0.3em 0; color: var(--accent); font-size: 0.95em; }
+    .set-op-item .op-set { font-size: 0.85em; margin: 0.3em 0; }
+    .set-op-item .op-result { background: var(--accent-bg); border-radius: 4px; padding: 4px 8px; margin-top: 0.4em; font-weight: 600; font-size: 0.85em; }
+    .memory-bar { background: var(--card-bg); border: 1px solid var(--border); border-radius: 8px; padding: 1em; margin: 1em 0; }
+    .memory-bar h4 { margin: 0 0 0.5em 0; }
+    .bar-row { display: flex; align-items: center; gap: 0.5em; margin: 0.4em 0; }
+    .bar-label { min-width: 80px; font-weight: 600; font-size: 0.85em; }
+    .bar-track { flex: 1; background: var(--border); border-radius: 4px; height: 18px; position: relative; }
+    .bar-fill { border-radius: 4px; height: 100%; }
+    .bar-fill.intset { background: var(--accent); }
+    .bar-fill.ht { background: #e74c3c; }
+    .bar-value { font-size: 0.8em; min-width: 60px; text-align: right; }
+    .cmd-group { margin: 1.5em 0; }
+    .cmd-group h4 { color: var(--accent); margin: 0 0 0.5em 0; }
+    .cmd-table { border-collapse: collapse; width: 100%; }
+    .cmd-table th, .cmd-table td { border: 1px solid var(--border); padding: 6px 10px; font-size: 0.88em; }
+    .cmd-table th { background: var(--accent-bg); font-weight: 600; }
+    .cmd-table td:first-child { font-weight: 600; color: var(--accent); }
+    .cmd-table .complexity { color: #888; font-size: 0.82em; }
+    .quiz-block { background: var(--card-bg); border: 2px solid var(--accent); border-radius: 10px; padding: 1.2em; margin: 1.5em 0; }
+    .quiz-block h4 { margin: 0 0 0.5em 0; color: var(--accent); }
+    .quiz-question { font-weight: 600; margin: 0.5em 0; }
+    .options { display: flex; flex-direction: column; gap: 0.5em; margin: 0.8em 0; }
+    .option-btn { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 8px 14px; cursor: pointer; text-align: left; transition: all 0.2s; }
+    .option-btn:hover { border-color: var(--accent); background: var(--accent-bg); }
+    .option-btn.correct { border-color: #2ecc71; background: #e8f8e8; }
+    .option-btn.wrong { border-color: #e74c3c; background: #fde8e8; }
+    .option-btn .type-label { font-weight: 600; }
+    .option-btn .explanation { font-size: 0.85em; color: #666; margin-top: 4px; }
+    .quiz-result { margin-top: 0.8em; padding: 0.6em; border-radius: 6px; font-weight: 600; }
+    .quiz-result.pass { background: #e8f8e8; color: #2ecc71; }
+    .quiz-result.fail { background: #fde8e8; color: #e74c3c; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <nav class="breadcrumb">
+      <a href="0001-data-type-selection.html">第 1 课</a>
+      <a href="0002-string-deep-dive.html">第 2 课</a>
+      <a href="0003-list-deep-dive.html">第 3 课</a>
+      <span class="current">第 4 课：Set 深入</span>
+    </nav>
+
+    <header class="lesson-header">
+      <h1>第 4 课：Set 深入——编码、运算与实战模式</h1>
+      <p class="subtitle">从"就是个去重容器"到理解 intset/listpack/hashtable 三级编码、集合运算策略和随机操作的底层实现</p>
+    </header>
+
+    <!-- ====== 第一部分：Set 的定位与核心特性 ====== -->
+    <section>
+      <h2>1. Set 的定位：唯一性 + 集合运算</h2>
+      <p>Set 是 Redis 里最"数学味"的数据类型。它的两个核心设计意图：</p>
+      <div class="key-points">
+        <div class="point">
+          <strong>唯一性保证</strong>——同一个集合里不会有重复元素。SADD 重复值时静默忽略，返回 0。这让 Set 天然适合"去重计数"场景。
+        </div>
+        <div class="point">
+          <strong>集合运算</strong>——交集（SINTER）、并集（SUNION）、差集（SDIFF），一条命令完成关系计算，不需要在应用层循环比对。
+        </div>
+      </div>
+      <p>对比其他类型的去重能力：</p>
+      <ul>
+        <li><strong>List</strong>：可以去重吗？不能。LPUSH 同一个值多次，List 里会出现多次。</li>
+        <li><strong>Sorted Set</strong>：可以去重，但每个元素必须带 score。如果只需要去重不需要排序，Set 更轻量。</li>
+        <li><strong>Hash</strong>：可以去重（field 唯一），但 field-value 成对出现，语义是"映射"不是"集合"。</li>
+      </ul>
+      <p>所以一句话：<strong>需要去重 + 需要关系计算 → 用 Set</strong>。</p>
+    </section>
+
+    <!-- ====== 第二部分：三级编码策略 ====== -->
+    <section>
+      <h2>2. 三级编码策略：intset → listpack → hashtable（Redis 7+）</h2>
+      <p>Redis 7 对 Set 的底层实现做了重大调整——从旧版的<strong>两级编码</strong>（intset / hashtable）升级为<strong>三级编码</strong>，中间插入了 <strong>listpack</strong>（紧凑列表）。这和第 3 课讲的 List 底层演进一脉相承——listpack 就是用来替代 ziplist 的内存紧凑结构。</p>
+      <p>三级编码的设计意图：<strong>小而省 → 中等紧凑 → 大而快</strong>。</p>
+
+      <div class="comparison-grid">
+        <div>
+          <h4>intset 编码</h4>
+          <p><span class="label">触发条件：</span>所有元素都是整数 <strong>且</strong> 元素数量 ≤ <code>set-max-intset-entries</code>（默认 512）</p>
+          <p><span class="label">结构：</span>一个有序的紧凑整数数组，按从小到大排列</p>
+          <p><span class="label">内存：</span>极其省——100 个小整数只需约 208 字节</p>
+          <p><span class="label">查找：</span>二分查找 O(log n)</p>
+          <p><span class="label">添加：</span>O(n)（需要移动元素保持有序）</p>
+        </div>
+        <div>
+          <h4>listpack 编码</h4>
+          <p><span class="label">触发条件：</span>有非整数元素，<strong>但</strong>元素数量 ≤ <code>set-max-listpack-entries</code>（默认 128）<strong>且</strong>每个元素 ≤ <code>set-max-listpack-value-size</code>（默认 64 字节）</p>
+          <p><span class="label">结构：</span>紧凑的连续内存列表，每个元素紧跟前一个。和 Hash/ZSet 用的是同一种 listpack</p>
+          <p><span class="label">内存：</span>中等——比 hashtable 省，比 intset 贵</p>
+          <p><span class="label">查找：</span>线性遍历 O(n)</p>
+          <p><span class="label">添加：</span>需要 realloc + 可能移动元素</p>
+        </div>
+        <div>
+          <h4>hashtable 编码</h4>
+          <p><span class="label">触发条件：</span>元素数量超过 listpack 阈值（>128），或元素长度超过 64 字节</p>
+          <p><span class="label">结构：</span>Redis 字典（dict），所有 value 设为 NULL，只有 key 存元素</p>
+          <p><span class="label">内存：</span>较贵——100 个字符串元素约 2400 字节</p>
+          <p><span class="label">查找：</span>O(1)</p>
+          <p><span class="label">添加：</span>O(1)</p>
+        </div>
+      </div>
+
+      <div class="callout">
+        <strong>编码升级路径和不可逆规则</strong>：
+        <ul>
+          <li>intset → listpack：当加入非整数元素时触发（集合仍小）</li>
+          <li>listpack → hashtable：当元素数量超过 128 或元素长度超过 64 字节时触发</li>
+          <li>intset → hashtable：当全整数集合数量超过 512 时，跳过 listpack 直接升级</li>
+          <li><strong>所有升级都是单向不可逆</strong>——即使删掉触发升级的元素，编码也不会回退。和 String 的 embstr→raw、intset 的 INT16→INT32 同理。</li>
+        </ul>
+      </div>
+
+      <div class="callout">
+        <strong>版本差异</strong>：Redis ≤ 6.2 只有 intset 和 hashtable 两级编码（没有中间的 listpack）。Redis 7.0 引入 listpack 作为中间层，7.2 开始可通过 <code>set-max-listpack-entries</code> 和 <code>set-max-listpack-value-size</code> 调整。你用的 redis:7-alpine 就是三级编码。
+      </div>
+
+      <h3>2.1 intset 的自动升级机制</h3>
+      <p>intset 内部有一个 <code>encoding</code> 字段，记录当前数组用多少位存每个整数。三种级别：</p>
+
+      <div class="upgrade-steps">
+        <div class="upgrade-step">INT16<br><small>范围 -32768 ~ 32767</small></div>
+        <span class="arrow">→</span>
+        <div class="upgrade-step">INT32<br><small>范围 -2^31 ~ 2^31-1</small></div>
+        <span class="arrow">→</span>
+        <div class="upgrade-step active">INT64<br><small>范围 -2^63 ~ 2^63-1</small></div>
+      </div>
+
+      <p>升级过程（假设当前是 INT16，要插入一个 INT32 范围的值）：</p>
+      <ol>
+        <li><strong>确定新编码</strong>：新值超出 INT16 范围，升级为 INT32</li>
+        <li><strong>重新分配内存</strong>：数组大小变为 length × 4字节（原来每个元素 2 字节，现在 4 字节）</li>
+        <li><strong>从后向前搬迁</strong>：把原有 INT16 元素逐一扩展为 INT32 放入新位置。从后向前确保不覆盖未搬迁的数据</li>
+        <li><strong>插入新值</strong>：放到正确的有序位置</li>
+        <li><strong>更新 encoding 字段</strong></li>
+      </ol>
+
+      <div class="callout warning">
+        <strong>升级不可逆，不支持降级</strong>。即使后来删掉那个触发升级的大数，剩下的都是小整数，encoding 也不会退回 INT16。理由：降级需要重新分配内存 + 搬迁，收益不大，不如保持现状。
+      </div>
+
+      <h3>2.2 内存对比：为什么 intset 省这么多？</h3>
+
+      <div class="memory-bar">
+        <h4>存储 100 个小整数（0~1000）的内存开销</h4>
+        <div class="bar-row">
+          <span class="bar-label">intset</span>
+          <div class="bar-track">
+            <div class="bar-fill intset" style="width: 8.7%"></div>
+          </div>
+          <span class="bar-value">208 字节</span>
+        </div>
+        <div class="bar-row">
+          <span class="bar-label">listpack</span>
+          <div class="bar-track">
+            <div class="bar-fill" style="width: 35%; background: #f0ad4e"></div>
+          </div>
+          <span class="bar-value">~850 字节</span>
+        </div>
+        <div class="bar-row">
+          <span class="bar-label">hashtable</span>
+          <div class="bar-track">
+            <div class="bar-fill ht" style="width: 100%"></div>
+          </div>
+          <span class="bar-value">2400 字节</span>
+        </div>
+        <p style="font-size: 0.85em; color: #888;">intset 节省约 <strong>91%</strong> 内存，listpack 节省约 <strong>65%</strong>。三级编码让 Set 在"省内存"和"快查找"之间有更精细的梯度选择。</p>
+      </div>
+    </section>
+
+    <!-- ====== 第三部分：命令全景 ====== -->
+    <section>
+      <h2>3. 命令全景——6 组 20+ 命令</h2>
+      <p>不需要背所有命令，按用途分组理解即可：</p>
+
+      <div class="cmd-group">
+        <h4>① 添加 / 删除 / 查全量</h4>
+        <table class="cmd-table">
+          <tr><th>命令</th><th>用途</th><th>复杂度</th></tr>
+          <tr><td>SADD key m1 m2...</td><td>添加成员，返回实际新增数</td><td class="complexity">O(N)，N=添加个数</td></tr>
+          <tr><td>SREM key m1 m2...</td><td>删除成员，返回实际删除数</td><td class="complexity">O(N)</td></tr>
+          <tr><td>SMEMBERS key</td><td>返回所有成员</td><td class="complexity">O(N)，N=集合大小 ⚠️ 大集合慎用</td></tr>
+        </table>
+        <div class="callout">
+          <strong>SMEMBERS 危险</strong>：集合有 10 万元素时，SMEMBERS 一次返回全部，可能阻塞数秒。大集合用 <code>SSCAN</code> 分批遍历。
+        </div>
+      </div>
+
+      <div class="cmd-group">
+        <h4>② 快速判断 / 计数</h4>
+        <table class="cmd-table">
+          <tr><th>命令</th><th>用途</th><th>复杂度</th></tr>
+          <tr><td>SISMEMBER key m</td><td>判断成员是否存在</td><td class="complexity">O(1)</td></tr>
+          <tr><td>SMISMEMBER key m1 m2...</td><td>批量判断多个成员</td><td class="complexity">O(N)，N=检查个数</td></tr>
+          <tr><td>SCARD key</td><td>返回集合大小（基数）</td><td class="complexity">O(1)</td></tr>
+        </table>
+      </div>
+
+      <div class="cmd-group">
+        <h4>③ 随机操作——Set 独有的杀手级能力</h4>
+        <table class="cmd-table">
+          <tr><th>命令</th><th>用途</th><th>复杂度</th></tr>
+          <tr><td>SRANDMEMBER key [count]</td><td>随机返回成员，<strong>不删除</strong></td><td class="complexity">O(1) 或 O(N)</td></tr>
+          <tr><td>SPOP key [count]</td><td>随机弹出成员，<strong>删除</strong></td><td class="complexity">O(1) 或 O(N)</td></tr>
+        </table>
+        <p>这两个命令是 Set 在所有 Redis 数据类型中<strong>独有的随机抽取能力</strong>。intset 编码下随机选索引，listpack 编码下随机选偏移，hashtable 编码下随机选桶。</p>
+        <div class="callout">
+          <strong>SRANDMEMBER count 行为细节</strong>：count > 集合大小时，返回全部元素（不重复）；count 为负数时，允许重复抽取。SPOP 不允许重复（弹出即删除）。
+        </div>
+      </div>
+
+      <div class="cmd-group">
+        <h4>④ 集合运算——Set 的核心价值</h4>
+        <table class="cmd-table">
+          <tr><th>命令</th><th>用途</th><th>复杂度</th></tr>
+          <tr><td>SINTER k1 k2...</td><td>交集：同时属于所有集合的成员</td><td class="complexity">O(N×M)</td></tr>
+          <tr><td>SUNION k1 k2...</td><td>并集：属于任一集合的成员</td><td class="complexity">O(N)</td></tr>
+          <tr><td>SDIFF k1 k2...</td><td>差集：在 k1 中但不在其他集合中的成员</td><td class="complexity">O(N)</td></tr>
+          <tr><td>SINTERSTORE/SUNIONSTORE/SDIFFSTORE dest k1 k2...</td><td>运算结果存入 dest</td><td class="complexity">同上 + 写入开销</td></tr>
+          <tr><td>SINTERCARD k1 k2... [LIMIT]</td><td>只返回交集大小，不返回元素（7.0+）</td><td class="complexity">O(N×M)</td></tr>
+        </table>
+        <div class="callout">
+          <strong>SINTER 优化策略</strong>：Redis 先找最小集合作为基准，逐个检查其元素是否在其他集合中存在。所以集合越小，SINTER 越快。实际复杂度取决于最小集合的大小。
+        </div>
+      </div>
+
+      <div class="cmd-group">
+        <h4>⑤ 移动成员</h4>
+        <table class="cmd-table">
+          <tr><th>命令</th><th>用途</th><th>复杂度</th></tr>
+          <tr><td>SMOVE src dest member</td><td>原子地将成员从 src 移到 dest</td><td class="complexity">O(1)</td></tr>
+        </table>
+      </div>
+
+      <div class="cmd-group">
+        <h4>⑥ 安全遍历</h4>
+        <table class="cmd-table">
+          <tr><th>命令</th><th>用途</th><th>复杂度</th></tr>
+          <tr><td>SSCAN key cursor [MATCH pattern] [COUNT n]</td><td>增量遍历，不阻塞</td><td class="complexity">每次 O(1)</td></tr>
+        </table>
+      </div>
+    </section>
+
+    <!-- ====== 第四部分：集合运算可视化 ====== -->
+    <section>
+      <h2>4. 集合运算可视化</h2>
+
+      <div class="set-op-diagram">
+        <div class="set-op-item">
+          <h5>SINTER 交集</h5>
+          <div class="op-set">A = {1, 2, 3, 4}</div>
+          <div class="op-set">B = {3, 4, 5, 6}</div>
+          <div class="op-result">{3, 4}</div>
+        </div>
+        <div class="set-op-item">
+          <h5>SUNION 并集</h5>
+          <div class="op-set">A = {1, 2, 3, 4}</div>
+          <div class="op-set">B = {3, 4, 5, 6}</div>
+          <div class="op-result">{1, 2, 3, 4, 5, 6}</div>
+        </div>
+        <div class="set-op-item">
+          <h5>SDIFF 差集</h5>
+          <div class="op-set">A = {1, 2, 3, 4}</div>
+          <div class="op-set">B = {3, 4, 5, 6}</div>
+          <div class="op-result">{1, 2}</div>
+        </div>
+      </div>
+
+      <div class="callout">
+        <strong>SDIFF 的顺序敏感</strong>：<code>SDIFF A B</code> 返回 {1,2}，但 <code>SDIFF B A</code> 返回 {5,6}。差集只保留"第一个集合独有的"。
+      </div>
+    </section>
+
+    <!-- ====== 第五部分：三大实战模式 ====== -->
+    <section>
+      <h2>5. 三大实战模式</h2>
+
+      <div class="pattern-card">
+        <h4>模式 ①：标签系统</h4>
+        <span class="pattern-tag">双向索引</span>
+        <span class="pattern-tag">SINTER</span>
+        <p>物品 ↔ 标签 的双向关系：</p>
+<pre><code># 给文章添加标签
+SADD article:1001:tags  "redis" "database" "nosql"
+SADD tag:redis:articles  "1001"
+SADD tag:database:articles  "1001"
+
+# 查找同时有 redis 和 database 标签的文章
+SINTER tag:redis:articles tag:database:articles
+# → {"1001"}
+
+# 查看某篇文章的所有标签
+SMEMBERS article:1001:tags
+# → {"redis", "database", "nosql"}
+</code></pre>
+        <p><strong>设计要点</strong>：维护两个方向的索引——"某物品有哪些标签"和"某标签有哪些物品"。这样既支持正向查询也支持反向的 SINTER 过滤。</p>
+      </div>
+
+      <div class="pattern-card">
+        <h4>模式 ②：抽奖 / 随机抽取</h4>
+        <span class="pattern-tag">SPOP</span>
+        <span class="pattern-tag">SRANDMEMBER</span>
+        <p>Set 的随机操作是天然抽奖引擎：</p>
+<pre><code># 用户参与抽奖
+SADD lottery:20260708  "user:001" "user:002" "user:003"
+
+# 抽 1 个中奖者（弹出，不可重复中奖）
+SPOP lottery:20260708 1
+# → "user:002"
+
+# 抽 3 个候选但不移除（可重复阶段使用）
+SRANDMEMBER lottery:20260708 3
+# → {"user:001", "user:003"}（只剩2人了，返回全部）
+
+# 查看剩余参与人数
+SCARD lottery:20260708
+# → 2
+</code></pre>
+        <div class="callout">
+          <strong>SPOP vs SRANDMEMBER</strong>：正式抽奖用 SPOP（弹出不可再中），预选/展示用 SRANDMEMBER（不删除）。两者都是 O(1) 或 O(count)。
+        </div>
+      </div>
+
+      <div class="pattern-card">
+        <h4>模式 ③：唯一计数 / 去重统计</h4>
+        <span class="pattern-tag">SADD</span>
+        <span class="pattern-tag">SCARD</span>
+        <p>统计独立访客数（UV）、签到人数等：</p>
+<pre><code># 记录今日访问用户
+SADD uv:2026-07-08  "user:001"
+SADD uv:2026-07-08  "user:001"   # → 0，重复忽略
+SADD uv:2026-07-08  "user:002"   # → 1，新增
+
+# 查看今日独立访客数
+SCARD uv:2026-07-08
+# → 2
+
+# 计算两天的共同访客
+SINTER uv:2026-07-07 uv:2026-07-08
+# → 交集 = 两天都来访的用户
+</code></pre>
+        <p><strong>设计要点</strong>：SADD 自动去重，SCARD O(1) 即得总数，比 List + 应用层去重简单得多。</p>
+        <div class="callout">
+          <strong>规模提示</strong>：百万级 UV 时，每个 user_id 约 50 字节，Set 内存开销约 50MB。如果只需要计数不需要具体成员，考虑 HyperLogLog（12KB 拿近似值，0.81% 误差）。
+        </div>
+      </div>
+    </section>
+
+    <!-- ====== 第六部分：编码验证练习 ====== -->
+    <section>
+      <h2>6. 用 Redis 验证编码切换（Redis 7+）</h2>
+      <p>用 <code>OBJECT ENCODING</code> 实时观察 Set 的三级编码选择：</p>
+<pre><code># 1. 纯小整数 → intset
+SADD smallset 1 2 3
+OBJECT ENCODING smallset
+# → "intset"
+
+# 2. 加入非整数 → 编码升级为 listpack（集合仍小，≤128 个元素）
+SADD smallset "hello"
+OBJECT ENCODING smallset
+# → "listpack"（注意：Redis 7+ 不是 hashtable！集合还小，用 listpack 更省内存）
+
+# 3. 删掉非整数，编码不会回退
+SREM smallset "hello"
+OBJECT ENCODING smallset
+# → "listpack"（仍然是 listpack，不可逆！不会退回 intset）
+
+# 4. 继续添加元素超过 listpack 阈值 → hashtable
+SADD bigset 1 2 3   # ... 持续添加到超过 128 个元素
+# 简化演示：用脚本添加
+for i in range(1, 129):
+    SADD bigset $i
+OBJECT ENCODING bigset
+# → "hashtable"（数量超过 set-max-listpack-entries=128）
+
+# 5. 全整数集合超过 intset 阈值 → 直接跳到 hashtable（跳过 listpack）
+SADD intbig 1 2 3   # ... 添加到超过 512 个整数
+OBJECT ENCODING intbig
+# → "hashtable"（全整数超过 set-max-intset-entries=512，跳过 listpack）
+
+# 6. 查看配置阈值
+CONFIG GET set-max-intset-entries
+# → 512
+CONFIG GET set-max-listpack-entries
+# → 128（Redis 7.2+）
+CONFIG GET set-max-listpack-value-size
+# → 64（Redis 7.2+）
+</code></pre>
+
+      <h3>6.1 集合运算实战验证</h3>
+<pre><code># 准备数据
+SADD set:a 1 2 3 4
+SADD set:b 3 4 5 6
+SADD set:c 3 4 7 8
+
+# 交集
+SINTER set:a set:b set:c
+# → {3, 4}
+
+# 并集
+SUNION set:a set:b
+# → {1, 2, 3, 4, 5, 6}
+
+# 差集（顺序敏感）
+SDIFF set:a set:b
+# → {1, 2}（A 独有）
+
+SDIFF set:b set:a
+# → {5, 6}（B 独有）
+
+# SINTERCARD（Redis 7.0+）
+SINTERCARD 2 set:a set:b
+# → 2（交集大小，不返回具体元素）
+</code></pre>
+    </section>
+
+    <!-- ====== 第七部分：性能注意事项 ====== -->
+    <section>
+      <h2>7. 性能注意事项</h2>
+
+      <div class="key-points">
+        <div class="point">
+          <strong>SMEMBERS 是全量操作</strong>：集合有 N 个元素就返回 N 个。10 万元素的集合调用 SMEMBERS 可能阻塞数秒。大集合一定要用 SSCAN。
+        </div>
+        <div class="point">
+          <strong>集合运算看最小集合</strong>：SINTER 以最小集合为基准遍历，所以<code>SINTER 小集合 大集合</code>比<code>SINTER 大集合 大集合</code>快得多。参数顺序不影响结果，但影响性能。
+        </div>
+        <div class="point">
+          <strong>SINTERSTORE 比 SINTER+DEL 更好</strong>：如果你需要交集结果暂存，SINTERSTORE 一步完成计算+存储，比 SINTER 取回应用层再 SADD 更高效。
+        </div>
+        <div class="point">
+          <strong>intset 下 SADD 是 O(n)</strong>：因为要保持有序数组，需要移动元素。少量整数无所谓，大量整数（接近 512 阈值）时如果频繁 SADD，性能不如直接用 hashtable。调整 <code>set-max-intset-entries</code> 可以控制这个阈值。
+        </div>
+      </div>
+    </section>
+
+    <!-- ====== 第八部分：知识校验 ====== -->
+    <section>
+      <h2>8. 知识校验</h2>
+
+      <div class="quiz-block" data-answer="升级为 listpack，删掉 hello 后仍为 listpack，不可逆">
+        <h4>题目 1：编码切换方向（Redis 7+）</h4>
+        <p class="quiz-question">一个 Set 当前是 intset 编码（只有 3 个整数），你加入了一个字符串 "hello"，编码变成什么？之后删掉 "hello"，编码会怎样？</p>
+        <div class="options">
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">升级为 listpack，删掉 hello 后仍为 listpack，不可逆</span>
+            <div class="explanation">加入非整数 → intset 升级为 listpack（集合仍小）。编码升级不可逆，删掉触发元素也不会回退</div>
+          </button>
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">升级为 hashtable，删掉 hello 后回退为 intset</span>
+            <div class="explanation">Redis 7+ 小集合加入非整数后升级为 listpack 而非 hashtable，且编码切换不可逆不会回退</div>
+          </button>
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">升级为 hashtable，删掉 hello 后仍为 hashtable</span>
+            <div class="explanation">Redis 7+ 小集合不会跳到 hashtable，而是先升级为中间层 listpack</div>
+          </button>
+        </div>
+        <div class="quiz-result" id="result1"></div>
+      </div>
+
+      <div class="quiz-block" data-answer="从后向前搬迁，避免覆盖未搬迁数据">
+        <h4>题目 2：intset 升级过程</h4>
+        <p class="quiz-question">intset 从 INT16 升级到 INT32 时，为什么原有元素必须"从后向前"搬迁而不是从前向后？</p>
+        <div class="options">
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">从前向后搬迁更简单</span>
+            <div class="explanation">从前向后会导致新位置覆盖尚未搬迁的旧数据</div>
+          </button>
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">从后向前搬迁，避免覆盖未搬迁数据</span>
+            <div class="explanation">新编码每个元素更宽，从后向前确保新位置不会覆盖还未搬迁的旧位置数据</div>
+          </button>
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">为了保持有序性</span>
+            <div class="explanation">有序性通过二分查找确定插入位置保证，与搬迁方向无关</div>
+          </button>
+        </div>
+        <div class="quiz-result" id="result2"></div>
+      </div>
+
+      <div class="quiz-block" data-answer="以最小集合为基准逐个检查">
+        <h4>题目 3：SINTER 优化策略</h4>
+        <p class="quiz-question">SINTER 计算多个集合交集时，Redis 内部采用了什么优化策略来减少计算量？</p>
+        <div class="options">
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">以最小集合为基准逐个检查</span>
+            <div class="explanation">遍历最小集合的每个元素，检查是否在其他集合中存在，最小化遍历次数</div>
+          </button>
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">对所有集合做排序后比对</span>
+            <div class="explanation">Set 是无序的，排序不是 SINTER 的实现方式</div>
+          </button>
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">先计算并集再减去差集</span>
+            <div class="explanation">这种间接方式计算量更大，不是 Redis 的实现</div>
+          </button>
+        </div>
+        <div class="quiz-result" id="result3"></div>
+      </div>
+
+      <div class="quiz-block" data-answer="SPOP 弹出不可再中，SRANDMEMBER 不删除可复选">
+        <h4>题目 4：抽奖场景命令选择</h4>
+        <p class="quiz-question">在线抽奖系统中，正式开奖时应该用哪个命令？预选展示阶段应该用哪个？为什么？</p>
+        <div class="options">
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">都用 SRANDMEMBER</span>
+            <div class="explanation">SRANDMEMBER 不删除成员，正式开奖需要确保不可重复中奖</div>
+          </button>
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">都用 SPOP</span>
+            <div class="explanation">预选展示阶段不应删除成员，用 SPOP 会影响后续正式开奖</div>
+          </button>
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">SPOP 弹出不可再中，SRANDMEMBER 不删除可复选</span>
+            <div class="explanation">正式开奖用 SPOP（弹出=中奖=不可再中），预选用 SRANDMEMBER（仅展示不动数据）</div>
+          </button>
+        </div>
+        <div class="quiz-result" id="result4"></div>
+      </div>
+
+      <div class="quiz-block" data-answer="512">
+        <h4>题目 5：intset 阈值</h4>
+        <p class="quiz-question">默认配置下，一个只包含整数的 Set 最多有多少个元素时仍保持 intset 编码？</p>
+        <div class="options">
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">128</span>
+            <div class="explanation">128 是 set-max-listpack-entries 的默认值（listpack 编码阈值），不是 intset 阈值</div>
+          </button>
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">256</span>
+            <div class="explanation">256 是 List 相关的 quicklist 压缩阈值，不是 Set 的 intset 阈值</div>
+          </button>
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">512</span>
+            <div class="explanation">set-max-intset-entries 默认值为 512，超过此数量全整数集合跳过 listpack 直接升级为 hashtable</div>
+          </button>
+        </div>
+        <div class="quiz-result" id="result5"></div>
+      </div>
+    </section>
+
+    <!-- ====== 第九部分：关键概念速记 ====== -->
+    <section>
+      <h2>9. 关键概念速记</h2>
+
+      <table class="encoding-table">
+        <tr><th>概念</th><th>要点</th></tr>
+        <tr><td>三级编码（Redis 7+）</td><td>intset → listpack → hashtable，小而省 → 中等紧凑 → 大而快</td></tr>
+        <tr><td>intset 编码条件</td><td>所有元素为整数 + 元素数 ≤ 512（默认）</td></tr>
+        <tr><td>listpack 编码条件</td><td>有非整数但集合仍小：元素数 ≤ 128 + 每个元素 ≤ 64 字节（默认）</td></tr>
+        <tr><td>hashtable 编码条件</td><td>超过 listpack 阈值，或全整数超过 intset 阈值</td></tr>
+        <tr><td>编码切换</td><td>intset → listpack → hashtable 全部单向不可逆</td></tr>
+        <tr><td>intset 内部升级</td><td>INT16 → INT32 → INT64，从后向前搬迁，不可降级</td></tr>
+        <tr><td>intset 查找</td><td>有序数组 + 二分查找 O(log n)</td></tr>
+        <tr><td>listpack 查找</td><td>线性遍历 O(n)</td></tr>
+        <tr><td>hashtable 查找</td><td>O(1)，value 全为 NULL</td></tr>
+        <tr><td>Set 核心优势</td><td>唯一性（自动去重）+ 集合运算（一条命令）</td></tr>
+        <tr><td>SINTER 优化</td><td>以最小集合为基准遍历</td></tr>
+        <tr><td>随机操作</td><td>SRANDMEMBER（不删）/ SPOP（删）——Set 独有</td></tr>
+        <tr><td>大集合遍历</td><td>用 SSCAN，不用 SMEMBERS</td></tr>
+        <tr><td>大规模 UV 统计</td><td>考虑 HyperLogLog（12KB，0.81% 误差）替代</td></tr>
+        <tr><td>Redis ≤ 6.2 区别</td><td>只有 intset 和 hashtable 两级，没有中间的 listpack</td></tr>
+      </table>
+    </section>
+
+    <footer class="lesson-footer">
+      <p>下一课：<strong>Hash 深入——底层演进、命令与实战模式</strong></p>
+      <p>学完有疑问随时问，准备好了说"下一课"继续。</p>
+    </footer>
+  </div>
+
+  <script>
+    function checkQuiz(btn) {
+      const block = btn.closest('.quiz-block');
+      const answer = block.dataset.answer;
+      const selectedLabel = btn.querySelector('.type-label').textContent.trim();
+      const allBtns = block.querySelectorAll('.option-btn');
+      const resultEl = block.querySelector('.quiz-result');
+
+      // Reset all buttons
+      allBtns.forEach(b => {
+        b.classList.remove('correct', 'wrong');
+        b.disabled = false;
+      });
+
+      if (selectedLabel === answer) {
+        btn.classList.add('correct');
+        resultEl.className = 'quiz-result pass';
+        resultEl.textContent = '✅ 正确！' + btn.querySelector('.explanation').textContent;
+        // Show the correct one highlighted
+        allBtns.forEach(b => b.disabled = true);
+      } else {
+        btn.classList.add('wrong');
+        resultEl.className = 'quiz-result fail';
+        resultEl.textContent = '❌ 不正确，正确答案是：' + answer;
+        // Highlight the correct answer
+        allBtns.forEach(b => {
+          const label = b.querySelector('.type-label').textContent.trim();
+          if (label === answer) {
+            b.classList.add('correct');
+          }
+        });
+        allBtns.forEach(b => b.disabled = true);
+      }
+    }
+  </script>
+</body>
+</html>

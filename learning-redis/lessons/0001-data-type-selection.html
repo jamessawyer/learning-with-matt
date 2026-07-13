@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Redis 数据类型选型思维</title>
+  <link rel="stylesheet" href="../assets/styles.css">
+</head>
+<body>
+
+<h1>Redis 数据类型选型思维</h1>
+
+<div class="lesson-meta">
+  <span>第 1 课</span>
+  <span>⏱ 约 15 分钟</span>
+  <span>难度：入门</span>
+</div>
+
+<p>你可能已经用过 <code>SET</code> / <code>GET</code> 存取字符串。但 Redis 提供了 <strong>5 种核心数据类型</strong>——不是凑数的，每种都解决一类真实问题。掌握选型思维，你就能在面对业务需求时自信地选择正确的类型，而不是只会用 String 搞一切。</p>
+
+<div class="insight">
+  <strong>核心理念：</strong> Redis 的每种数据类型不是为了"花样多"，而是为了让你用<strong>最少的命令、最少的内存</strong>完成一类操作。选对了类型，事半功倍；选错了，要么写一堆复杂逻辑，要么浪费大量内存。
+</div>
+
+<h2>一图总览</h2>
+
+<table>
+  <thead>
+    <tr>
+      <th>类型</th>
+      <th>一句话定位</th>
+      <th>典型场景</th>
+      <th>核心命令</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>String</code></td>
+      <td>存单个值</td>
+      <td>缓存、计数器、分布式锁</td>
+      <td><span class="cmd">SET</span> <span class="cmd">GET</span> <span class="cmd">INCR</span></td>
+    </tr>
+    <tr>
+      <td><code>List</code></td>
+      <td>有序队列</td>
+      <td>消息队列、最新列表</td>
+      <td><span class="cmd">LPUSH</span> <span class="cmd">RPOP</span> <span class="cmd">LRANGE</span></td>
+    </tr>
+    <tr>
+      <td><code>Set</code></td>
+      <td>去重集合</td>
+      <td>标签、共同好友、抽奖</td>
+      <td><span class="cmd">SADD</span> <span class="cmd">SINTER</span> <span class="cmd">SRANDMEMBER</span></td>
+    </tr>
+    <tr>
+      <td><code>Sorted Set</code></td>
+      <td>带分数的排序集合</td>
+      <td>排行榜、延时队列</td>
+      <td><span class="cmd">ZADD</span> <span class="cmd">ZRANGE</span> <span class="cmd">ZREVRANK</span></td>
+    </tr>
+    <tr>
+      <td><code>Hash</code></td>
+      <td>字段-值映射表</td>
+      <td>对象存储、配置</td>
+      <td><span class="cmd">HSET</span> <span class="cmd">HGET</span> <span class="cmd">HMGET</span></td>
+    </tr>
+  </tbody>
+</table>
+
+<h2>逐个拆解</h2>
+
+<div class="type-card">
+  <h3><span class="type-icon">🔤</span> String — 单值存储</h3>
+  <p class="desc">最基础的类型，存一个字符串、数字或二进制数据（最大 512MB）。看似简单，但它是 Redis 的万能基础型。</p>
+  <p>三个关键用法：</p>
+  <ul>
+    <li><strong>缓存：</strong> <span class="cmd">SET user:1:name "张三"</span> → 直接缓存任意值</li>
+    <li><strong>计数器：</strong> <span class="cmd">INCR page:views</span> → 原子递增，天然适合计数</li>
+    <li><strong>分布式锁：</strong> <span class="cmd">SET lock:order:123 "owner" NX EX 30</span> → NX 保证唯一性，EX 设过期</li>
+  </ul>
+  <div class="warning">
+    <strong>常见误用：</strong>用 String 存整个 JSON 对象，然后每次更新都要全量读取 → 全量写入。如果只需要更新其中一个字段，应该用 Hash。
+  </div>
+</div>
+
+<div class="type-card">
+  <h3><span class="type-icon">📋</span> List — 有序队列</h3>
+  <p class="desc">双向链表。支持从左/右两端推入和弹出元素。天然适合"按时间顺序排列"的需求。</p>
+  <p>核心思维：<strong>队列模型</strong>——先进先出（LPUSH + RPOP）或先进后出（LPUSH + LPOP）。</p>
+  <ul>
+    <li><strong>最新消息列表：</strong> <span class="cmd">LPUSH timeline:user:1 msg:99</span> + <span class="cmd">LRANGE timeline:user:1 0 9</span> → 取最新 10 条</li>
+    <li><strong>简单消息队列：</strong> <span class="cmd">LPUSH queue:email task:1</span> + <span class="cmd">RPOP queue:email</span> → 一端进，另一端出</li>
+  </ul>
+  <div class="insight">
+    <strong>为什么不用 List 做复杂队列：</strong>List 不支持消费确认、不支持多消费者分组。生产级消息队列用 Redis Streams（后续课程会讲）。
+  </div>
+</div>
+
+<div class="type-card">
+  <h3><span class="type-icon">🧮</span> Set — 原生去重集合</h3>
+  <p class="desc">无序、自动去重的集合。核心能力是<strong>集合运算</strong>——交集、并集、差集，一行命令搞定。</p>
+  <ul>
+    <li><strong>标签系统：</strong> <span class="cmd">SADD article:1:tags "Redis" "数据库"</span></li>
+    <li><strong>共同好友：</strong> <span class="cmd">SINTER user:1:friends user:2:friends</span> → 交集就是共同好友</li>
+    <li><strong>抽奖：</strong> <span class="cmd">SRANDMEMBER lottery:2026 3</span> → 随机抽 3 人</li>
+  </ul>
+  <div class="side-note">Set 的集合运算 O(N) 复杂度，N 是最小集合大小。小集合运算极快，大集合需谨慎。</div>
+</div>
+
+<div class="type-card">
+  <h3><span class="type-icon">🏆</span> Sorted Set — 自带排序的集合</h3>
+  <p class="desc">Set 的增强版：每个元素带一个 <strong>score</strong>（分数），自动按分数排序。适合一切"排名"类需求。</p>
+  <ul>
+    <li><strong>排行榜：</strong> <span class="cmd">ZADD leaderboard 95 "player:1"</span> + <span class="cmd">ZREVRANGE leaderboard 0 9 WITHSCORES</span> → Top 10</li>
+    <li><strong>查询排名：</strong> <span class="cmd">ZREVRANK leaderboard "player:1"</span> → "你是第 3 名"</li>
+    <li><strong>延时队列：</strong> score 存时间戳 → <span class="cmd">ZRANGEBYSCORE</span> 取到期任务</li>
+  </ul>
+  <div class="insight">
+    <strong>Sorted Set vs List：</strong>Sorted Set 自动排序且去重；List 手动维护顺序但允许重复。需要排名 → Sorted Set；需要时间序 → List。
+  </div>
+</div>
+
+<div class="type-card">
+  <h3><span class="type-icon">🗂</span> Hash — 结构化对象存储</h3>
+  <p class="desc">类似一个"迷你字典"，一个 key 下有多个 field-value。适合存<strong>有多个属性的对象</strong>。</p>
+  <ul>
+    <li><strong>用户信息：</strong> <span class="cmd">HSET user:1 name "张三" age 28 role "dev"</span></li>
+    <li><strong>只改一个字段：</strong> <span class="cmd">HSET user:1 role "senior"</span> → 不需要读出整个对象再写回</li>
+    <li><strong>读部分字段：</strong> <span class="cmd">HMGET user:1 name age</span> → 只取需要的字段</li>
+  </ul>
+  <div class="warning">
+    <strong>Hash vs String 存 JSON：</strong>Hash 可以单独读写某个字段；String 存 JSON 每次必须全量操作。当对象的字段经常单独更新时，Hash 更省内存、更高效。
+  </div>
+</div>
+
+<h2>选型决策树</h2>
+
+<p>面对一个需求，按这个逻辑选择：</p>
+
+<div style="background:#fff;border:1px solid var(--border);border-radius:8px;padding:20px 24px;margin:1em 0;font-family:var(--font-sans);font-size:0.92em;line-height:2;">
+  <div>❓ <strong>需要存什么？</strong></div>
+  <div style="padding-left:20px;">→ 单个值（字符串/数字/二进制） → <code>String</code></div>
+  <div style="padding-left:20px;">→ 多字段的对象 → <code>Hash</code></div>
+  <div style="padding-left:20px;">→ 有序列表（按插入顺序） → <code>List</code></div>
+  <div style="padding-left:20px;">→ 需要去重？</div>
+  <div style="padding-left:40px;">→ 需要排序/排名 → <code>Sorted Set</code></div>
+  <div style="padding-left:40px;">→ 不需要排序 → <code>Set</code></div>
+</div>
+
+<h2>选型练习</h2>
+
+<div class="quiz" id="quiz-1">
+  <h3>🧠 场景选型测验</h3>
+  <p>为每个场景选择最合适的 Redis 数据类型：</p>
+
+  <div class="scenario" style="margin-top:1em;">
+    <strong>场景 1：</strong>记录网站每天的访问量，需要原子递增。
+  </div>
+  <div class="options" data-answer="String">
+    <div class="option" onclick="checkAnswer(this, 'String')">
+      <span class="type-label">String</span>
+      <span>INCR 原子递增，天然适合计数</span>
+    </div>
+    <div class="option" onclick="checkAnswer(this, 'String')">
+      <span class="type-label">Hash</span>
+      <span>可以用 HINCRBY，但不如 INCR 直接</span>
+    </div>
+    <div class="option" onclick="checkAnswer(this, 'String')">
+      <span class="type-label">List</span>
+      <span>可以做队列但不适合计数</span>
+    </div>
+    <div class="option" onclick="checkAnswer(this, 'String')">
+      <span class="type-label">Set</span>
+      <span>只能去重，无法计数</span>
+    </div>
+  </div>
+  <div class="feedback" id="feedback-1"></div>
+
+  <div class="scenario" style="margin-top:1.5em;">
+    <strong>场景 2：</strong>存储用户的好友列表，需要快速查找两个用户的共同好友。
+  </div>
+  <div class="options" data-answer="Set">
+    <div class="option" onclick="checkAnswer(this, 'Set')">
+      <span class="type-label">Set</span>
+      <span>SINTER 交集运算，一行搞定</span>
+    </div>
+    <div class="option" onclick="checkAnswer(this, 'Set')">
+      <span class="type-label">List</span>
+      <span>需要两端都遍历比对，效率低</span>
+    </div>
+    <div class="option" onclick="checkAnswer(this, 'Set')">
+      <span class="type-label">Sorted Set</span>
+      <span>可以存但交集运算不如 Set 直接</span>
+    </div>
+    <div class="option" onclick="checkAnswer(this, 'Set')">
+      <span class="type-label">Hash</span>
+      <span>不支持集合运算</span>
+    </div>
+  </div>
+  <div class="feedback" id="feedback-2"></div>
+
+  <div class="scenario" style="margin-top:1.5em;">
+    <strong>场景 3：</strong>游戏排行榜，需要按分数排名并查询某玩家的名次。
+  </div>
+  <div class="options" data-answer="Sorted Set">
+    <div class="option" onclick="checkAnswer(this, 'Sorted Set')">
+      <span class="type-label">Sorted Set</span>
+      <span>ZADD 加分数，ZREVRANK 查排名，完美匹配</span>
+    </div>
+    <div class="option" onclick="checkAnswer(this, 'Sorted Set')">
+      <span class="type-label">List</span>
+      <span>手动维护排序，无法直接查排名</span>
+    </div>
+    <div class="option" onclick="checkAnswer(this, 'Sorted Set')">
+      <span class="type-label">Set</span>
+      <span>无序，无法排名</span>
+    </div>
+    <div class="option" onclick="checkAnswer(this, 'Sorted Set')">
+      <span class="type-label">String</span>
+      <span>存不了排名数据结构</span>
+    </div>
+  </div>
+  <div class="feedback" id="feedback-3"></div>
+
+  <div class="scenario" style="margin-top:1.5em;">
+    <strong>场景 4：</strong>存储商品详情（名称、价格、库存），经常只更新库存字段。
+  </div>
+  <div class="options" data-answer="Hash">
+    <div class="option" onclick="checkAnswer(this, 'Hash')">
+      <span class="type-label">Hash</span>
+      <span>HSET 只改库存字段，不用全量读写</span>
+    </div>
+    <div class="option" onclick="checkAnswer(this, 'Hash')">
+      <span class="type-label">String</span>
+      <span>存 JSON 需要全量读 → 改 → 写回</span>
+    </div>
+    <div class="option" onclick="checkAnswer(this, 'Hash')">
+      <span class="type-label">Sorted Set</span>
+      <span>不是排名场景</span>
+    </div>
+    <div class="option" onclick="checkAnswer(this, 'Hash')">
+      <span class="type-label">List</span>
+      <span>不适合存结构化对象</span>
+    </div>
+  </div>
+  <div class="feedback" id="feedback-4"></div>
+</div>
+
+<h2>动手练习</h2>
+
+<div class="practice">
+  <h3>🔧 在 Try Redis 上验证</h3>
+  <p>打开 <a href="https://try.redis.io/" target="_blank">try.redis.io</a>，依次执行以下命令，感受每种类型的操作方式：</p>
+
+  <pre><code># String — 计数器
+SET page:views 0
+INCR page:views
+INCR page:views
+GET page:views
+
+# List — 最新列表
+LPUSH timeline "消息3"
+LPUSH timeline "消息2"
+LPUSH timeline "消息1"
+LRANGE timeline 0 -1
+
+# Set — 好友 & 交集
+SADD user:1:friends "Alice" "Bob" "Carol"
+SADD user:2:friends "Bob" "Carol" "Dave"
+SINTER user:1:friends user:2:friends
+
+# Sorted Set — 排行榜
+ZADD leaderboard 95 "player:1"
+ZADD leaderboard 88 "player:2"
+ZADD leaderboard 92 "player:3"
+ZREVRANGE leaderboard 0 -1 WITHSCORES
+ZREVRANK leaderboard "player:1"
+
+# Hash — 用户对象
+HSET user:1 name "张三" age 28 role "dev"
+HGET user:1 name
+HSET user:1 role "senior"
+HGETALL user:1</code></pre>
+
+  <p>执行完每组命令后，观察返回值，思考：<strong>如果用 String 存 JSON 来实现同样功能，你需要多少条命令？</strong></p>
+</div>
+
+<h2>推荐阅读</h2>
+
+<p>本课覆盖了选型思维，接下来深入每种类型的细节和底层结构：</p>
+<ul>
+  <li><a href="https://redis.io/docs/data-types/" target="_blank">Redis Official Data Types Documentation</a> — 官方数据类型详解</li>
+  <li>《Redis 使用手册》第 1 部分「数据结构与应用」— 命令速查</li>
+</ul>
+
+<div class="ask-reminder">
+  💬 有任何疑问随时问我——我是你的 Redis 老师，不是搜索引擎。<br>
+  比如："为什么 Sorted Set 同时是 Set 和排序？"、"String 的 INCR 有没有上限？"
+</div>
+
+<div class="nav">
+  <span style="color:var(--text-light);">← 这是第 1 课</span>
+  <a href="0002-string-deep-dive.html">下一课：String 深入 →</a>
+</div>
+
+<script>
+function checkAnswer(el, correctAnswer) {
+  const optionsContainer = el.parentElement;
+  const answer = optionsContainer.dataset.answer;
+  const options = optionsContainer.querySelectorAll('.option');
+
+  // Reset all options in this group
+  options.forEach(opt => {
+    opt.classList.remove('correct', 'wrong');
+    opt.onclick = null; // disable after first click
+  });
+
+  // Find which option has the correct type-label
+  const selectedLabel = el.querySelector('.type-label').textContent.trim();
+
+  if (selectedLabel === answer) {
+    el.classList.add('correct');
+    // find feedback container
+    const feedbackIdx = getFeedbackIndex(optionsContainer);
+    const feedback = document.getElementById('feedback-' + feedbackIdx);
+    feedback.className = 'feedback show correct-feedback';
+    feedback.textContent = '✅ 正确！' + getExplanation(answer, feedbackIdx);
+  } else {
+    el.classList.add('wrong');
+    // highlight the correct one
+    options.forEach(opt => {
+      if (opt.querySelector('.type-label').textContent.trim() === answer) {
+        opt.classList.add('correct');
+      }
+    });
+    const feedbackIdx = getFeedbackIndex(optionsContainer);
+    const feedback = document.getElementById('feedback-' + feedbackIdx);
+    feedback.className = 'feedback show wrong-feedback';
+    feedback.textContent = '❌ 正确答案是 ' + answer + '。' + getExplanation(answer, feedbackIdx);
+  }
+}
+
+function getFeedbackIndex(container) {
+  const allOptions = document.querySelectorAll('.options');
+  for (let i = 0; i < allOptions.length; i++) {
+    if (allOptions[i] === container) return i + 1;
+  }
+  return 1;
+}
+
+function getExplanation(answer, idx) {
+  const explanations = {
+    1: 'INCR 是原子操作，天然适合计数器场景。',
+    2: 'SINTER 做交集运算，一行命令求出共同好友。',
+    3: 'ZADD 按分数排序，ZREVRANK 直接查排名，排行榜首选。',
+    4: 'Hash 可以单独更新某个字段（HSET），不需要全量读写。'
+  };
+  return explanations[idx] || '';
+}
+</script>
+
+</body>
+</html>

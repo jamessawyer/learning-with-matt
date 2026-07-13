@@ -1,0 +1,839 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Redis 第 9 课：哨兵机制</title>
+  <link rel="stylesheet" href="../assets/styles.css">
+  <style>
+    .encoding-table { border-collapse: collapse; width: 100%; margin: 1em 0; }
+    .encoding-table th, .encoding-table td { border: 1px solid var(--border); padding: 8px 12px; text-align: left; }
+    .encoding-table th { background: var(--bg-code); font-weight: 600; }
+    .comparison-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1em; margin: 1em 0; }
+    .comparison-grid > div { background: #fff; border: 1px solid var(--border); border-radius: 8px; padding: 1em; }
+    .comparison-grid h4 { margin: 0 0 0.5em 0; }
+    .comparison-grid .label { font-weight: 600; color: var(--accent); }
+    .flow-step {
+      display: flex; align-items: flex-start; gap: 0.8em;
+      padding: 0.6em 0; border-bottom: 1px solid var(--border);
+    }
+    .flow-step:last-child { border-bottom: none; }
+    .flow-num {
+      flex-shrink: 0; width: 28px; height: 28px;
+      border-radius: 50%; background: var(--accent); color: #fff;
+      display: flex; align-items: center; justify-content: center;
+      font-weight: 700; font-size: 0.85em;
+    }
+    .flow-content { flex: 1; }
+    .flow-content strong { color: var(--accent); }
+    .config-card {
+      background: #fff; border: 1px solid var(--border); border-radius: 8px;
+      padding: 1em; margin: 0.5em 0;
+    }
+    .config-card h4 { margin: 0 0 0.5em 0; color: var(--accent); }
+    .config-param {
+      font-family: var(--font-mono); font-size: 0.85em;
+      color: var(--accent); font-weight: 600;
+    }
+    .config-default {
+      font-family: var(--font-mono); font-size: 0.85em;
+      color: #888;
+    }
+    .warning-box {
+      background: #fff3cd; border: 1px solid #ffc107; border-radius: 8px;
+      padding: 1em; margin: 1em 0;
+    }
+    .warning-box strong { color: #856404; }
+    .tip-box {
+      background: #d4edda; border: 1px solid #28a745; border-radius: 8px;
+      padding: 1em; margin: 1em 0;
+    }
+    .tip-box strong { color: #155724; }
+    .version-badge {
+      display: inline-block; background: #e3f2fd; color: #1565c0;
+      padding: 2px 8px; border-radius: 4px; font-size: 0.8em;
+      font-weight: 600; margin-left: 0.5em;
+    }
+    .three-col { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0.8em; margin: 1em 0; }
+    .three-col > div {
+      background: #fff; border: 1px solid var(--border); border-radius: 8px;
+      padding: 0.8em; text-align: center;
+    }
+    .three-col h4 { margin: 0 0 0.3em 0; font-size: 0.95em; }
+    .three-col p { margin: 0; font-size: 0.85em; color: #666; }
+    .viz-box {
+      background: var(--bg-code); border-radius: 8px; padding: 1em;
+      margin: 1em 0; font-family: var(--font-mono); font-size: 0.85em;
+      overflow-x: auto;
+    }
+    .sdown-tag {
+      display: inline-block; background: #fff3cd; color: #856404;
+      padding: 2px 6px; border-radius: 3px; font-size: 0.8em;
+      font-weight: 600;
+    }
+    .odown-tag {
+      display: inline-block; background: #f8d7da; color: #721c24;
+      padding: 2px 6px; border-radius: 3px; font-size: 0.8em;
+      font-weight: 600;
+    }
+    .vote-box {
+      background: #fff; border: 2px solid var(--accent); border-radius: 8px;
+      padding: 1em; margin: 0.5em 0;
+    }
+    .vote-box h4 { margin: 0 0 0.3em 0; color: var(--accent); }
+    .priority-list {
+      list-style: none; padding: 0; margin: 0.5em 0;
+    }
+    .priority-list li {
+      padding: 0.4em 0; border-bottom: 1px dotted var(--border);
+      font-size: 0.9em;
+    }
+    .priority-list li:last-child { border-bottom: none; }
+    .priority-list .rank {
+      display: inline-block; width: 24px; height: 24px;
+      border-radius: 50%; background: var(--accent); color: #fff;
+      text-align: center; font-weight: 700; font-size: 0.75em;
+      line-height: 24px; margin-right: 0.5em;
+    }
+  </style>
+</head>
+<body>
+  <nav class="breadcrumb">
+    <a href="../MISSION.md">课程目录</a> /
+    <a href="0008-replication.html">第 8 课 主从复制</a> /
+    <span>第 9 课 哨兵机制</span>
+  </nav>
+
+  <article>
+    <h1>第 9 课：哨兵机制——监控、选举与自动故障转移</h1>
+    <p class="subtitle">从"人工救火"到"自动化运维"：理解主观/客观下线、Raft 领导者选举、故障转移四步流程和哨兵集群发现机制</p>
+
+    <div class="callout">
+      <strong>前置知识</strong>：第 8 课的主从复制（全量同步/部分重同步/replid/offset）是本课的基础。如果对复制机制不熟悉，建议先复习第 8 课。
+    </div>
+
+    <!-- ====== 第一部分：为什么需要哨兵 ====== -->
+    <section>
+      <h2>1. 为什么需要哨兵</h2>
+      <p>第 8 课学了主从复制——Master 写 + Slave 读，数据冗余。但有一个致命问题：</p>
+
+      <div class="warning-box">
+        <strong>Master 宕机 = 写服务中断</strong><br>
+        Slave 数据完整但没有写能力，需要人工执行 <code>REPLICAOF NO ONE</code> 提升为 Master → 手动改客户端配置 → 手动改其他 Slave 指向 → 人工操作耗时分钟级，业务中断。
+      </div>
+
+      <p>哨兵（Sentinel）就是解决这个问题的——<strong>自动监控 + 自动故障转移</strong>，把人工分钟级操作变成自动秒级切换。</p>
+
+      <div class="tip-box">
+        <strong>一句话理解</strong>：哨兵 = 自动化的运维人员。它盯着 Master，Master 挂了就自动选一个 Slave 升级为新 Master，通知客户端和其他 Slave。全程无需人工介入。
+      </div>
+    </section>
+
+    <!-- ====== 第二部分：哨兵三大核心职责 ====== -->
+    <section>
+      <h2>2. 哨兵的三大核心职责</h2>
+
+      <div class="three-col">
+        <div>
+          <h4>监控 (Monitoring)</h4>
+          <p>每秒 PING 所有节点<br>判断节点是否存活<br>检测网络连接质量</p>
+        </div>
+        <div>
+          <h4>选主 (Failover)</h4>
+          <p>Master 故障后自动选举新 Master<br>重新配置主从关系<br>执行完整的故障转移流程</p>
+        </div>
+        <div>
+          <h4>通知 (Notification)</h4>
+          <p>通过 Pub/Sub 通知客户端新 Master 地址<br>通知 Slave 复制新 Master<br>发布故障转移事件</p>
+        </div>
+      </div>
+
+      <div class="callout">
+        <strong>哨兵本质</strong>：哨兵是一个运行在特殊模式下的 Redis 进程（监听 26379 端口），不存储业务数据，只做监控和决策。它是"观察者"，不是"参与者"。
+      </div>
+    </section>
+
+    <!-- ====== 第三部分：主观下线与客观下线 ====== -->
+    <section>
+      <h2>3. 主观下线与客观下线</h2>
+
+      <p>判断 Master 是否真的挂了，不是单个人说了算——哨兵用<strong>两轮投票</strong>来确认：</p>
+
+      <div class="comparison-grid">
+        <div>
+          <h4>主观下线 <span class="sdown-tag">SDOWN</span></h4>
+          <p><span class="label">定义：</span>单个哨兵认为 Master 不可达</p>
+          <p><span class="label">触发条件：</span>Master 在 <code>down-after-milliseconds</code>（默认 30 秒）内未回复 PING</p>
+          <p><span class="label">问题：</span>可能是误判——哨兵自己的网络抖动、Master 暂时压力大</p>
+          <p><span class="label">结果：</span>不触发故障转移，仅记录状态</p>
+        </div>
+        <div>
+          <h4>客观下线 <span class="odown-tag">ODOWN</span></h4>
+          <p><span class="label">定义：</span>多个哨兵达成共识，确认 Master 真正故障</p>
+          <p><span class="label">触发条件：</span>≥ <code>quorum</code> 个哨兵都认为 Master SDOWN</p>
+          <p><span class="label">可靠性：</span>多个哨兵同时误判的概率极低</p>
+          <p><span class="label">结果：</span><strong>触发故障转移流程</strong></p>
+        </div>
+      </div>
+
+      <h3>3.1 两轮投票可视化</h3>
+
+      <div class="viz-box">
+        第一轮投票：判断客观下线（ODOWN）
+
+        假设 3 个哨兵，quorum = 2：
+
+        哨兵 A：PING Master → 无响应 → 标记 <span class="sdown-tag">SDOWN</span>
+        哨兵 A 向哨兵 B、C 发送 is-master-down-by-addr
+
+        哨兵 B：自己 PING Master → 也无响应 → 投赞成票 ✅
+        哨兵 C：自己 PING Master → 有响应 → 投拒绝票 ❌
+
+        哨兵 A 收到：2 张赞成票（自己 + B）≥ quorum(2)
+        → 标记 Master 为 <span class="odown-tag">ODOWN</span>
+        → 触发故障转移流程
+
+        ──────────────────────────────────
+
+        第二轮投票：选举哨兵 Leader（下一节详解）
+      </div>
+
+      <h3>3.2 quorum 和 majority 的区别</h3>
+
+      <div class="warning-box">
+        <strong>quorum ≠ majority</strong>，很多人搞混：<br>
+        <strong>quorum</strong>：判定 ODOWN 所需的最少哨兵票数（"多少人同意 Master 挂了")<br>
+        <strong>majority</strong>：授权故障转移所需的哨兵半数以上票数（"多少人同意我来执行切换")<br>
+        <br>
+        例如 5 个哨兵，quorum = 2：<br>
+        - 2 个哨兵同意 Master 挂了 → 触发故障转移<strong>候选</strong><br>
+        - 但需要 ≥ 3 个哨兵授权 → 才能真正<strong>执行</strong>故障转移<br>
+        <br>
+        quorum < majority → 对故障更敏感（容易触发但执行门槛高）<br>
+        quorum ≥ majority → 更保守（不容易触发，触发后一定能执行）
+      </div>
+    </section>
+
+    <!-- ====== 第四部分：哨兵 Leader 选举 ====== -->
+    <section>
+      <h2>4. 哨兵 Leader 选举</h2>
+
+      <p>确认 ODOWN 后，多个哨兵不能同时执行故障转移（会混乱）。需要先<strong>选出一个 Leader</strong>，由它独占执行权。</p>
+
+      <h3>4.1 Raft 式选举流程</h3>
+
+      <div class="flow-step">
+        <div class="flow-num">1</div>
+        <div class="flow-content">
+          <strong>候选者产生</strong>：最先判定 ODOWN 的哨兵成为候选者（想当 Leader）
+        </div>
+      </div>
+      <div class="flow-step">
+        <div class="flow-num">2</div>
+        <div class="flow-content">
+          <strong>发起投票</strong>：候选者向其他哨兵发送 <code>SENTINEL is-master-down-by-addr</code>，请求投票
+        </div>
+      </div>
+      <div class="flow-step">
+        <div class="flow-num">3</div>
+        <div class="flow-content">
+          <strong>投票规则</strong>：先到先得。每个哨兵在一个 election epoch 内只有一次投票机会。谁先到就投给谁
+        </div>
+      </div>
+      <div class="flow-step">
+        <div class="flow-num">4</div>
+        <div class="flow-content">
+          <strong>当选条件</strong>：需要同时满足两个条件：<br>
+          ① 获得<strong>majority</strong>（半数以上）赞成票<br>
+          ② 获得的票数 ≥ <strong>quorum</strong><br>
+          例如 5 嗅兵：需要 ≥3 票（majority）且 ≥2 票（quorum），所以实际需要 ≥3 票
+        </div>
+      </div>
+      <div class="flow-step">
+        <div class="flow-num">5</div>
+        <div class="flow-content">
+          <strong>选举失败</strong>：如果没人满足条件，等待 <code>2 × failover-timeout</code> 后重新选举
+        </div>
+      </div>
+
+      <h3>4.2 为什么需要 ≥3 个哨兵</h3>
+
+      <div class="comparison-grid">
+        <div>
+          <h4>❌ 2 个哨兵</h4>
+          <p>要当选 Leader 需要 majority = 2 票</p>
+          <p>如果 1 个哨兵挂了 → 剩 1 个 → 永远拿不到 2 票 → <strong>无法故障转移</strong></p>
+          <p>即使 2 个都在，网络分区时也可能脑裂</p>
+        </div>
+        <div>
+          <h4>✅ 3 个哨兵</h4>
+          <p>要当选 Leader 需要 majority = 2 票</p>
+          <p>1 个哨兵挂了 → 剩 2 个 → 仍可拿到 2 票 → <strong>可以故障转移</strong></p>
+          <p>推荐奇数个哨兵（3/5/7），避免脑裂</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ====== 第五部分：故障转移四步流程 ====== -->
+    <section>
+      <h2>5. 故障转移的完整流程</h2>
+
+      <p>Leader 选出后，执行故障转移。4 个步骤：</p>
+
+      <h3>步骤 1：选出新 Master</h3>
+      <p>从已下线 Master 的所有 Slave 中，选出状态最好的一个晋升。选择规则：</p>
+
+      <div class="config-card">
+        <h4>初步筛选（排除不合格的）</h4>
+        <ul class="priority-list">
+          <li>❌ 已下线的 Slave → 排除</li>
+          <li>❌ 断连次数 > <code>down-after-milliseconds × 10</code> → 排除（网络不稳定）</li>
+        </ul>
+      </div>
+
+      <div class="config-card">
+        <h4>三轮考察（选出最优的）</h4>
+        <ul class="priority-list">
+          <li><span class="rank">1</span> <strong>replica-priority</strong>（优先级）——值越小越优先，默认 100。设为 0 = 永不提升</li>
+          <li><span class="rank">2</span> <strong>复制偏移量</strong>（repl_offset）——越大越优先（数据最完整，最接近 Master）</li>
+          <li><span class="rank">3</span> <strong>Run ID</strong>——字典序越小越优先（仅为了确定性选择，无实际优劣）</li>
+        </ul>
+        <p style="font-size: 0.85em; color: #888;">每轮考察中如果只有 1 个胜出者就直接选它，不再往后比较。</p>
+      </div>
+
+      <div class="flow-step">
+        <div class="flow-num">→</div>
+        <div class="flow-content">
+          向选中的 Slave 发送 <code>REPLICAOF NO ONE</code>，让它成为新 Master。<br>
+          哨兵 Leader 以每秒一次频率发送 <code>INFO</code>，直到该 Slave 的 role 从 slave 变为 master → 确认升级成功。
+        </div>
+      </div>
+
+      <h3>步骤 2：其他 Slave 复制新 Master</h3>
+      <p>向所有其他 Slave 发送 <code>REPLICAOF &lt;new-master-ip&gt; &lt;new-master-port&gt;</code>，让它们指向新 Master。</p>
+      <p>同时有多少 Slave 在同步？由 <code>parallel-syncs</code> 控制（默认 1）——设为 1 确保同一时间只有 1 个 Slave 在全量同步，避免新 Master 压力过大。</p>
+
+      <h3>步骤 3：通知客户端</h3>
+      <p>通过 Pub/Sub 机制通知客户端新 Master 地址：</p>
+
+      <div class="viz-box">
+        哨兵提供的事件频道（客户端最关心的）：
+
+        +switch-master    → 主节点切换完成（新 IP + 端口）
+        +failover-start   → 故障转移开始
+        +failover-end     → 故障转移完成
+        +sdown            → 实例进入主观下线
+        +odown            → 实例进入客观下线
+        +new-epoch        → 配置纪元更新
+
+        ──────────────────────────────────
+
+        客户端连接流程：
+        1. 客户端连接哨兵（26379 端口）
+        2. 发送 SENTINEL GET-MASTER-ADDR-BY-NAME mymaster
+        3. 哨兵返回当前 Master 的 IP + 端口
+        4. 客户端连接 Master
+        5. 客户端订阅 +switch-master 频道
+        6. 故障转移后自动获取新 Master 地址 → 重连
+      </div>
+
+      <h3>步骤 4：旧 Master 变为从节点</h3>
+      <p>继续监控旧 Master。当它重新上线时，向它发送 <code>REPLICAOF &lt;new-master-ip&gt; &lt;new-master-port&gt;</code>，让它成为新 Master 的 Slave。</p>
+
+      <div class="callout">
+        <strong>完整的故障转移流程</strong>：SDOWN → ODOWN → Leader 选举 → 选新 Master → 其他 Slave 复制新 Master → 通知客户端 → 旧 Master 恢复后变 Slave。全程自动，无需人工介入。
+      </div>
+    </section>
+
+    <!-- ====== 第六部分：哨兵集群发现机制 ====== -->
+    <section>
+      <h2>6. 哨兵集群的自动发现机制</h2>
+
+      <p>配置哨兵时，只需要指定 Master 地址——<strong>不需要配置其他哨兵的地址</strong>。它们如何相互发现？</p>
+
+      <div class="comparison-grid">
+        <div>
+          <h4>哨兵之间相互发现</h4>
+          <p><span class="label">机制：</span>Master 上有一个 Pub/Sub 频道 <code>__sentinel__:hello</code></p>
+          <p><span class="label">流程：</span>每个哨兵每 2 秒向该频道发布自己的 IP+端口 → 其他哨兵订阅该频道 → 收到信息后建立连接</p>
+          <p><span class="label">效果：</span>所有哨兵自动感知彼此，组成集群</p>
+        </div>
+        <div>
+          <h4>哨兵发现 Slave</h4>
+          <p><span class="label">机制：</span>Master 知道所有 Slave 的信息</p>
+          <p><span class="label">流程：</span>哨兵每 10 秒向 Master 发送 <code>INFO</code> 命令 → Master 返回 Slave 列表 → 嗨兵与 Slave 建立连接并监控</p>
+          <p><span class="label">效果：</span>哨兵自动发现所有 Slave，开始监控</p>
+        </div>
+      </div>
+
+      <div class="tip-box">
+        <strong>配置极简</strong>：你只需要告诉哨兵"监控哪个 Master"，它就会自动发现其他哨兵和所有 Slave。这是 Redis Sentinel 最优雅的设计之一。
+      </div>
+    </section>
+
+    <!-- ====== 第七部分：配置参数详解 ====== -->
+    <section>
+      <h2>7. 配置参数详解</h2>
+
+      <h3>7.1 核心参数</h3>
+
+      <div class="config-card">
+        <h4>sentinel monitor</h4>
+        <p><span class="config-param">sentinel monitor &lt;master-name&gt; &lt;ip&gt; &lt;port&gt; &lt;quorum&gt;</span></p>
+        <p>示例：<code>sentinel monitor mymaster 192.168.1.100 6379 2</code></p>
+        <p style="font-size: 0.85em; color: #888;">mymaster 是主节点别名（自定义），quorum = 2 表示至少 2 个哨兵同意才标记 ODOWN</p>
+      </div>
+
+      <div class="config-card">
+        <h4>sentinel down-after-milliseconds</h4>
+        <p><span class="config-param">sentinel down-after-milliseconds &lt;master-name&gt; &lt;ms&gt;</span> = <span class="config-default">30000（30秒）</span></p>
+        <p>Master/Slave 多久不回复 PING 就标记为主观下线</p>
+        <p style="font-size: 0.85em; color: #888;">网络稳定可设小（如 15s），不稳定设大（如 30s）。此值也影响 Slave 选择——断连超过此值×10 次的 Slave 不作为新 Master 候选</p>
+      </div>
+
+      <div class="config-card">
+        <h4>sentinel failover-timeout</h4>
+        <p><span class="config-param">sentinel failover-timeout &lt;master-name&gt; &lt;ms&gt;</span> = <span class="config-default">180000（3分钟）</span></p>
+        <p>故障转移超时时间。超时则放弃本次切换</p>
+        <p style="font-size: 0.85em; color: #888;">选举失败后，等待 <code>2 × failover-timeout</code> 后重新选举</p>
+      </div>
+
+      <div class="config-card">
+        <h4>sentinel parallel-syncs</h4>
+        <p><span class="config-param">sentinel parallel-syncs &lt;master-name&gt; &lt;num&gt;</span> = <span class="config-default">1</span></p>
+        <p>故障转移后，同时有多少个 Slave 向新 Master 发起全量同步</p>
+        <p style="font-size: 0.85em; color: #888;">设为 1 → 同一时间只有 1 个 Slave 不可用（安全但切换慢）。设为大值 → 切换快但新 Master 可能扛不住</p>
+      </div>
+
+      <h3>7.2 认证参数</h3>
+
+<pre><code># Redis 有密码时
+sentinel auth-pass mymaster yourpassword
+
+# Redis 6+ ACL 认证时
+sentinel auth-user mymaster sentinel-user
+sentinel auth-pass mymaster sentinel-password
+
+# 嗨兵之间认证（Redis 6.2+）
+sentinel sentinel-pass intersentinelpassword
+</code></pre>
+
+      <h3>7.3 quorum 推荐值</h3>
+
+      <table class="encoding-table">
+        <tr><th>哨兵数量</th><th>推荐 quorum</th><th>说明</th></tr>
+        <tr><td>3</td><td>2</td><td>容忍 1 个哨兵故障</td></tr>
+        <tr><td>5</td><td>3</td><td>容忍 2 个哨兵故障</td></tr>
+        <tr><td>7</td><td>4</td><td>容忍 3 个哨兵故障</td></tr>
+      </table>
+
+      <p style="font-size: 0.85em; color: #888;">公式：quorum = 嗨兵总数 / 2 + 1（向下取整）</p>
+    </section>
+
+    <!-- ====== 第八部分：部署架构 ====== -->
+    <section>
+      <h2>8. 部署架构推荐</h2>
+
+      <h3>8.1 三节点基本部署（推荐）</h3>
+
+      <div class="viz-box">
+        ✅ 推荐：1 Master + 2 Slave + 3 Sentinel（quorum = 2）
+
+              +----+
+              | M1 |
+              | S1 |  ← Sentinel 1 和 Master 在同一机器
+              +----+
+                 |
+        +----+   |   +----+
+        | R2 |---+---| R3 |
+        | S2 |       | S3 |  ← Sentinel 分布在不同机器
+        +----+       +----+
+
+        任何单机器故障 → 剩余 2 嗨兵 → 满足 majority(2) + quorum(2)
+        → 故障转移可以执行 ✅
+      </div>
+
+      <h3>8.2 不推荐的部署</h3>
+
+      <div class="warning-box">
+        <strong>❌ 不推荐：2 个哨兵</strong><br>
+        需要 majority = 2 票才能执行故障转移。1 个哨兵故障 → 剩 1 个 → 永远拿不到 2 票 → 无法故障转移。<br>
+        更危险的是：网络分区时，1 个哨兵单方面故障转移 → <strong>永久性脑裂</strong>（两个 Master 同时存在）。
+      </div>
+
+      <h3>8.3 Docker/NAT 环境</h3>
+
+      <p>Docker 端口映射会导致哨兵发现机制失效——公告的是容器内部端口，外部哨兵连不上。</p>
+
+<pre><code># 解决方案：公告真实的外部 IP 和端口
+sentinel announce-ip 5.5.5.5     # 真实可达的外部 IP
+sentinel announce-port 26379     # 真实可达的外部端口
+
+# 或者使用 host 网络模式（推荐）
+docker run --net=host ...        # 不做端口映射，直接使用宿主机网络
+</code></pre>
+    </section>
+
+    <!-- ====== 第九部分：TILT 模式 ====== -->
+    <section>
+      <h2>9. TILT 模式——哨兵的自我保护</h2>
+
+      <p>哨兵有一个保护机制：当它发现自己可能不靠谱时，就停止做决策。</p>
+
+      <div class="config-card">
+        <h4>触发条件</h4>
+        <p>哨兵每秒约 10 次定时器中断（约 100ms 间隔）。如果检测到时间差为<strong>负值</strong>或<strong>异常大（≥2 秒）</strong>，说明：</p>
+        <ul>
+          <li>系统时间被意外修改</li>
+          <li>机器非常繁忙或哨兵进程被阻塞</li>
+        </ul>
+        <p>此时进入 TILT 模式。</p>
+      </div>
+
+      <div class="config-card">
+        <h4>TILT 模式行为</h4>
+        <p>✅ 继续监控所有节点（PING 正常）</p>
+        <p>❌ <strong>停止一切操作</strong>——不判定下线、不触发故障转移、不对 <code>is-master-down-by-addr</code> 请求返回肯定回复</p>
+        <p>⏱ 恢复正常持续 30 秒后退出 TILT 模式</p>
+      </div>
+
+      <div class="tip-box">
+        <strong>设计哲学</strong>：不确定就不做决策——宁可晚切换也不误切换。TILT 模式防止因时间异常导致的误判。
+      </div>
+    </section>
+
+    <!-- ====== 第十部分：常用 API 命令 ====== -->
+    <section>
+      <h2>10. 常用哨兵 API 命令</h2>
+
+<pre><code># 连接哨兵
+redis-cli -p 26379
+
+# 查看当前 Master 地址（客户端最常用）
+SENTINEL GET-MASTER-ADDR-BY-NAME mymaster
+# → 1) "192.168.1.101"
+# → 2) "6379"
+
+# 查看所有被监控的 Master
+SENTINEL MASTERS
+
+# 查看指定 Master 的详细信息
+SENTINEL MASTER mymaster
+# → 返回 flags, num-slaves, num-other-sentinels, quorum 等
+
+# 查看 Master 的所有 Slave
+SENTINEL REPLICAS mymaster
+
+# 查看其他哨兵
+SENTINEL SENTINELS mymaster
+
+# 检查 quorum 是否可达
+SENTINEL CKQUORUM mymaster
+# → Quorum 2 and majority 2 are reached.
+
+# 强制故障转移（慎用！不需要其他哨兵同意）
+SENTINEL FAILOVER mymaster
+
+# 运行时修改配置
+SENTINEL SET mymaster down-after-milliseconds 15000
+SENTINEL SET mymaster quorum 3
+
+# 查看哨兵自身信息
+INFO sentinel
+# → sentinel_tilt:0, sentinel_masters:1, ...
+
+# 哨兵角色
+ROLE
+# → 1) "sentinel"
+# → 2) 1) "mymaster"
+# → ...
+</code></pre>
+    </section>
+
+    <!-- ====== 第十一部分：动手验证 ====== -->
+    <section>
+      <h2>11. 动手验证：搭建哨兵集群</h2>
+      <p>用 Docker Compose 搭建 1 主 2 从 3 嗨兵的完整集群：</p>
+
+<pre><code># 创建 docker-compose.yml
+# 放在项目根目录或其他方便位置
+
+version: '3'
+services:
+  redis-master:
+    image: redis:7-alpine
+    container_name: redis-master
+    ports: ["6379:6379"]
+    command: redis-server --requirepass test123
+
+  redis-slave1:
+    image: redis:7-alpine
+    container_name: redis-slave1
+    ports: ["6380:6379"]
+    command: >
+      redis-server --requirepass test123
+      --masterauth test123
+      --replicaof redis-master 6379
+    depends_on: [redis-master]
+
+  redis-slave2:
+    image: redis:7-alpine
+    container_name: redis-slave2
+    ports: ["6381:6379"]
+    command: >
+      redis-server --requirepass test123
+      --masterauth test123
+      --replicaof redis-master 6379
+    depends_on: [redis-master]
+
+  sentinel1:
+    image: redis:7-alpine
+    container_name: sentinel1
+    ports: ["26379:26379"]
+    command: >
+      redis-server /etc/redis/sentinel.conf --sentinel
+    volumes:
+      - ./sentinel1.conf:/etc/redis/sentinel.conf
+    depends_on: [redis-master]
+
+  sentinel2:
+    image: redis:7-alpine
+    container_name: sentinel2
+    ports: ["26380:26379"]
+    command: >
+      redis-server /etc/redis/sentinel.conf --sentinel
+    volumes:
+      - ./sentinel2.conf:/etc/redis/sentinel.conf
+    depends_on: [redis-master]
+
+  sentinel3:
+    image: redis:7-alpine
+    container_name: sentinel3
+    ports: ["26381:26379"]
+    command: >
+      redis-server /etc/redis/sentinel.conf --sentinel
+    volumes:
+      - ./sentinel3.conf:/etc/redis/sentinel.conf
+    depends_on: [redis-master]
+</code></pre>
+
+<pre><code># 创建 3 个哨兵配置文件（sentinel1.conf, sentinel2.conf, sentinel3.conf）
+# 内容相同，仅端口不同
+
+port 26379
+sentinel monitor mymaster redis-master 6379 2
+sentinel down-after-milliseconds mymaster 30000
+sentinel failover-timeout mymaster 180000
+sentinel parallel-syncs mymaster 1
+sentinel auth-pass mymaster test123
+</code></pre>
+
+<pre><code># 启动集群
+docker-compose up -d
+
+# 验证哨兵已发现彼此
+docker exec sentinel1 redis-cli -p 26379 SENTINEL SENTINELS mymaster
+# → 应看到 sentinel2 和 sentinel3
+
+# 验证哨兵已发现 Slave
+docker exec sentinel1 redis-cli -p 26379 SENTINEL REPLICAS mymaster
+# → 应看到 redis-slave1 和 redis-slave2
+
+# 查看当前 Master
+docker exec sentinel1 redis-cli -p 26379 SENTINEL GET-MASTER-ADDR-BY-NAME mymaster
+# → 1) "redis-master"  2) "6379"
+
+# ====== 测试故障转移 ======
+
+# 停掉 Master（模拟宕机）
+docker stop redis-master
+
+# 等 30 秒（down-after-milliseconds）后观察
+docker exec sentinel1 redis-cli -p 26379 INFO sentinel
+# → 观察 flags 是否有 o_down
+
+# 等故障转移完成后查看新 Master
+docker exec sentinel1 redis-cli -p 26379 SENTINEL GET-MASTER-ADDR-BY-NAME mymaster
+# → 应返回某个 Slave 的地址（新 Master）
+
+# 查看故障转移日志
+docker logs sentinel1 2>&1 | grep -E "failover|switch|sdown|odown"
+
+# 恢复旧 Master（观察它自动变为 Slave）
+docker start redis-master
+# 等 30 秒后检查
+docker exec redis-master redis-cli -a test123 INFO replication
+# → role:slave, master_host:新 Master IP
+</code></pre>
+
+      <div class="warning-box">
+        <strong>Docker 网络注意</strong>：Docker Compose 默认使用 bridge 网络，容器间通过服务名通信。如果要从宿主机访问哨兵（如 Java 应用连接），需要配置 <code>sentinel announce-ip</code> 公告宿主机可达的 IP。或者使用 <code>network_mode: host</code>。
+      </div>
+    </section>
+
+    <!-- ====== 第十二部分：速记表 ====== -->
+    <section>
+      <h2>12. 速记表</h2>
+
+      <table class="encoding-table">
+        <tr><th>概念</th><th>要点</th></tr>
+        <tr><td>哨兵本质</td><td>特殊模式下的 Redis 进程（26379 端口），不做业务数据存储</td></tr>
+        <tr><td>三大职责</td><td>监控（PING）/ 选主（故障转移）/ 通知（Pub/Sub）</td></tr>
+        <tr><td>主观下线 SDOWN</td><td>单个哨兵认为 Master 不可达，可能误判，不触发故障转移</td></tr>
+        <tr><td>客观下线 ODOWN</td><td>≥ quorum 个哨兵同意 → 确认故障 → <strong>触发故障转移</strong></td></tr>
+        <tr><td>quorum vs majority</td><td>quorum = 判定 ODOWN 票数；majority = 执行故障转移票数（半数以上）</td></tr>
+        <tr><td>Leader 选举</td><td>Raft 式，先到先得投票，需要 majority + ≥ quorum</td></tr>
+        <tr><td>为什么 ≥3 嗨兵</td><td>2 嗨兵：1 个故障 → 无法选举；3 嗨兵：1 个故障 → 仍可选举</td></tr>
+        <tr><td>选新 Master 三轮</td><td>① replica-priority（小=优先）② repl_offset（大=优先）③ runid（小=优先）</td></tr>
+        <tr><td>故障转移 4 步</td><td>选新 Master → Slave 复制新 Master → 通知客户端 → 旧 Master 恢复后变 Slave</td></tr>
+        <tr><td>parallel-syncs</td><td>默认 1，同时只有 1 个 Slave 全量同步，保护新 Master</td></tr>
+        <tr><td>哨兵发现机制</td><td>通过 __sentinel__:hello Pub/Sub 发现彼此，通过 Master INFO 发现 Slave</td></tr>
+        <tr><td>TILT 模式</td><td>时间异常时进入，停止做决策，30 秒正常后退出</td></tr>
+        <tr><td>down-after-ms</td><td>默认 30000（30秒），也影响 Slave 候选筛选（×10）</td></tr>
+        <tr><td>failover-timeout</td><td>默认 180000（3分钟），选举失败等待 2× 此值后重试</td></tr>
+        <tr><td>客户端连接</td><td>SENTINEL GET-MASTER-ADDR-BY-NAME 获取 Master 地址，订阅 +switch-master</td></tr>
+      </table>
+    </section>
+
+    <!-- ====== 知识校验 ====== -->
+    <section>
+      <h2>13. 知识校验</h2>
+
+      <div class="quiz-block" data-answer="ODOWN 才触发故障转移">
+        <h4>题目 1：主观下线与客观下线</h4>
+        <p class="quiz-question">哨兵标记 Master 为 SDOWN（主观下线）后，会立即触发故障转移吗？</p>
+        <div class="options">
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">ODOWN 才触发故障转移</span>
+            <div class="explanation">正确。SDOWN 只是单个哨兵的判断，可能误判。只有 ≥ quorum 个哨兵都认为 SDOWN → ODOWN 才触发故障转移。这是两步确认机制，减少误判</div>
+          </button>
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">SDOWN 就会触发</span>
+            <div class="explanation">SDOWN 只是单个哨兵的个人判断，可能因为网络抖动误判。只有 ODOWN（多个哨兵共识）才触发故障转移</div>
+          </button>
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">需要 majority 同意才触发</span>
+            <div class="explanation">majority 是执行故障转移所需的票数（Leader 选举条件），但触发故障转移的前提是先达到 ODOWN（≥ quorum）。两步：ODOWN 触发 → Leader 选举（需要 majority）→ 执行</div>
+          </button>
+        </div>
+        <div class="quiz-result" id="result1"></div>
+      </div>
+
+      <div class="quiz-block" data-answer="先到先得，每个哨兵一 epoch 只投一次">
+        <h4>题目 2：哨兵 Leader 选举规则</h4>
+        <p class="quiz-question">多个哨兵同时竞选 Leader 时，投票规则是什么？</p>
+        <div class="options">
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">先到先得，每个哨兵一 epoch 只投一次</span>
+            <div class="explanation">正确。每个哨兵在一个 election epoch 内只有一次投票机会，谁先到达就投给谁。这保证了选举快速收敛——通常第一个发起投票的候选者就能拿到多数票</div>
+          </button>
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">所有哨兵同时投票，票数最多的当选</span>
+            <div class="explanation">哨兵选举不是同时投票的——候选者先发起投票请求，其他哨兵响应。先到先得规则确保快速选出一个 Leader</div>
+          </button>
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">随机选一个哨兵作为 Leader</span>
+            <div class="explanation">哨兵选举不是随机的，而是基于 Raft 式的投票机制。先判定 ODOWN 的哨兵成为候选者，然后通过投票获得 majority + quorum 票数</div>
+          </button>
+        </div>
+        <div class="quiz-result" id="result2"></div>
+      </div>
+
+      <div class="quiz-block" data-answer="replica-priority → repl_offset → runid">
+        <h4>题目 3：选新 Master 的优先级</h4>
+        <p class="quiz-question">哨兵选择新 Master 时，按什么顺序比较 Slave 的优劣？</p>
+        <div class="options">
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">replica-priority → repl_offset → runid</span>
+            <div class="explanation">正确。三轮考察：① replica-priority（值越小越优先，默认 100）② repl_offset（越大越优先，数据最完整）③ runid（字典序越小越优先，仅为了确定性）。每轮如果有唯一胜出者就不再往后比较</div>
+          </button>
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">repl_offset → replica-priority → runid</span>
+            <div class="explanation">优先级先于复制偏移量——管理员通过 replica-priority 显式指定哪些机器更适合当 Master（如配置更好的机器），这比数据完整性更重要</div>
+          </button>
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">runid → repl_offset → replica-priority</span>
+            <div class="explanation">runid 只是最后一轮的确定性选择（没有实际优劣），不应该是第一轮考察</div>
+          </button>
+        </div>
+        <div class="quiz-result" id="result3"></div>
+      </div>
+
+      <div class="quiz-block" data-answer="__sentinel__:hello Pub/Sub 频道">
+        <h4>题目 4：哨兵相互发现</h4>
+        <p class="quiz-question">哨兵之间是如何相互发现并组成集群的？</p>
+        <div class="options">
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">__sentinel__:hello Pub/Sub 频道</span>
+            <div class="explanation">正确。每个哨兵每 2 秒向 Master 的 __sentinel__:hello 频道发布自己的 IP+端口，其他哨兵订阅该频道后自动发现并建立连接。配置时只需指定 Master 地址，不需要指定其他哨兵</div>
+          </button>
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">需要在配置中列出所有哨兵地址</span>
+            <div class="explanation">哨兵配置只需要指定 Master 地址和 quorum，不需要列出其他哨兵地址。它们通过 Pub/Sub 自动发现</div>
+          </button>
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">通过 SENTINEL SENTINELS 命令手动添加</span>
+            <div class="explanation">SENTINEL SENTINELS 是查询命令，不是添加命令。哨兵通过 __sentinel__:hello 频道自动发现彼此，无需手动操作</div>
+          </button>
+        </div>
+        <div class="quiz-result" id="result4"></div>
+      </div>
+
+      <div class="quiz-block" data-answer="停止做决策，继续监控">
+        <h4>题目 5：TILT 模式行为</h4>
+        <p class="quiz-question">哨兵进入 TILT 模式后会做什么？</p>
+        <div class="options">
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">停止做决策，继续监控</span>
+            <div class="explanation">正确。TILT 模式下哨兵继续 PING 所有节点（监控正常），但不判定下线、不触发故障转移、不响应 is-master-down-by-addr 的肯定请求。30 秒正常后退出 TILT</div>
+          </button>
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">完全停止所有操作</span>
+            <div class="explanation">TILT 模式下哨兵仍然继续监控（PING 正常），只是不做决策。不是完全停止</div>
+          </button>
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">立即触发故障转移</span>
+            <div class="explanation">TILT 模式是自我保护——不确定时不做决策。恰恰相反，TILT 模式下不会触发故障转移</div>
+          </button>
+        </div>
+        <div class="quiz-result" id="result5"></div>
+      </div>
+    </section>
+
+    <nav class="lesson-nav">
+      <a href="0008-replication.html">← 上一课：主从复制</a>
+      <a href="#" class="next">下一课：集群与数据分片 →</a>
+    </nav>
+  </article>
+
+  <script>
+    function checkQuiz(btn) {
+      var block = btn.closest('.quiz-block');
+      var answer = block.getAttribute('data-answer');
+      var label = btn.querySelector('.type-label').textContent.trim();
+      var result = block.querySelector('.quiz-result');
+      var allBtns = block.querySelectorAll('.option-btn');
+
+      allBtns.forEach(function(b) {
+        b.classList.remove('correct', 'wrong');
+        b.disabled = false;
+      });
+
+      if (label === answer) {
+        btn.classList.add('correct');
+        result.innerHTML = '<span style="color: #28a745; font-weight: 600;">✓ 正确！</span> ' + btn.querySelector('.explanation').innerHTML;
+        result.style.display = 'block';
+      } else {
+        btn.classList.add('wrong');
+        allBtns.forEach(function(b) {
+          if (b.querySelector('.type-label').textContent.trim() === answer) {
+            b.classList.add('correct');
+          }
+        });
+        result.innerHTML = '<span style="color: #dc3545; font-weight: 600;">✗ 不对。</span> 正确答案是：<strong>' + answer + '</strong>。' + btn.querySelector('.explanation').innerHTML;
+        result.style.display = 'block';
+      }
+    }
+  </script>
+</body>
+</html>

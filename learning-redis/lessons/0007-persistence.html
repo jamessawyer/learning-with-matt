@@ -1,0 +1,732 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Redis 第 7 课：持久化——RDB、AOF 与混合持久化</title>
+  <link rel="stylesheet" href="../assets/styles.css">
+  <style>
+    .encoding-table { border-collapse: collapse; width: 100%; margin: 1em 0; }
+    .encoding-table th, .encoding-table td { border: 1px solid var(--border); padding: 8px 12px; text-align: left; }
+    .encoding-table th { background: var(--bg-code); font-weight: 600; }
+    .comparison-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1em; margin: 1em 0; }
+    .comparison-grid > div { background: #fff; border: 1px solid var(--border); border-radius: 8px; padding: 1em; }
+    .comparison-grid h4 { margin: 0 0 0.5em 0; }
+    .comparison-grid .label { font-weight: 600; color: var(--accent); }
+    .three-col-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 1em; margin: 1em 0; }
+    .three-col-grid > div { background: #fff; border: 1px solid var(--border); border-radius: 8px; padding: 1em; }
+    .three-col-grid h4 { margin: 0 0 0.5em 0; }
+    .three-col-grid .label { font-weight: 600; color: var(--accent); }
+    .flow-diagram {
+      background: var(--bg-code); border: 1px solid var(--border); border-radius: 6px;
+      padding: 1em; margin: 1em 0; font-family: var(--font-mono); font-size: 0.85em;
+      line-height: 1.6; white-space: pre; overflow-x: auto;
+    }
+    .callout {
+      background: var(--accent-light); border: 1px solid #f5c078; border-radius: 5px;
+      padding: 14px 18px; margin: 1.5em 0; font-size: 0.95em;
+    }
+    .callout strong { color: var(--accent); }
+    .quiz-block { border: 1px solid var(--border); border-radius: 8px; padding: 16px 20px; margin: 1.5em 0; background: #fff; }
+    .quiz-block h4 { color: var(--accent2); margin: 0 0 0.5em 0; }
+    .quiz-question { font-weight: 500; margin-bottom: 0.8em; }
+    .options { display: grid; gap: 10px; margin-top: 0.8em; }
+    .option-btn {
+      border: 1px solid var(--border); border-radius: 5px; padding: 10px 14px;
+      font-family: var(--font-sans); font-size: 0.95em; cursor: pointer;
+      transition: all 0.2s; display: block; text-align: left; background: var(--bg);
+    }
+    .option-btn:hover { border-color: var(--accent2); background: var(--accent2-light); }
+    .option-btn.correct { border-color: #52c41a; background: #f6ffed; }
+    .option-btn.wrong { border-color: #ff4d4f; background: #fff2f0; }
+    .type-label { font-family: var(--font-mono); font-weight: 600; color: var(--accent); }
+    .explanation { margin-top: 0.4em; font-size: 0.85em; color: var(--text-muted); display: none; }
+    .option-btn.correct .explanation, .option-btn.wrong .explanation { display: block; }
+    .quiz-result { margin-top: 0.8em; font-weight: 500; }
+    .breadcrumb { font-family: var(--font-sans); font-size: 0.85em; color: var(--text-light); margin-bottom: 1em; }
+    .breadcrumb a { color: var(--accent2); }
+    .subtitle { color: var(--text-muted); font-size: 0.95em; margin-bottom: 2em; }
+    .file-structure {
+      background: var(--bg-code); border: 1px solid var(--border); border-radius: 4px;
+      padding: 14px 18px; margin: 1.2em 0; font-family: var(--font-mono); font-size: 0.85em;
+      line-height: 1.6; white-space: pre; overflow-x: auto;
+    }
+    .memory-bar { margin: 1.5em 0; }
+    .bar-row { display: flex; align-items: center; margin: 0.5em 0; }
+    .bar-label { font-family: var(--font-sans); font-weight: 600; width: 80px; font-size: 0.9em; }
+    .bar-track { flex: 1; background: var(--border); height: 24px; border-radius: 4px; overflow: hidden; }
+    .bar-fill { height: 100%; border-radius: 4px; transition: width 0.5s; }
+    .bar-fill.rdb { background: #52c41a; }
+    .bar-fill.aof { background: var(--accent); }
+    .bar-fill.mix { background: var(--accent2); }
+    .bar-value { font-family: var(--font-sans); font-size: 0.85em; width: 100px; text-align: right; color: var(--text-muted); }
+  </style>
+</head>
+<body>
+
+<div class="breadcrumb">
+  <a href="0001-data-type-selection.html">第 1 课</a> →
+  <a href="0002-string-deep-dive.html">第 2 课</a> →
+  <a href="0003-list-deep-dive.html">第 3 课</a> →
+  <a href="0004-set-deep-dive.html">第 4 课</a> →
+  <a href="0005-hash-deep-dive.html">第 5 课</a> →
+  <a href="0006-sorted-set-deep-dive.html">第 6 课</a> →
+  <strong>第 7 课</strong>
+</div>
+
+<h1>第 7 课：持久化——RDB、AOF 与混合持久化</h1>
+<p class="subtitle">从"Redis 数据在内存里，重启就没了"到理解快照、日志、COW、重写缓冲区和 Redis 7 Multi-Part AOF 的演进逻辑</p>
+
+<div class="lesson-meta">
+  <span>持久化</span>
+  <span>高性能主线</span>
+  <span>~30 分钟</span>
+</div>
+
+<!-- ====== 第一部分：为什么需要持久化 ====== -->
+<section>
+  <h2>1. 为什么 Redis 必须做持久化</h2>
+  <p>Redis 快的根本原因——数据全在内存。这也意味着：<strong>进程重启，数据全丢</strong>。</p>
+
+  <p>宕机后果链：</p>
+  <div class="flow-diagram">
+Redis 宕机 → 内存数据全丢 → 缓存空 → 大量请求打到 DB → DB 承压 → 系统可用性下降
+  </div>
+
+  <p>所以持久化的目标只有一个：<strong>让 Redis 重启后能恢复数据</strong>。围绕这个目标，Redis 演化出两套方案：</p>
+  <ul>
+    <li><strong>RDB</strong>：拍快照——某一时刻内存全量数据的二进制压缩文件</li>
+    <li><strong>AOF</strong>：记日志——每条写命令追加到磁盘文件</li>
+  </ul>
+  <p>以及两个组合优化：</p>
+  <ul>
+    <li><strong>混合持久化</strong>（Redis 4.0）：AOF 重写时前半段用 RDB 格式</li>
+    <li><strong>Multi-Part AOF</strong>（Redis 7.0）：拆成 base + incr + manifest 多文件</li>
+  </ul>
+
+  <div class="callout">
+    <strong>类比记忆：</strong>RDB 像"拍照片"——定期拍一张全量快照，恢复时直接"冲洗"；AOF 像"记账本"——每花一笔就记一行，恢复时从头重新"花一遍"。
+  </div>
+</section>
+
+<!-- ====== 第二部分：RDB 快照 ====== -->
+<section>
+  <h2>2. RDB 快照：拍照片</h2>
+
+  <h3>2.1 三种触发方式</h3>
+  <table class="encoding-table">
+    <tr><th>方式</th><th>是否阻塞</th><th>适合场景</th></tr>
+    <tr><td><code>SAVE</code></td><td><strong>阻塞所有客户端</strong></td><td>几乎不用，仅测试/维护</td></tr>
+    <tr><td><code>BGSAVE</code></td><td>fork 时短暂阻塞，之后不阻塞</td><td>生产常用</td></tr>
+    <tr><td>自动触发（<code>save</code> 配置）</td><td>同 BGSAVE</td><td>生产常用</td></tr>
+  </table>
+
+  <p>Redis 7.0 默认自动触发配置：</p>
+<pre><code># Redis 7.0 默认值（比旧版频率更低）
+save 3600 1      # 3600秒(1小时)内至少1次写入 → 触发 bgsave
+save 300 100     # 300秒(5分钟)内至少100次写入 → 触发 bgsave
+save 60 10000    # 60秒(1分钟)内至少10000次写入 → 触发 bgsave
+
+# Redis ≤6.2 默认值（触发频率更高）
+save 900 1       # 900秒(15分钟)内至少1次写入
+save 300 10      # 300秒(5分钟)内至少10次写入
+save 60 10000    # 60秒内至少10000次写入
+
+# 关闭自动 RDB
+save ""
+</code></pre>
+
+  <div class="callout">
+    <strong>注意：</strong>配置名叫 <code>save</code>，但触发时执行的其实是 <code>bgsave</code>（fork 子进程），不是阻塞式的 <code>SAVE</code>。三条规则<strong>任一命中</strong>就触发。
+  </div>
+
+  <h3>2.2 BGSAVE 的 fork + COW 流程</h3>
+  <div class="flow-diagram">
+主进程执行 BGSAVE
+  → fork() 创建子进程（复制页表，共享物理内存）
+  → fork 短暂阻塞主线程（页表越大，阻塞越长）
+  → 子进程遍历内存，写 RDB 临时文件
+  → 主进程继续服务客户端请求
+  → 子进程写完，原子替换旧 dump.rdb
+  → Redis 启动时加载 dump.rdb 恢复数据
+  </div>
+
+  <p>COW（Copy-On-Write）是整个流程的核心：</p>
+  <table class="encoding-table">
+    <tr><th>阶段</th><th>说明</th></tr>
+    <tr><td>fork 时不复制内存</td><td>主进程和子进程<strong>共享同一批物理内存页</strong>，只复制页表</td></tr>
+    <tr><td>子进程只读</td><td>子进程看到 fork 那一刻的内存视图，逐 key 写进 RDB</td></tr>
+    <tr><td>主进程写入时才复制</td><td>主进程要修改某页 → OS 先<strong>复制该页</strong> → 主进程改副本 → 子进程继续读旧页</td></tr>
+  </table>
+
+  <p>COW 的成本：</p>
+  <table class="encoding-table">
+    <tr><th>成本</th><th>说明</th></tr>
+    <tr><td>fork 阻塞</td><td>实例内存越大 → 页表越大 → fork 越慢。4GB 实例 fork 约 20ms，40GB 约 200ms</td></tr>
+    <tr><td>COW 内存上涨</td><td>bgsave 期间写入越多 → 被复制的页越多 → 内存可能翻倍</td></tr>
+    <tr><td>磁盘 IO</td><td>子进程写 RDB 产生磁盘压力</td></tr>
+  </table>
+
+  <div class="insight">
+    <strong>THP（透明大页）陷阱：</strong>Linux 默认大页 2MB，修改 10 字节也要复制整页 2MB → COW 开销<strong>放大 512 倍</strong>（2MB/4KB）。高写入场景可能触发 OOM。<br>
+    解决：<code>echo never > /sys/kernel/mm/transparent_hugepage/enabled</code>
+  </div>
+
+  <h3>2.3 RDB 核心配置</h3>
+  <table class="encoding-table">
+    <tr><th>配置项</th><th>默认值</th><th>说明</th></tr>
+    <tr><td><code>save</code></td><td><code>3600 1 300 100 60 10000</code>（Redis 7）</td><td>自动触发条件</td></tr>
+    <tr><td><code>dbfilename</code></td><td><code>dump.rdb</code></td><td>RDB 文件名</td></tr>
+    <tr><td><code>dir</code></td><td><code>./</code></td><td>持久化文件目录</td></tr>
+    <tr><td><code>rdbcompression</code></td><td><code>yes</code></td><td>LZF 压缩，省磁盘略耗 CPU</td></tr>
+    <tr><td><code>rdbchecksum</code></td><td><code>yes</code></td><td>CRC64 校验和</td></tr>
+    <tr><td><code>stop-writes-on-bgsave-error</code></td><td><code>yes</code></td><td>bgsave 失败拒绝写</td></tr>
+  </table>
+</section>
+
+<!-- ====== 第三部分：AOF 日志 ====== -->
+<section>
+  <h2>3. AOF 日志：记账本</h2>
+
+  <h3>3.1 AOF 完整流程</h3>
+  <p>AOF 采用<strong>写后日志</strong>（先执行命令再记日志），和 MySQL 的 WAL（先写日志再操作）相反：</p>
+  <div class="flow-diagram">
+客户端写命令 → Redis 先改内存 → 追加到 AOF 缓冲区(aof_buf)
+  → write() 写入内核缓冲区(page cache) → 按策略 fsync() 刷盘
+  </div>
+
+  <p>写后日志的好处：命令已执行过，语法错误不会污染日志；不阻塞当前命令响应。</p>
+  <p>写后日志的风险：命令执行完但日志还没写入时宕机 → 该修改丢失；写盘慢可能阻塞后续命令。</p>
+
+  <div class="callout">
+    <strong>关键区分：</strong><code>write()</code> 只把数据写到内核 page cache，<strong>不是真的落盘</strong>；<code>fsync()</code> 才是阻塞等待磁盘写入完成，才是真正的持久化。
+  </div>
+
+  <h3>3.2 三种刷盘策略</h3>
+  <table class="encoding-table">
+    <tr><th>策略</th><th>做法</th><th>安全性</th><th>性能</th><th>宕机丢失量</th></tr>
+    <tr><td><code>always</code></td><td>每条写命令 write + fsync</td><td>最高</td><td>最差</td><td>几乎无丢失</td></tr>
+    <tr><td><code>everysec</code>（默认）</td><td>主线程 write，后台线程每秒 fsync</td><td>较高</td><td>较好</td><td>通常 ≤1 秒；磁盘卡顿时 ≤2 秒</td></tr>
+    <tr><td><code>no</code></td><td>主线程 write，fsync 交给 OS</td><td>最低</td><td>最好</td><td>不可控（OS 脏页回写约 30 秒）</td></tr>
+  </table>
+
+  <div class="insight">
+    <strong>everysec 的生产真相：</strong>不是绝对"只丢 1 秒"。当磁盘 IO 繁忙时，后台 fsync 执行超过 2 秒 → 主线程<strong>被强制阻塞</strong>等待。极端情况可能丢最多 2 秒数据。<br>
+    监控：<code>INFO persistence | grep aof_delayed_fsync</code>（累计被阻塞次数）
+  </div>
+
+  <h3>3.3 AOF 核心配置</h3>
+  <table class="encoding-table">
+    <tr><th>配置项</th><th>默认值</th><th>说明</th></tr>
+    <tr><td><code>appendonly</code></td><td><code>no</code></td><td>是否开启 AOF</td></tr>
+    <tr><td><code>appendfsync</code></td><td><code>everysec</code></td><td>刷盘策略</td></tr>
+    <tr><td><code>auto-aof-rewrite-percentage</code></td><td><code>100</code></td><td>比上次重写后增长 100% 触发重写</td></tr>
+    <tr><td><code>auto-aof-rewrite-min-size</code></td><td><code>64mb</code></td><td>触发重写的最小体积</td></tr>
+    <tr><td><code>aof-use-rdb-preamble</code></td><td><code>yes</code>（Redis 7 默认开启）</td><td>混合持久化开关</td></tr>
+    <tr><td><code>aof-load-truncated</code></td><td><code>yes</code></td><td>容忍尾部不完整 AOF</td></tr>
+    <tr><td><code>no-appendfsync-on-rewrite</code></td><td><code>no</code></td><td>重写期间是否暂停 fsync</td></tr>
+  </table>
+</section>
+
+<!-- ====== 第四部分：AOF 重写 ====== -->
+<section>
+  <h2>4. AOF 重写：压缩账本</h2>
+
+  <h3>4.1 为什么需要重写</h3>
+  <p>同一个计数器 <code>INCR</code> 一万次，账本一万行，但其实只需记"这个 key 等于 10000"。AOF 只追加不删除，文件会无限膨胀。</p>
+
+  <div class="callout">
+    <strong>重写原理：</strong>不是压缩旧 AOF，而是<strong>读当前内存数据，反推出能重建它的最少命令</strong>。新 AOF 大小只和当前数据量有关，与历史操作次数无关。
+  </div>
+
+  <table class="encoding-table">
+    <tr><th>历史命令（旧 AOF）</th><th>重写后（新 AOF）</th></tr>
+    <tr><td><code>INCR n</code> 执行 1 万次</td><td><code>SET n 10000</code>（一条）</td></tr>
+    <tr><td>多次 <code>LPUSH</code> 后最终剩 3 个元素</td><td><code>RPUSH list e1 e2 e3</code></td></tr>
+    <tr><td><code>SET k v</code> 后 <code>DEL k</code></td><td>不写（跳过已删除的 key）</td></tr>
+    <tr><td>设了过期且已过期的 key</td><td>不写</td></tr>
+  </table>
+
+  <h3>4.2 重写流程（Redis ≤6.2）</h3>
+  <div class="flow-diagram">
+1. fork 子进程（COW：子进程看到 fork 那一刻的内存快照）
+2. 子进程遍历内存 → 生成新 AOF 临时文件
+3. 主进程双写：新命令同时写入 ①当前 AOF  ②AOF 重写缓冲区
+4. 子进程完成 → 通知主进程
+5. 主进程把重写缓冲区增量追加到新 AOF 末尾
+6. 原子替换：新 AOF 覆盖旧 AOF
+  </div>
+
+  <div class="callout">
+    <strong>双写为什么必要：</strong>①写当前 AOF——保证重写期间宕机不丢数据；②写重写缓冲区——保证新 AOF 和内存最终一致。重写缓冲区会占<strong>额外内存</strong>，写入量大时缓冲区膨胀严重。
+  </div>
+
+  <h3>4.3 重写不会和 bgsave 同时进行</h3>
+  <p>重写和 bgsave 都需要 fork 子进程，同时进行会导致<strong>双倍 COW 内存压力和磁盘 IO</strong>。如果 bgsave 正在执行，AOF 重写会延迟到 bgsave 结束后。</p>
+</section>
+
+<!-- ====== 第五部分：混合持久化 ====== -->
+<section>
+  <h2>5. 混合持久化：照片 + 账本</h2>
+
+  <p>Redis 4.0 起，AOF 重写时把全量数据用 <strong>RDB 格式</strong>写进 base 文件（加载快、体积小），之后的增量写命令仍用 AOF 格式追加（保证安全）：</p>
+
+  <div class="file-structure">
+┌─────────────────────────────────────────────┐
+│          AOF 文件（混合持久化格式）            │
+├───────────────────┬─────────────────────────┤
+│   RDB 格式(base)  │   AOF 命令格式(incr)     │
+│   全量数据快照     │   增量写命令              │
+│   加载快、体积小   │   保证数据安全            │
+└───────────────────┴─────────────────────────┘
+  </div>
+
+  <p>配置：</p>
+<pre><code>appendonly yes                # 开 AOF
+appendfsync everysec          # 每秒刷盘
+aof-use-rdb-preamble yes      # 开混合持久化（Redis 7 默认 yes）
+save 3600 1                   # 同时保留 RDB 定时快照作为冷备
+</code></pre>
+
+  <div class="insight">
+    <strong>混合持久化的恢复优势：</strong>1GB 数据集基准测试——纯 AOF 恢复 30~60 秒，混合持久化恢复 2~5 秒（快 5~10 倍）。因为 base 是 RDB 格式直接加载，只需重放少量增量 AOF 命令。
+  </div>
+</section>
+
+<!-- ====== 第六部分：Redis 7 Multi-Part AOF ====== -->
+<section>
+  <h2>6. Redis 7 Multi-Part AOF</h2>
+
+  <h3>6.1 解决的痛点</h3>
+  <p>经典重写流程（≤6.2）有两个核心问题：</p>
+  <ul>
+    <li>重写缓冲区<strong>多占一份内存</strong>存增量命令</li>
+    <li>增量数据<strong>双写</strong>（当前 AOF + 重写缓冲区），多一次 IO</li>
+    <li>重写结束时需要把缓冲区<strong>一次性合并</strong>进新文件，逻辑复杂</li>
+  </ul>
+
+  <h3>6.2 三种文件类型</h3>
+  <table class="encoding-table">
+    <tr><th>文件类型</th><th>内容</th><th>格式</th></tr>
+    <tr><td><strong>base</strong>（基础文件）</td><td>某次重写时刻的全量数据快照</td><td>RDB 格式（由 <code>aof-use-rdb-preamble</code> 控制）</td></tr>
+    <tr><td><strong>incr</strong>（增量文件）</td><td>base 之后新追加的写命令</td><td>AOF 命令格式</td></tr>
+    <tr><td><strong>manifest</strong>（清单文件）</td><td>记录当前有哪些 base 和 incr 文件</td><td>纯文本</td></tr>
+  </table>
+
+  <div class="file-structure">
+$ ls appendonlydir/
+appendonly.aof.1.base.rdb     # 基础快照（全量，RDB 格式）
+appendonly.aof.1.incr.aof     # 增量命令（base 之后的写命令）
+appendonly.aof.manifest       # 清单：声明文件及序号
+
+$ cat appendonly.aof.manifest
+file appendonly.aof.1.base.rdb seq 1 type b   # b = base
+file appendonly.aof.1.incr.aof seq 1 type i   # i = incr
+  </div>
+
+  <h3>6.3 新的重写流程（不再需要重写缓冲区）</h3>
+  <div class="flow-diagram">
+1. 重写开始 → 主进程新建一个 incr 文件（序号 +1）
+2. 此后新写命令直接写进新 incr 文件（不需要重写缓冲区！）
+3. 子进程把 fork 那一刻的全量内存写成新 base 文件
+4. 子进程完成 → 更新 manifest 指向"新 base + 新 incr"
+5. 删旧文件：旧的 base/incr 不再被 manifest 引用，直接删除
+  </div>
+
+  <div class="insight">
+    <strong>关键差异：</strong>重写期间的新命令<strong>从一开始就写进新 incr 文件</strong>，根本不需要重写缓冲区来暂存。base 管"重写前的全量"，incr 管"重写后的增量"，天然分工。主进程不再需要双写、不再需要一次性合并缓冲区。
+  </div>
+
+  <h3>6.4 新旧对比</h3>
+  <table class="encoding-table">
+    <tr><th>维度</th><th>≤6.2（单文件）</th><th>7.0+（Multi-Part）</th></tr>
+    <tr><td>文件</td><td>单个 <code>appendonly.aof</code></td><td>base + incr + manifest</td></tr>
+    <tr><td>重写期间新命令</td><td>双写：当前 AOF + 重写缓冲区</td><td>直接写新 incr 文件</td></tr>
+    <tr><td>重写缓冲区</td><td>需要（额外内存 + IO）</td><td><strong>不需要</strong></td></tr>
+    <tr><td>重写结束</td><td>把缓冲区追加进新文件</td><td>只改 manifest + 删旧文件</td></tr>
+    <tr><td>base 文件格式</td><td>AOF 或 RDB 前缀</td><td>整体 RDB 格式</td></tr>
+  </table>
+</section>
+
+<!-- ====== 第七部分：RDB vs AOF vs 混合 对比 ====== -->
+<section>
+  <h2>7. RDB vs AOF vs 混合持久化对比</h2>
+
+  <table class="encoding-table">
+    <tr><th>维度</th><th>RDB</th><th>AOF</th><th>混合持久化</th></tr>
+    <tr><td>记录内容</td><td>数据快照（结果状态）</td><td>写命令（操作过程）</td><td>base 用 RDB + incr 用 AOF</td></tr>
+    <tr><td>文件大小</td><td>小（压缩二进制）</td><td>大（记录每条写命令）</td><td>较小（base 是 RDB 格式）</td></tr>
+    <tr><td>恢复速度</td><td>快（直接加载）</td><td>慢（重放命令）</td><td>较快（RDB 加载 + 少量重放）</td></tr>
+    <tr><td>数据安全性</td><td>低（可能丢分钟级数据）</td><td>高（everysec 最多丢 ~1 秒）</td><td>高（最多丢 ~1 秒）</td></tr>
+    <tr><td>性能影响</td><td>fork + COW 瞬时开销</td><td>写命令刷盘开销</td><td>两者开销都有</td></tr>
+    <tr><td>可读性</td><td>差（二进制）</td><td>好（文本命令）</td><td>差（RDB 部分）</td></tr>
+  </table>
+
+  <!-- 恢复速度可视化 -->
+  <div class="memory-bar">
+    <h4>1GB 数据集恢复速度对比（SSD）</h4>
+    <div class="bar-row">
+      <span class="bar-label">纯 RDB</span>
+      <div class="bar-track">
+        <div class="bar-fill rdb" style="width: 8%"></div>
+      </div>
+      <span class="bar-value">2~5 秒</span>
+    </div>
+    <div class="bar-row">
+      <span class="bar-label">混合持久化</span>
+      <div class="bar-track">
+        <div class="bar-fill mix" style="width: 10%"></div>
+      </div>
+      <span class="bar-value">2~5 秒</span>
+    </div>
+    <div class="bar-row">
+      <span class="bar-label">纯 AOF</span>
+      <div class="bar-track">
+        <div class="bar-fill aof" style="width: 100%"></div>
+      </div>
+      <span class="bar-value">30~60 秒</span>
+    </div>
+  </div>
+
+  <h3>按业务场景选择</h3>
+  <table class="encoding-table">
+    <tr><th>业务场景</th><th>建议方案</th><th>原因</th></tr>
+    <tr><td>纯缓存，丢了能重建</td><td>关闭持久化或仅低频 RDB</td><td>开销最小</td></tr>
+    <tr><td>重要数据（会话/购物车）</td><td>AOF(everysec) + 混合持久化</td><td>最多丢 ~1 秒</td></tr>
+    <tr><td>冷备/灾备传输</td><td>保留 RDB</td><td>文件小、加载快</td></tr>
+    <tr><td>写入极高、磁盘弱</td><td>只做缓存，数据从 DB 重建</td><td>减少磁盘 IO</td></tr>
+    <tr><td>无法接受任何丢失</td><td>不应依赖 Redis 持久化</td><td>核心数据以 MySQL 等为最终数据源</td></tr>
+    <tr><td>主从架构</td><td>主节点关闭持久化，从节点开 AOF</td><td>主节点避免 fork/COW 开销</td></tr>
+  </table>
+
+  <div class="callout">
+    <strong>恢复优先级：</strong>AOF 和 RDB 都存在时，Redis <strong>优先加载 AOF</strong>（因为 AOF 通常更完整、丢数据更少）。只有 <code>appendonly no</code> 时才用 RDB。
+  </div>
+
+  <h3>生产推荐配置</h3>
+<pre><code># 推荐配置（Redis 7+）
+appendonly yes                    # 开 AOF
+appendfsync everysec              # 每秒刷盘（安全与性能平衡）
+aof-use-rdb-preamble yes          # 开混合持久化（默认已开启）
+save 3600 1 300 100 60 10000      # 保留 RDB 定时快照作为冷备
+</code></pre>
+</section>
+
+<!-- ====== 第八部分：大 Key 对持久化的影响 ====== -->
+<section>
+  <h2>8. 大 Key：持久化的头号放大器</h2>
+
+  <p>无论选哪种持久化策略，大 Key 都会让问题放大：</p>
+
+  <h3>对 RDB 的影响</h3>
+  <table class="encoding-table">
+    <tr><th>影响</th><th>说明</th></tr>
+    <tr><td>fork 阻塞加剧</td><td>实例内存越大 → 页表越大 → fork 越慢</td></tr>
+    <tr><td>COW 内存暴涨</td><td>bgsave 期间修改大 Key → 整页复制 → 内存可能翻倍</td></tr>
+    <tr><td>磁盘 IO</td><td>大 Key 让 RDB 文件体积大，子进程写文件时间长</td></tr>
+  </table>
+
+  <h3>对 AOF 的影响</h3>
+  <table class="encoding-table">
+    <tr><th>影响</th><th>说明</th></tr>
+    <tr><td>文件膨胀</td><td>大 Key 的每次修改完整记录到 AOF</td></tr>
+    <tr><td>重写耗时</td><td>遍历大 Key 序列化时间长</td></tr>
+    <tr><td>刷盘阻塞</td><td><code>always</code> 下大 Key 写盘长时间阻塞主线程</td></tr>
+    <tr><td>重写缓冲区膨胀（≤6.2）</td><td>大 Key 频繁修改 → 缓冲区占大量额外内存</td></tr>
+    <tr><td>恢复变慢</td><td>重放/加载大 Key 耗时更长</td></tr>
+  </table>
+
+  <div class="insight">
+    <strong>一句话：</strong>大 Key 是持久化性能问题的头号放大器。在调优持久化配置之前，<strong>先治理大 Key</strong>才是最有性价比的动作。
+  </div>
+</section>
+
+<!-- ====== 第九部分：用 Redis 验证持久化 ====== -->
+<section>
+  <h2>9. 用 Redis 验证持久化行为</h2>
+
+<pre><code># 1. 查看当前持久化配置
+CONFIG GET save
+# → 1) "save"  2) "3600 1 300 100 60 10000"
+
+CONFIG GET appendonly
+# → 1) "appendonly"  2) "no"（默认关闭，需要手动开启）
+
+CONFIG GET appendfsync
+# → 1) "appendfsync"  2) "everysec"
+
+# 2. 开启 AOF
+CONFIG SET appendonly yes
+# → OK（7.0+ 会立即触发一次 AOF 重写生成初始 base 文件）
+
+# 3. 手动触发 RDB 快照
+BGSAVE
+# → Background saving started
+
+# 4. 查看 RDB 状态
+INFO persistence
+# 关注字段：
+# rdb_last_bgsave_status:ok        # 上次 bgsave 是否成功
+# rdb_last_bgsave_time_sec:0       # 上次 bgsave 耗时
+# rdb_last_cow_size:0              # 上次 COW 复制的内存量
+# latest_fork_usec:0               # 最近一次 fork 耗时（微秒）
+
+# 5. 查看 AOF 状态
+INFO persistence
+# 关注字段：
+# aof_enabled:1                    # AOF 是否开启
+# aof_rewrite_in_progress:0        # 是否正在重写
+# aof_last_rewrite_time_sec:-1     # 上次重写耗时
+# aof_current_size:0               # 当前 AOF 文件大小
+# aof_delayed_fsync:0              # fsync 被阻塞的累计次数
+
+# 6. 查看 Multi-Part AOF 文件（Redis 7+）
+CONFIG GET appenddirname
+# → 1) "appenddirname"  2) "appendonlydir"
+
+# 进入 Redis 数据目录查看
+# ls appendonlydir/
+# → appendonly.aof.1.base.rdb
+# → appendonly.aof.1.incr.aof
+# → appendonly.aof.manifest
+
+# 7. 手动触发 AOF 重写
+BGREWRITEAOF
+# → Background appendonly file rewriting started
+
+# 8. 关闭 RDB（纯 AOF 模式）
+CONFIG SET save ""
+# → OK
+</code></pre>
+
+  <div class="callout">
+    <strong>生产建议：</strong>持久化配置有没有用，<strong>只有恢复演练才能证明</strong>。定期把 dump.rdb 或 appendonlydir 拷到另一台机器，启动 Redis 看数据是否完整。
+  </div>
+</section>
+
+<!-- ====== 第十部分：速记表 ====== -->
+<section>
+  <h2>10. 速记表</h2>
+  <table class="encoding-table">
+    <tr><th>概念</th><th>要点</th></tr>
+    <tr><td>RDB 本质</td><td>全量内存快照，压缩二进制，恢复快但可能丢分钟级数据</td></tr>
+    <tr><td>AOF 本质</td><td>写命令追加日志，写后日志，everysec 最多丢 ~1 秒</td></tr>
+    <tr><td>混合持久化</td><td>base 用 RDB（快），incr 用 AOF（安全），Redis 7 默认开启</td></tr>
+    <tr><td>fork + COW</td><td>fork 只复制页表，写时才复制物理页，内存越大 fork 越慢</td></tr>
+    <tr><td>THP 陷阱</td><td>2MB 大页让 COW 放大 512 倍，必须关闭</td></tr>
+    <tr><td>everysec 真相</td><td>通常丢 ≤1 秒，磁盘卡顿可能 ≤2 秒，监控 aof_delayed_fsync</td></tr>
+    <tr><td>重写缓冲区</td><td>≤6.2 需要双写+缓冲区，7.0+ 用新 incr 文件替代</td></tr>
+    <tr><td>MP-AOF</td><td>base(RDB) + incr(AOF) + manifest，不需要重写缓冲区</td></tr>
+    <tr><td>恢复优先级</td><td>AOF 优先加载（更完整），只有 appendonly=no 才用 RDB</td></tr>
+    <tr><td>大 Key 影响</td><td>放大 fork 阻塞、COW 内存、磁盘 IO、重写耗时</td></tr>
+    <tr><td>重写 vs bgsave</td><td>不会同时进行，避免双倍 COW + 磁盘压力</td></tr>
+    <tr><td>Redis 7 save 默认</td><td>3600 1 300 100 60 10000（比旧版频率更低）</td></tr>
+  </table>
+</section>
+
+<!-- ====== 知识校验 ====== -->
+<section>
+  <h2>知识校验</h2>
+
+  <div class="quiz-block" data-answer="fork 只复制页表，写时才复制物理页">
+    <h4>题目 1：COW 原理</h4>
+    <p class="quiz-question">bgsave 执行 fork 时，操作系统做了什么？</p>
+    <div class="options">
+      <button class="option-btn" onclick="checkQuiz(this)">
+        <span class="type-label">fork 只复制页表，写时才复制物理页</span>
+        <div class="explanation">fork 只复制虚拟内存到物理内存的映射表（页表），主进程和子进程共享同一批物理页。只有当主进程修改某页时才复制该页（写时复制），这样 fork 速度很快。</div>
+      </button>
+      <button class="option-btn" onclick="checkQuiz(this)">
+        <span class="type-label">fork 复制全部物理内存给子进程</span>
+        <div class="explanation">如果 fork 就复制全部物理内存，4GB 实例的 fork 会耗时几秒，根本不可用。COW 的设计就是避免这个问题。</div>
+      </button>
+      <button class="option-btn" onclick="checkQuiz(this)">
+        <span class="type-label">子进程修改内存时触发 COW</span>
+        <div class="explanation">子进程只读内存写 RDB，不会修改内存页。COW 是主进程修改共享页时触发的——主进程要写，OS 先复制该页，主进程改副本。</div>
+      </button>
+    </div>
+    <div class="quiz-result" id="result1"></div>
+  </div>
+
+  <div class="quiz-block" data-answer="everysec（每秒 fsync）">
+    <h4>题目 2：刷盘策略选择</h4>
+    <p class="quiz-question">绝大多数在线业务（会话、购物车、计数器）应该用哪种 appendfsync 策略？</p>
+    <div class="options">
+      <button class="option-btn" onclick="checkQuiz(this)">
+        <span class="type-label">always（每条命令 fsync）</span>
+        <div class="explanation">安全性最高但每条命令都等磁盘，性能极差，只适合 TPS 不高且不能丢数据的场景</div>
+      </button>
+      <button class="option-btn" onclick="checkQuiz(this)">
+        <span class="type-label">everysec（每秒 fsync）</span>
+        <div class="explanation">工程上的最佳平衡——性能接近 no，安全性通常丢 ≤1 秒，是绝大多数在线业务的推荐选择</div>
+      </button>
+      <button class="option-btn" onclick="checkQuiz(this)">
+        <span class="type-label">no（交给 OS）</span>
+        <div class="explanation">丢数据不可控（可能丢 30 秒），不适合任何在意数据的业务</div>
+      </button>
+    </div>
+    <div class="quiz-result" id="result2"></div>
+  </div>
+
+  <div class="quiz-block" data-answer="不需要重写缓冲区，新命令直接写新 incr 文件">
+    <h4>题目 3：Multi-Part AOF 核心改进</h4>
+    <p class="quiz-question">Redis 7.0 的 Multi-Part AOF 相比旧版重写流程，最大的改进是什么？</p>
+    <div class="options">
+      <button class="option-btn" onclick="checkQuiz(this)">
+        <span class="type-label">不需要重写缓冲区，新命令直接写新 incr 文件</span>
+        <div class="explanation">重写一开始就新建 incr 文件，新命令直接写进去。base 管"重写前全量"，incr 管"重写后增量"，天然分工，消除双写和缓冲区问题</div>
+      </button>
+      <button class="option-btn" onclick="checkQuiz(this)">
+        <span class="type-label">AOF 文件改为 RDB 格式，恢复更快</span>
+        <div class="explanation">base 用 RDB 格式确实更快恢复，但这不是 MP-AOF 的核心改进——混合持久化（4.0）已经在做这件事了。核心改进是消除重写缓冲区。</div>
+      </button>
+      <button class="option-btn" onclick="checkQuiz(this)">
+        <span class="type-label">不再需要 fork 子进程</span>
+        <div class="explanation">MP-AOF 仍然需要 fork 子进程来生成新 base 文件，COW 机制没变。改进的是重写期间的增量命令处理方式。</div>
+      </button>
+    </div>
+    <div class="quiz-result" id="result3"></div>
+  </div>
+
+  <div class="quiz-block" data-answer="AOF 优先（更完整）">
+    <h4>题目 4：恢复优先级</h4>
+    <p class="quiz-question">Redis 启动时，如果同时存在 dump.rdb 和 appendonlydir，会优先加载哪个？</p>
+    <div class="options">
+      <button class="option-btn" onclick="checkQuiz(this)">
+        <span class="type-label">AOF 优先（更完整）</span>
+        <div class="explanation">AOF(everysec) 通常只丢 ~1 秒数据，比 RDB 可能丢几分钟数据更完整，所以优先加载 AOF</div>
+      </button>
+      <button class="option-btn" onclick="checkQuiz(this)">
+        <span class="type-label">RDB 优先（更快）</span>
+        <div class="explanation">RDB 恢复确实更快，但数据可能不完整。Redis 选择更完整的 AOF，宁可恢复慢一点也要保证数据尽量完整</div>
+      </button>
+      <button class="option-btn" onclick="checkQuiz(this)">
+        <span class="type-label">随机选择</span>
+        <div class="explanation">Redis 有明确的优先级规则：AOF 优先。不存在随机选择的逻辑。</div>
+      </button>
+    </div>
+    <div class="quiz-result" id="result4"></div>
+  </div>
+
+  <div class="quiz-block" data-answer="先治理大 Key">
+    <h4>题目 5：持久化调优的第一步</h4>
+    <p class="quiz-question">线上 Redis 持久化性能出现问题（fork 阻塞、恢复慢、内存翻倍），最有效的第一步是什么？</p>
+    <div class="options">
+      <button class="option-btn" onclick="checkQuiz(this)">
+        <span class="type-label">调整 appendfsync 为 no</span>
+        <div class="explanation">降低安全性换性能是治标不治本，大 Key 的问题依然存在</div>
+      </button>
+      <button class="option-btn" onclick="checkQuiz(this)">
+        <span class="type-label">先治理大 Key</span>
+        <div class="explanation">大 Key 是持久化性能问题的头号放大器——COW 内存暴涨、fork 阻塞、刷盘阻塞、恢复变慢全跟大 Key 有关。先治理大 Key 才是有性价比的动作。</div>
+      </button>
+      <button class="option-btn" onclick="checkQuiz(this)">
+        <span class="type-label">关闭持久化</span>
+        <div class="explanation">关闭持久化是放弃数据安全，不是调优。如果数据需要持久化，关掉只是逃避问题。</div>
+      </button>
+    </div>
+    <div class="quiz-result" id="result5"></div>
+  </div>
+</section>
+
+<!-- ====== 动手练习 ====== -->
+<section>
+  <h2>动手练习</h2>
+
+  <h3>练习 1：观察 RDB 快照触发</h3>
+<pre><code># 1. 开启 Redis，写入大量数据触发 bgsave
+for i in range(1, 10001):
+    SET key:$i value:$i
+
+# 2. 查看 RDB 状态
+INFO persistence
+# 观察 rdb_last_bgsave_status、rdb_last_bgsave_time_sec
+
+# 3. 手动触发一次 bgsave
+BGSAVE
+# 再次 INFO persistence，观察 latest_fork_usec
+</code></pre>
+
+  <h3>练习 2：开启 AOF 并观察文件变化</h3>
+<pre><code># 1. 开启 AOF
+CONFIG SET appendonly yes
+# → OK
+
+# 2. 写入一些数据
+SET testkey1 "hello"
+SET testkey2 "world"
+INCR counter
+
+# 3. 查看 appendonlydir 目录（Redis 7+）
+# ls appendonlydir/
+# 观察 base.rdb 和 incr.aof 文件
+
+# 4. 触发 AOF 重写
+BGREWRITEAOF
+
+# 5. 再次查看目录，观察文件变化
+# 新的 base 文件序号应该增加
+</code></pre>
+
+  <h3>练习 3：验证恢复优先级</h3>
+<pre><code># 1. 确保同时存在 RDB 和 AOF
+CONFIG SET appendonly yes
+SET recover_test "aof_data"
+BGSAVE
+
+# 2. 停止 Redis
+redis-cli SHUTDOWN
+
+# 3. 启动 Redis，查看数据
+GET recover_test
+# → "aof_data"（从 AOF 恢复，而不是从 RDB）
+
+# 4. 关闭 AOF，只用 RDB 恢复
+# 在 redis.conf 中设置 appendonly no
+# 重启后 GET recover_test
+# → 如果 RDB 在 SET 之后做了 bgsave，也能恢复
+# → 如果没做 bgsave，数据丢失
+</code></pre>
+</section>
+
+<div class="ask-reminder">
+  💡 学完这课有疑问？直接问我——比如"COW 到底是复制 4KB 还是 2MB"、"everysec 真的只丢 1 秒吗"、"主从架构下主节点要不要开持久化"这类问题，随时聊。
+</div>
+
+<div class="nav">
+  <a href="0006-sorted-set-deep-dive.html">← 第 6 课：Sorted Set 深入</a>
+  <a href="0008-replication.html">第 8 课：主从复制 →</a>
+</div>
+
+<script>
+function checkQuiz(btn) {
+  const block = btn.closest('.quiz-block');
+  const answer = block.dataset.answer;
+  const allBtns = block.querySelectorAll('.option-btn');
+  const clickedLabel = btn.querySelector('.type-label').textContent.trim();
+
+  // Reset all buttons
+  allBtns.forEach(b => {
+    b.classList.remove('correct', 'wrong');
+  });
+
+  if (clickedLabel === answer) {
+    btn.classList.add('correct');
+    block.querySelector('.quiz-result').innerHTML = '✅ 正确！';
+    block.querySelector('.quiz-result').style.color = '#52c41a';
+  } else {
+    btn.classList.add('wrong');
+    // Highlight the correct one
+    allBtns.forEach(b => {
+      if (b.querySelector('.type-label').textContent.trim() === answer) {
+        b.classList.add('correct');
+      }
+    });
+    block.querySelector('.quiz-result').innerHTML = '❌ 错误，正确答案已标出';
+    block.querySelector('.quiz-result').style.color = '#ff4d4f';
+  }
+}
+</script>
+
+</body>
+</html>

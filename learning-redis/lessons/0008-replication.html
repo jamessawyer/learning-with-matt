@@ -1,0 +1,853 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Redis 第 8 课：主从复制</title>
+  <link rel="stylesheet" href="../assets/styles.css">
+  <style>
+    .encoding-table { border-collapse: collapse; width: 100%; margin: 1em 0; }
+    .encoding-table th, .encoding-table td { border: 1px solid var(--border); padding: 8px 12px; text-align: left; }
+    .encoding-table th { background: var(--bg-code); font-weight: 600; }
+    .comparison-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1em; margin: 1em 0; }
+    .comparison-grid > div { background: #fff; border: 1px solid var(--border); border-radius: 8px; padding: 1em; }
+    .comparison-grid h4 { margin: 0 0 0.5em 0; }
+    .comparison-grid .label { font-weight: 600; color: var(--accent); }
+    .flow-step {
+      display: flex; align-items: flex-start; gap: 0.8em;
+      padding: 0.6em 0; border-bottom: 1px solid var(--border);
+    }
+    .flow-step:last-child { border-bottom: none; }
+    .flow-num {
+      flex-shrink: 0; width: 28px; height: 28px;
+      border-radius: 50%; background: var(--accent); color: #fff;
+      display: flex; align-items: center; justify-content: center;
+      font-weight: 700; font-size: 0.85em;
+    }
+    .flow-content { flex: 1; }
+    .flow-content strong { color: var(--accent); }
+    .backlog-viz {
+      background: var(--bg-code); border-radius: 8px; padding: 1em;
+      margin: 1em 0; font-family: var(--font-mono); font-size: 0.85em;
+      overflow-x: auto;
+    }
+    .config-card {
+      background: #fff; border: 1px solid var(--border); border-radius: 8px;
+      padding: 1em; margin: 0.5em 0;
+    }
+    .config-card h4 { margin: 0 0 0.5em 0; color: var(--accent); }
+    .config-param {
+      font-family: var(--font-mono); font-size: 0.85em;
+      color: var(--accent); font-weight: 600;
+    }
+    .config-default {
+      font-family: var(--font-mono); font-size: 0.85em;
+      color: #888;
+    }
+    .warning-box {
+      background: #fff3cd; border: 1px solid #ffc107; border-radius: 8px;
+      padding: 1em; margin: 1em 0;
+    }
+    .warning-box strong { color: #856404; }
+    .tip-box {
+      background: #d4edda; border: 1px solid #28a745; border-radius: 8px;
+      padding: 1em; margin: 1em 0;
+    }
+    .tip-box strong { color: #155724; }
+    .version-badge {
+      display: inline-block; background: #e3f2fd; color: #1565c0;
+      padding: 2px 8px; border-radius: 4px; font-size: 0.8em;
+      font-weight: 600; margin-left: 0.5em;
+    }
+    .three-col { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0.8em; margin: 1em 0; }
+    .three-col > div {
+      background: #fff; border: 1px solid var(--border); border-radius: 8px;
+      padding: 0.8em; text-align: center;
+    }
+    .three-col h4 { margin: 0 0 0.3em 0; font-size: 0.95em; }
+    .three-col p { margin: 0; font-size: 0.85em; color: #666; }
+  </style>
+</head>
+<body>
+  <nav class="breadcrumb">
+    <a href="../MISSION.md">课程目录</a> /
+    <a href="0007-persistence.html">第 7 课 持久化</a> /
+    <span>第 8 课 主从复制</span>
+  </nav>
+
+  <article>
+    <h1>第 8 课：主从复制——全量同步、增量同步与读写分离</h1>
+    <p class="subtitle">从"单机 Redis"到"高可用数据层"的第一步：理解 PSYNC、复制积压缓冲区、无盘复制和主从延迟的本质</p>
+
+    <div class="callout">
+      <strong>前置知识</strong>：第 7 课的 RDB 快照（BGSAVE + fork + COW）是本课全量同步的基础。如果对 BGSAVE 流程不熟悉，建议先复习第 7 课。
+    </div>
+
+    <!-- ====== 第一部分：为什么需要主从复制 ====== -->
+    <section>
+      <h2>1. 为什么需要主从复制</h2>
+      <p>单机 Redis 有三个硬伤：</p>
+
+      <div class="three-col">
+        <div>
+          <h4>单点故障</h4>
+          <p>宕机即全丢，即使有持久化，恢复也需分钟级</p>
+        </div>
+        <div>
+          <h4>读性能瓶颈</h4>
+          <p>单机 QPS 上限约 10 万，读密集场景扛不住</p>
+        </div>
+        <div>
+          <h4>无法水平扩展</h4>
+          <p>所有读写压在一台机器上，CPU/内存/网络都是瓶颈</p>
+        </div>
+      </div>
+
+      <p>主从复制解决前两个问题——<strong>数据冗余</strong>（多副本，故障可切换）和<strong>读写分离</strong>（Master 写、Slave 读，分摊压力）。水平扩展是集群的事（第 10 课）。</p>
+
+      <div class="tip-box">
+        <strong>一句话理解</strong>：主从复制 = Master 负责写 + 持续把写命令同步给 Slave + Slave 负责读。数据从一台变成多台，但逻辑上还是一个 Redis。
+      </div>
+    </section>
+
+    <!-- ====== 第二部分：三种复制机制 ====== -->
+    <section>
+      <h2>2. 三种复制机制</h2>
+      <p>Redis 主从复制不是一种机制，而是<strong>三种机制的组合</strong>，分别在不同场景下工作：</p>
+
+      <div class="comparison-grid">
+        <div>
+          <h4>机制 1：命令传播（正常运行）</h4>
+          <p><span class="label">触发时机：</span>主从连接正常时持续运行</p>
+          <p><span class="label">做什么：</span>Master 每执行一个写命令，就异步发送给所有 Slave</p>
+          <p><span class="label">特点：</span>持续不断，Slave 实时跟随 Master</p>
+        </div>
+        <div>
+          <h4>机制 2：部分重同步（断线重连）</h4>
+          <p><span class="label">触发时机：</span>Slave 短暂断线后重连</p>
+          <p><span class="label">做什么：</span>只补发断线期间缺失的写命令</p>
+          <p><span class="label">特点：</span>高效，不传全量数据，靠复制积压缓冲区实现</p>
+        </div>
+      </div>
+
+      <div class="config-card">
+        <h4>机制 3：全量同步（首次或差距太大）</h4>
+        <p><span class="label">触发时机：</span>首次建立主从关系，或断线太久导致部分重同步不可行</p>
+        <p><span class="label">做什么：</span>Master 生成完整 RDB 快照发给 Slave，Slave 清空旧数据后加载</p>
+        <p><span class="label">特点：</span>代价最高——fork 开销 + 网络传输 + Slave 不可服务期</p>
+      </div>
+
+      <div class="callout">
+        <strong>关键认知</strong>：Redis 的设计目标是"尽量走机制 1 和 2，避免机制 3"。全量同步是最后手段，每次全量同步都是一次性能事件。
+      </div>
+    </section>
+
+    <!-- ====== 第三部分：全量同步流程 ====== -->
+    <section>
+      <h2>3. 全量同步的完整流程</h2>
+      <p>全量同步是理解主从复制的基础。6 个步骤，每一步都有关键细节：</p>
+
+      <div class="flow-step">
+        <div class="flow-num">1</div>
+        <div class="flow-content">
+          <strong>Slave 发送 PSYNC ? -1</strong><br>
+          首次连接时，Slave 不知道 Master 的 replication ID 和 offset，所以发 <code>? -1</code>。<br>
+          <span style="color: #888;">（如果是非首次连接，会发 <code>PSYNC &lt;replid&gt; &lt;offset&gt;</code>，尝试部分重同步）</span>
+        </div>
+      </div>
+
+      <div class="flow-step">
+        <div class="flow-num">2</div>
+        <div class="flow-content">
+          <strong>Master 回复 +FULLRESYNC &lt;replid&gt; &lt;offset&gt;</strong><br>
+          Master 判断无法部分重同步（首次连接/offset 过期），回复全量同步指令，并带上自己的 replication ID 和当前 offset。<br>
+          Slave 记录这两个值，作为后续增量同步的基准。
+        </div>
+      </div>
+
+      <div class="flow-step">
+        <div class="flow-num">3</div>
+        <div class="flow-content">
+          <strong>Master 执行 BGSAVE 生成 RDB</strong><br>
+          这就是第 7 课学的 <code>BGSAVE</code>——fork 子进程 + COW 生成 RDB 快照。<br>
+          <span style="color: #888;">fork 期间 Master 会短暂阻塞（毫秒~秒级，取决于数据量）。</span>
+        </div>
+      </div>
+
+      <div class="flow-step">
+        <div class="flow-num">4</div>
+        <div class="flow-content">
+          <strong>RDB 生成期间，Master 缓存写命令</strong><br>
+          BGSAVE 可能耗时数十秒。这段时间内客户端的写命令不能丢——Master 把它们缓存在<strong>复制客户端输出缓冲区</strong>中。<br>
+          <span style="color: #888;">如果缓冲区满了（Slave 太慢或数据量太大），Slave 会被断开，稍后重试全量同步。这就是"复制缓冲区溢出"问题。</span>
+        </div>
+      </div>
+
+      <div class="flow-step">
+        <div class="flow-num">5</div>
+        <div class="flow-content">
+          <strong>Master 发送 RDB 给 Slave</strong><br>
+          RDB 生成完成后，Master 把文件发给 Slave。<br>
+          <span style="color: #888;">数据量大时，网络传输是瓶颈。50GB 数据在 1Gbps 网络上约需 ~400 秒。</span>
+        </div>
+      </div>
+
+      <div class="flow-step">
+        <div class="flow-num">6</div>
+        <div class="flow-content">
+          <strong>Slave 加载 RDB + 执行缓冲命令</strong><br>
+          Slave 先 <code>FLUSHDB</code> 清空旧数据 → 加载 RDB 到内存 → 接收并执行 Master 缓存的写命令 → 追平到当前 offset。<br>
+          <span style="color: #888;">加载 RDB 期间 Slave 不可服务（默认拒绝读写，除非 <code>replica-serve-stale-data yes</code> 返回旧数据）。</span>
+        </div>
+      </div>
+
+      <div class="warning-box">
+        <strong>全量同步的代价</strong>：假设 Master 有 10GB 数据——fork ~1 秒、RDB 生成 ~10 秒、网络传输 ~80 秒、Slave 加载 ~10 秒，总计约 100 秒。这 100 秒内 Slave 完全不可用，且 Master 承担额外 CPU/内存/网络压力。
+      </div>
+    </section>
+
+    <!-- ====== 第四部分：部分重同步 ====== -->
+    <section>
+      <h2>4. 部分重同步（增量同步）</h2>
+      <p>全量同步代价太高，Redis 2.8 引入了<strong>部分重同步（Partial Resynchronization）</strong>——断线重连后只补发缺失的命令，不走全量流程。</p>
+
+      <h3>4.1 三个核心组件</h3>
+
+      <div class="comparison-grid">
+        <div>
+          <h4>复制 ID (replid)</h4>
+          <p><span class="label">是什么：</span>每个 Master 的唯一标识，40 字符的随机字符串</p>
+          <p><span class="label">作用：</span>Slave 重连时带上旧 replid，Master 判断"你是不是跟我断开前的那个 Master"</p>
+          <p><span class="label">注意：</span>Master 重启会生成新 replid，导致所有 Slave 必须全量同步</p>
+        </div>
+        <div>
+          <h4>复制偏移量 (offset)</h4>
+          <p><span class="label">是什么：</span>一个递增整数，记录已发送/已接收的命令字节数</p>
+          <p><span class="label">Master 维护：</span><code>master_repl_offset</code>（已发送的总字节数）</p>
+          <p><span class="label">Slave 维护：</span><code>slave_repl_offset</code>（已接收的总字节数）</p>
+          <p><span class="label">差值 = 主从延迟</span></p>
+        </div>
+      </div>
+
+      <div class="config-card">
+        <h4>复制积压缓冲区 (replication backlog)</h4>
+        <p><span class="label">是什么：</span>Master 维护的一个<strong>环形缓冲区</strong>，缓存最近的写命令</p>
+        <p><span class="label">默认大小：</span><span class="config-param">repl-backlog-size</span> = <span class="config-default">1mb</span></p>
+        <p><span class="label">工作方式：</span>Master 每执行写命令 → 写入 backlog → 发给 Slave。backlog 写满后旧数据被覆盖（环形）</p>
+        <p><span class="label">核心作用：</span>Slave 重连时，Master 检查 Slave 的 offset 是否还在 backlog 中——在就发增量，不在就全量</p>
+      </div>
+
+      <h3>4.2 环形缓冲区工作原理</h3>
+
+      <div class="backlog-viz">
+        复制积压缓冲区（环形）：
+        ┌──────────────────────────────────────────┐
+        │ [旧数据被覆盖] │ [offset=980] ... [offset=1024] │ ← 写指针
+        └──────────────────────────────────────────┘
+                         ↑                          ↑
+                    Slave A 的 offset=980      Master 当前 offset=1024
+                    （在缓冲区内 → 增量同步）    （差值 = 44 字节）
+
+        ────────────────────────────────────────────
+
+        如果 Slave B 的 offset=500（不在缓冲区内）：
+        ┌──────────────────────────────────────────┐
+        │ [500 已被覆盖] ... [offset=980] ... [1024] │
+        └──────────────────────────────────────────┘
+                         ↑
+                    Slave B 的 offset=500
+                    （不在缓冲区内 → 全量同步）
+      </div>
+
+      <h3>4.3 部分重同步判断逻辑</h3>
+
+      <p>Slave 重连后发送 <code>PSYNC &lt;replid&gt; &lt;offset&gt;</code>，Master 按以下逻辑判断：</p>
+
+<pre><code># Master 收到 PSYNC 后的判断逻辑
+
+if (Slave 的 replid != Master 的 replid) {
+    # replid 不匹配 → Master 重启过或换了新 Master
+    # → 全量同步
+    回复 +FULLRESYNC <replid> <offset>
+}
+else if (Slave 的 offset 不在 backlog 范围内) {
+    # 断线太久，offset 对应的数据已被覆盖
+    # → 全量同步
+    回复 +FULLRESYNC <replid> <offset>
+}
+else {
+    # replid 匹配 + offset 在 backlog 内
+    # → 部分重同步
+    回复 +CONTINUE
+    从 Slave 的 offset 位置开始发送缺失的命令
+}
+</code></pre>
+
+      <h3>4.4 backlog 大小怎么算</h3>
+
+      <p>backlog 默认 1MB，但生产环境通常要调大。计算公式：</p>
+
+<pre><code># backlog 大小 >= 断线最长时间 × 平均写入速度 × 2（安全余量）
+
+# 示例：
+#   预计最大断线时间：30 秒
+#   平均写入速度：    2 MB/s
+#   最小 backlog：    30 × 2 × 2 = 120 MB
+
+# 配置
+repl-backlog-size 256mb   # 留足余量
+
+# 验证写入速度
+INFO stats
+# 查看 instantaneous_input_kbps 和 instantaneous_output_kbps
+</code></pre>
+
+      <div class="callout">
+        <strong>实战经验</strong>：backlog 太小 → 频繁全量同步 → 恶性循环。一个常见故障是"网络偶尔抖动 5 秒，但因为 backlog 只有 1MB 且写入速度快，每次抖动都触发全量同步"。解决就是把 backlog 调到几十甚至几百 MB。
+      </div>
+    </section>
+
+    <!-- ====== 第五部分：Redis 7 无盘复制 ====== -->
+    <section>
+      <h2>5. Redis 7 的无盘复制<span class="version-badge">Redis 7 默认开启</span></h2>
+
+      <p>传统全量同步的 IO 路径：<strong>BGSAVE → 磁盘 RDB 文件 → 读磁盘 → 网络发送</strong>。磁盘读写是双重开销。</p>
+
+      <p><strong>无盘复制（Diskless Replication）</strong>让 fork 出的子进程<strong>直接通过 socket 把 RDB 发给 Slave</strong>，不落盘：</p>
+
+      <div class="comparison-grid">
+        <div>
+          <h4>传统方式（落盘）</h4>
+          <p><span class="label">流程：</span>BGSAVE → 写磁盘 RDB → Master 读磁盘 → 网络发送 → Slave 写磁盘 → Slave 读磁盘加载</p>
+          <p><span class="label">问题：</span>4 次磁盘 IO，慢磁盘是瓶颈</p>
+        </div>
+        <div>
+          <h4>无盘复制（不落盘）</h4>
+          <p><span class="label">流程：</span>BGSAVE → 子进程直接通过 socket 发送 → Slave 写磁盘 → Slave 读磁盘加载</p>
+          <p><span class="label">优势：</span>省掉 Master 的 2 次磁盘 IO</p>
+        </div>
+      </div>
+
+      <div class="config-card">
+        <h4>无盘复制相关配置</h4>
+        <p><span class="config-param">repl-diskless-sync</span> = <span class="config-default">yes</span> <span class="version-badge">Redis 7 默认 yes</span></p>
+        <p style="font-size: 0.85em; color: #888;">Redis ≤6.x 默认 no，需手动开启</p>
+        <p><span class="config-param">repl-diskless-sync-delay</span> = <span class="config-default">5</span>（秒）</p>
+        <p style="font-size: 0.85em; color: #888;">第一个 Slave 到达后等 5 秒，让更多 Slave 排队，一次 BGSAVE 服务多个 Slave</p>
+        <p><span class="config-param">repl-diskless-sync-max-replicas</span> = <span class="config-default">0</span></p>
+        <p style="font-size: 0.85em; color: #888;">到达此数量时提前开始传输，0 = 不限制，等满 delay 时间</p>
+      </div>
+
+      <div class="tip-box">
+        <strong>适用场景</strong>：慢磁盘 + 快网络 → 无盘复制大幅加速。快磁盘 + 慢网络 → 无盘复制没有优势，甚至更差（因为传统方式可以多个 Slave 复用同一个磁盘 RDB 文件）。
+      </div>
+    </section>
+
+    <!-- ====== 第六部分：读写分离与一致性 ====== -->
+    <section>
+      <h2>6. 读写分离与数据一致性</h2>
+
+      <h3>6.1 异步复制的本质</h3>
+
+      <p>Redis 主从复制是<strong>异步</strong>的——Master 写入后立即返回客户端，不等 Slave 确认。这意味着：</p>
+
+      <div class="warning-box">
+        <strong>Redis 不保证强一致性，只保证最终一致性</strong><br>
+        写入 Master → 立即返回 → 异步同步给 Slave → 有延迟窗口<br>
+        如果 Master 在同步前宕机 → 这部分写入丢失
+      </div>
+
+      <h3>6.2 主从延迟的 4 个原因</h3>
+
+      <div class="comparison-grid">
+        <div>
+          <h4>① 网络延迟</h4>
+          <p>跨机房 10~100ms，跨地域更高</p>
+          <p><span class="label">解决：</span>同机房部署、内网专线</p>
+        </div>
+        <div>
+          <h4>② Slave 处理慢</h4>
+          <p>Slave 负载高（如大 key 操作）或配置低</p>
+          <p><span class="label">解决：</span>Slave 配置 ≥ Master，避免在 Slave 上跑慢查询</p>
+        </div>
+        <div>
+          <h4>③ 大 key 复制</h4>
+          <p>单个 10MB 的 value 传输 + 反序列化耗时</p>
+          <p><span class="label">解决：</span>拆分大 key，控制单 value 大小</p>
+        </div>
+        <div>
+          <h4>④ 全量同步阻塞</h4>
+          <p>全量同步期间 Slave 无法正常服务</p>
+          <p><span class="label">解决：</span>调大 backlog 避免全量、树形复制分摊压力</p>
+        </div>
+      </div>
+
+      <h3>6.3 写后读的一致性问题</h3>
+
+      <p>经典场景：用户修改了头像 → 立即刷新页面 → 读到的是旧头像。因为写走了 Master，读走了 Slave，Slave 还没同步。</p>
+
+      <p>三种解决方案：</p>
+
+      <div class="config-card">
+        <h4>方案 1：写后短暂读 Master</h4>
+        <p>写入后设一个短时标记（如 1 秒），标记存在期间读 Master，标记过期后读 Slave。</p>
+<pre><code># 伪代码
+SET user:123 "{...}"          # 写 Master
+SET flag:user:123 1 EX 1      # 写延迟标记（1 秒过期）
+
+# 读时检查
+if EXISTS flag:user:123:
+    return GET user:123       # 读 Master（刚写过）
+else:
+    return SLAVE.GET user:123 # 读 Slave（已同步）
+</code></pre>
+      </div>
+
+      <div class="config-card">
+        <h4>方案 2：WAIT 命令</h4>
+        <p>Redis 3.0+ 提供 <code>WAIT</code> 命令，让 Master 等待至少 N 个 Slave 确认收到：</p>
+<pre><code># 写入后等待至少 1 个 Slave 确认，超时 100ms
+SET user:123 "{...}"
+WAIT 1 100
+# → (integer) 1   # 1 个 Slave 已确认
+
+# 注意：
+# 1. WAIT 是阻塞的，影响写入性能
+# 2. 只保证 Slave "收到"，不保证 "执行完"
+# 3. 不能实现强一致性，只是大幅降低丢数据概率
+</code></pre>
+      </div>
+
+      <div class="config-card">
+        <h4>方案 3：关键路径强一致读 Master</h4>
+        <p>支付、余额等强一致场景直接读 Master，不读 Slave。列表、推荐等弱一致场景读 Slave。</p>
+<pre><code># 业务分级
+强一致场景（支付、余额、订单状态）→ 读 Master
+弱一致场景（商品列表、推荐、统计）→ 读 Slave
+
+# 或按操作区分
+写操作 → Master
+写后立即读 → Master
+其他读 → Slave
+</code></pre>
+      </div>
+    </section>
+
+    <!-- ====== 第七部分：复制风暴与级联复制 ====== -->
+    <section>
+      <h2>7. 复制风暴与级联复制</h2>
+
+      <h3>7.1 复制风暴</h3>
+
+      <p>如果 Master 挂了重启 → 新 replid → 所有 Slave 同时全量同步 → Master CPU/内存/网络瞬间过载。这就是<strong>复制风暴</strong>。</p>
+
+      <div class="warning-box">
+        <strong>复制风暴的恶性循环</strong>：Master 过载 → 响应慢 → Slave 认为超时断连 → 重连又触发全量同步 → 雪崩
+      </div>
+
+      <h3>7.2 树形复制（级联复制）</h3>
+
+      <p>不要让所有 Slave 都直接连 Master。用<strong>树形结构</strong>分摊全量同步压力：</p>
+
+      <div class="backlog-viz">
+        扁平结构（Master 压力大）：
+        Master ──→ Slave 1
+             ├──→ Slave 2
+             ├──→ Slave 3
+             └──→ Slave 4
+
+        树形结构（压力分摊）：
+        Master ──→ Slave 1 ──→ Slave 3
+             └──→ Slave 2 ──→ Slave 4
+
+        Master 只需给 2 个 Slave 做全量同步
+        Slave 1 和 Slave 2 再分别给下游做同步
+      </div>
+
+      <div class="callout">
+        <strong>级联复制的特点</strong>：Slave 1 同时是 Slave 3 的 Master。但 Slave 1 上的<strong>写入不会传播给 Slave 3</strong>——Slave 3 的数据始终与顶层 Master 一致。Slave 1 只是把收到的复制流转发给下游。
+      </div>
+
+      <h3>7.3 min-replicas 写入保护</h3>
+
+      <p>防止"Master 写了但没有任何 Slave 接收"的情况：</p>
+
+<pre><code># Master 配置：至少 1 个 Slave 在线且延迟 ≤ 10 秒才允许写入
+min-replicas-to-write 1
+min-replicas-max-lag 10
+
+# 效果：
+# 如果所有 Slave 都断了或延迟超过 10 秒
+# Master 返回错误：NOREPLICAS Not enough good replicas to write
+# 避免大量写入无人同步的情况
+</code></pre>
+
+      <div class="warning-box">
+        <strong>这不是强一致性保证</strong>：min-replicas 只是"尽力而为"——它限制的是写入窗口，不保证写入一定不丢。Slave 确认是异步的，延迟统计有滞后。
+      </div>
+    </section>
+
+    <!-- ====== 第八部分：实战配置 ====== -->
+    <section>
+      <h2>8. 生产环境配置实践</h2>
+
+      <h3>8.1 基本配置</h3>
+
+<pre><code># ===== Slave 配置 =====
+replicaof 192.168.1.100 6379      # 指向 Master 地址
+masterauth yourpassword            # Master 有密码时设置
+replica-read-only yes              # Slave 只读（默认 yes）
+
+# ===== Master 配置 =====
+requirepass yourpassword           # 设置密码
+# Master 不需要 replicaof，它自己是 Master
+</code></pre>
+
+      <h3>8.2 调优配置</h3>
+
+<pre><code># ===== 复制积压缓冲区 =====
+repl-backlog-size 256mb            # 默认 1mb 太小，生产建议 64mb~512mb
+repl-backlog-ttl 3600              # 最后一个 Slave 断开后保留 1 小时
+                                   # 0 = 永不释放
+
+# ===== 无盘复制（Redis 7 默认已开启）=====
+repl-diskless-sync yes             # Redis 7 默认 yes
+repl-diskless-sync-delay 5         # 等 5 秒合并多个 Slave 请求
+
+# ===== 写入保护 =====
+min-replicas-to-write 1            # 至少 1 个 Slave 在线才允许写
+min-replicas-max-lag 10            # Slave 延迟不超过 10 秒
+
+# ===== 连接优化 =====
+repl-ping-replica-period 10        # Master 每 10 秒 ping Slave
+repl-timeout 60                    # 60 秒无响应认为断线
+                                   # 必须大于 repl-ping-replica-period
+</code></pre>
+
+      <h3>8.3 监控命令</h3>
+
+<pre><code># 在 Master 上执行
+INFO replication
+
+# 关键输出：
+# role:master
+# connected_slaves:2
+# master_repl_offset:1234567
+# repl_backlog_size:1048576         # backlog 大小（字节）
+# repl_backlog_first_byte_offset:1180000  # backlog 起始 offset
+# repl_backlog_histlen:54567        # backlog 当前有效数据长度
+# slave0:ip=192.168.1.101,port=6379,state=online,offset=1234560,lag=0
+# slave1:ip=192.168.1.102,port=6379,state=online,offset=1234500,lag=1
+#      ↑ offset 差值 = 主从延迟      ↑ lag = 最后一次确认距今秒数
+
+# 在 Slave 上执行
+INFO replication
+
+# 关键输出：
+# role:slave
+# master_host:192.168.1.100
+# master_port:6379
+# master_link_status:up             # up = 连接正常，down = 断开
+# master_last_io_seconds_ago:0      # 最后 IO 距今秒数
+# slave_repl_offset:1234560         # Slave 当前 offset
+# master_sync_in_progress:0         # 是否正在全量同步
+
+# 计算延迟（字节）
+# 延迟 = master_repl_offset - slave_repl_offset
+</code></pre>
+
+<pre><code># ROLE 命令（更简洁的输出）
+ROLE
+
+# Master 输出：
+# 1) "master"
+# 2) (integer) 1234567
+# 3) 1) 1) "192.168.1.101"
+#       2) "6379"
+#       3) "1234560"
+#    2) 1) "192.168.1.102"
+#       2) "6379"
+#       3) "1234500"
+
+# Slave 输出：
+# 1) "slave"
+# 2) "192.168.1.100"
+# 3) (integer) 6379
+# 4) "connected"
+# 5) (integer) 1234560
+</code></pre>
+    </section>
+
+    <!-- ====== 第九部分：故障转移与 replid 变化 ====== -->
+    <section>
+      <h2>9. 故障转移后的 replid 机制</h2>
+
+      <p>当 Slave 被提升为新 Master 时（手动或通过哨兵），它会生成一个新的 replid。但这会导致其他 Slave 的 replid 不匹配 → 全量同步。</p>
+
+      <p>Redis 4.0+ 解决了这个问题——<strong>双 replid 机制</strong>：</p>
+
+      <div class="flow-step">
+        <div class="flow-num">1</div>
+        <div class="flow-content">
+          <strong>故障转移前</strong>：Slave 的 replid = Master 的 replid（例如 <code>abc123</code>）
+        </div>
+      </div>
+      <div class="flow-step">
+        <div class="flow-num">2</div>
+        <div class="flow-content">
+          <strong>Slave 提升为 Master</strong>：旧 replid <code>abc123</code> 变为 <strong>secondary replid</strong>，生成新的主 replid <code>xyz789</code>
+        </div>
+      </div>
+      <div class="flow-step">
+        <div class="flow-num">3</div>
+        <div class="flow-content">
+          <strong>其他 Slave 重连</strong>：新 Master 同时检查主 replid 和 secondary replid。如果 Slave 的 replid 匹配 secondary replid <code>abc123</code>，且 offset 在 backlog 内 → 部分重同步
+        </div>
+      </div>
+      <div class="flow-step">
+        <div class="flow-num">4</div>
+        <div class="flow-content">
+          <strong>结果</strong>：故障转移后不需要全量同步，大幅减少切换时间
+        </div>
+      </div>
+
+      <div class="callout">
+        <strong>为什么要双 replid</strong>：如果不保留旧 replid，故障转移后所有 Slave 都要全量同步——在生产环境中，这意味着几分钟的不可用窗口。双 replid 机制让故障转移"无感知"。
+      </div>
+    </section>
+
+    <!-- ====== 第十部分：验证练习 ====== -->
+    <section>
+      <h2>10. 动手验证</h2>
+      <p>用 Docker 快速搭建一主一从，验证复制机制：</p>
+
+<pre><code># 启动 Master
+docker run -d --name redis-master -p 6379:6379 redis:7-alpine
+
+# 启动 Slave（指向 Master）
+docker run -d --name redis-slave -p 6380:6379 redis:7-alpine \
+  redis-server --replicaof host.docker.internal:6379
+
+# 进入 Master 写入数据
+docker exec -it redis-master redis-cli
+SET hello "world"
+LPUSH mylist "a" "b" "c"
+HSET user:1 name "zhangsan" age 25
+
+# 进入 Slave 验证数据已同步
+docker exec -it redis-slave redis-cli
+GET hello              # → "world"
+LRANGE mylist 0 -1     # → 1) "c" 2) "b" 3) "a"
+HGETALL user:1         # → name / zhangsan / age / 25
+
+# 查看 Slave 角色
+ROLE
+# → 1) "slave"
+#   2) "172.17.0.1"
+#   3) (integer) 6379
+#   4) "connected"
+#   5) (integer) <offset>
+
+# 在 Slave 上写入（默认只读，应该失败）
+SET test "123"
+# → (error) READONLY You can't write against a read only replica
+
+# 查看 Master 的复制状态
+docker exec -it redis-master redis-cli INFO replication
+# 关注：master_repl_offset, slave0 的 offset, repl_backlog_size
+</code></pre>
+
+<pre><code># 验证部分重同步（断线重连）
+
+# 1. 记录当前 offset
+docker exec redis-master redis-cli INFO replication | grep master_repl_offset
+# → master_repl_offset:1234
+
+# 2. 停止 Slave
+docker stop redis-slave
+
+# 3. 在 Master 写入少量数据（模拟断线期间写入）
+docker exec redis-master redis-cli SET key1 "val1"
+docker exec redis-master redis-cli SET key2 "val2"
+
+# 4. 重启 Slave
+docker start redis-slave
+
+# 5. 验证数据已同步（走部分重同步，不触发全量）
+docker exec redis-slave redis-cli GET key1   # → "val1"
+docker exec redis-slave redis-cli GET key2   # → "val2"
+
+# 6. 查看日志确认走的是部分重同步
+docker logs redis-slave 2>&1 | grep -i "partial"
+# 应看到类似："Partial resynchronization request accepted"
+</code></pre>
+    </section>
+
+    <!-- ====== 第十一部分：速记表 ====== -->
+    <section>
+      <h2>11. 速记表</h2>
+
+      <table class="encoding-table">
+        <tr><th>概念</th><th>要点</th></tr>
+        <tr><td>三种复制机制</td><td>命令传播（正常）/ 部分重同步（断线重连）/ 全量同步（首次或差距太大）</td></tr>
+        <tr><td>全量同步触发</td><td>首次连接 / replid 不匹配 / offset 不在 backlog 中</td></tr>
+        <tr><td>全量同步流程</td><td>PSYNC ? -1 → FULLRESYNC → BGSAVE → 缓存命令 → 发 RDB → Slave 加载 + 执行命令</td></tr>
+        <tr><td>部分重同步条件</td><td>replid 匹配 + offset 在 backlog 范围内</td></tr>
+        <tr><td>复制积压缓冲区</td><td>环形缓冲区，默认 1MB，生产建议 64~512MB</td></tr>
+        <tr><td>backlog 大小公式</td><td>≥ 断线最长时间 × 平均写入速度 × 2</td></tr>
+        <tr><td>复制一致性</td><td>异步复制 → 最终一致，非强一致</td></tr>
+        <tr><td>主从延迟监控</td><td>master_repl_offset - slave_repl_offset = 延迟字节数</td></tr>
+        <tr><td>WAIT 命令</td><td>等待 N 个 Slave 确认，降低丢数据概率，非强一致</td></tr>
+        <tr><td>无盘复制（Redis 7）</td><td>repl-diskless-sync 默认 yes，子进程直接通过 socket 发 RDB</td></tr>
+        <tr><td>树形复制</td><td>分摊 Master 全量同步压力，下游 Slave 数据与顶层 Master 一致</td></tr>
+        <tr><td>复制风暴</td><td>Master 重启 → 新 replid → 所有 Slave 全量同步 → 雪崩</td></tr>
+        <tr><td>min-replicas</td><td>至少 N 个 Slave 在线且延迟 ≤ M 秒才允许写入</td></tr>
+        <tr><td>双 replid（Redis 4.0+）</td><td>故障转移后保留旧 replid 为 secondary，避免全量同步</td></tr>
+        <tr><td>replica-priority</td><td>100（默认），哨兵选主依据；0 = 永不提升为 Master</td></tr>
+        <tr><td>replica-read-only</td><td>yes（默认），Slave 只读</td></tr>
+      </table>
+    </section>
+
+    <!-- ====== 知识校验 ====== -->
+    <section>
+      <h2>12. 知识校验</h2>
+
+      <div class="quiz-block" data-answer="offset 在 backlog 范围内">
+        <h4>题目 1：部分重同步的触发条件</h4>
+        <p class="quiz-question">Slave 断线重连后发送 PSYNC，Master 判断可以进行部分重同步（而非全量同步）的条件是什么？</p>
+        <div class="options">
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">offset 在 backlog 范围内</span>
+            <div class="explanation">正确。部分重同步需要满足两个条件：replid 匹配 + Slave 的 offset 仍在复制积压缓冲区中。如果 offset 对应的数据已被覆盖，则退回全量同步</div>
+          </button>
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">Slave 数据量与 Master 相同</span>
+            <div class="explanation">部分重同步的判断与数据量无关，而是看 offset 是否在 backlog 中。即使数据量相同，如果 offset 被覆盖了也要全量同步</div>
+          </button>
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">Slave 断线时间不超过 60 秒</span>
+            <div class="explanation">断线时间不是直接判断条件——关键是断线期间 backlog 是否被覆盖。如果写入速度慢，断线 60 秒也可能部分重同步；如果写入速度快，断线 5 秒也可能要全量同步</div>
+          </button>
+        </div>
+        <div class="quiz-result" id="result1"></div>
+      </div>
+
+      <div class="quiz-block" data-answer="Master 重启导致 replid 变化">
+        <h4>题目 2：复制风暴的根因</h4>
+        <p class="quiz-question">Master 重启后，所有 Slave 都触发全量同步。最根本的原因是什么？</p>
+        <div class="options">
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">Master 重启导致 replid 变化</span>
+            <div class="explanation">正确。Master 重启会生成新的 replication ID，Slave 重连时 replid 不匹配，Master 判断无法部分重同步，触发全量同步。所有 Slave 同时全量同步 = 复制风暴</div>
+          </button>
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">Master 重启后 backlog 被清空</span>
+            <div class="explanation">backlog 确实会随 Master 重启而清空，但这不是根本原因——即使 backlog 还在，replid 不匹配也会直接触发全量同步，根本走不到检查 offset 的步骤</div>
+          </button>
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">Slave 检测到 Master 断线后主动请求全量同步</span>
+            <div class="explanation">Slave 重连后默认发 PSYNC ? -1（因为不知道 replid）还是发 PSYNC <replid> <offset> 取决于是否还记得旧 replid。但即使带了旧 replid，Master 的新 replid 也不匹配，所以仍然全量同步</div>
+          </button>
+        </div>
+        <div class="quiz-result" id="result2"></div>
+      </div>
+
+      <div class="quiz-block" data-answer="异步复制，不等 Slave 确认">
+        <h4>题目 3：为什么 Redis 不保证强一致性</h4>
+        <p class="quiz-question">Redis 主从复制为什么不能保证强一致性？</p>
+        <div class="options">
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">异步复制，不等 Slave 确认</span>
+            <div class="explanation">正确。Master 写入后立即返回客户端，不等 Slave 确认。如果 Master 在 Slave 同步前宕机，这部分写入就丢了。这是性能与一致性的权衡——异步复制保证了低延迟</div>
+          </button>
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">Slave 的内存不够大，放不下所有数据</span>
+            <div class="explanation">内存不足是配置问题，不是一致性问题的根因。即使 Slave 内存充足，异步复制仍然存在写入丢失的窗口</div>
+          </button>
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">网络带宽不够，命令传输有延迟</span>
+            <div class="explanation">网络延迟会导致主从延迟增大，但不是"不能保证强一致"的根本原因。强一致性要求的是"同步确认"机制，而不是消除网络延迟</div>
+          </button>
+        </div>
+        <div class="quiz-result" id="result3"></div>
+      </div>
+
+      <div class="quiz-block" data-answer="子进程直接通过 socket 发送 RDB">
+        <h4>题目 4：无盘复制的核心改进</h4>
+        <p class="quiz-question">Redis 7 的无盘复制（diskless replication）相比传统方式，核心改进是什么？</p>
+        <div class="options">
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">子进程直接通过 socket 发送 RDB</span>
+            <div class="explanation">正确。传统方式：BGSAVE → 写磁盘 RDB → Master 读磁盘 → 网络发送（4 次磁盘 IO）。无盘复制：子进程直接通过 socket 发送（省掉 Master 的 2 次磁盘 IO），适合慢磁盘 + 快网络</div>
+          </button>
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">Slave 不需要加载 RDB 文件</span>
+            <div class="explanation">Slave 仍然需要接收并加载 RDB 数据，只是 Master 端不落盘。Slave 端可以选择无盘加载（repl-diskless-load），但那是另一回事</div>
+          </button>
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">不再需要 fork 子进程</span>
+            <div class="explanation">无盘复制仍然需要 fork 子进程来生成 RDB，只是 RDB 数据不写磁盘而是直接通过 socket 发送。fork 开销依然存在</div>
+          </button>
+        </div>
+        <div class="quiz-result" id="result4"></div>
+      </div>
+
+      <div class="quiz-block" data-answer="写入不会传播给下游 Slave">
+        <h4>题目 5：级联复制的特性</h4>
+        <p class="quiz-question">在树形复制结构中（Master → Slave1 → Slave2），如果 Slave1 上执行了写入操作（假设 replica-read-only 设为 no），Slave2 会怎样？</p>
+        <div class="options">
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">写入不会传播给下游 Slave</span>
+            <div class="explanation">正确。Redis 4.0+ 起，Slave 的写入仅本地有效，不会传播给下游子 Slave。Slave2 的数据始终与顶层 Master 一致。级联复制只是转发 Master 的复制流，不转发中间 Slave 的写入</div>
+          </button>
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">写入会传播给 Slave2</span>
+            <div class="explanation">Redis 4.0+ 明确规定 Slave 的写入不传播给子 Slave。在更早版本中行为可能不同，但现代 Redis 中写入是本地有效的</div>
+          </button>
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">Slave1 会报错拒绝写入</span>
+            <div class="explanation">如果 replica-read-only 设为 no，Slave1 确实可以写入。但这个写入不会传播给 Slave2。默认配置下 replica-read-only 是 yes，确实会拒绝写入</div>
+          </button>
+        </div>
+        <div class="quiz-result" id="result5"></div>
+      </div>
+    </section>
+
+    <nav class="lesson-nav">
+      <a href="0007-persistence.html">← 上一课：持久化</a>
+      <a href="#" class="next">下一课：哨兵机制 →</a>
+    </nav>
+  </article>
+
+  <script>
+    function checkQuiz(btn) {
+      var block = btn.closest('.quiz-block');
+      var answer = block.getAttribute('data-answer');
+      var label = btn.querySelector('.type-label').textContent.trim();
+      var result = block.querySelector('.quiz-result');
+      var allBtns = block.querySelectorAll('.option-btn');
+
+      allBtns.forEach(function(b) {
+        b.classList.remove('correct', 'wrong');
+        b.disabled = false;
+      });
+
+      if (label === answer) {
+        btn.classList.add('correct');
+        result.innerHTML = '<span style="color: #28a745; font-weight: 600;">✓ 正确！</span> ' + btn.querySelector('.explanation').innerHTML;
+        result.style.display = 'block';
+      } else {
+        btn.classList.add('wrong');
+        // 找到正确答案
+        allBtns.forEach(function(b) {
+          if (b.querySelector('.type-label').textContent.trim() === answer) {
+            b.classList.add('correct');
+          }
+        });
+        result.innerHTML = '<span style="color: #dc3545; font-weight: 600;">✗ 不对。</span> 正确答案是：<strong>' + answer + '</strong>。' + btn.querySelector('.explanation').innerHTML;
+        result.style.display = 'block';
+      }
+    }
+  </script>
+</body>
+</html>

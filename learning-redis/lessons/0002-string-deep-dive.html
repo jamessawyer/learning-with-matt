@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Redis String 深入：编码、命令与实战模式</title>
+  <link rel="stylesheet" href="../assets/styles.css">
+</head>
+<body>
+
+<h1>String 深入：编码、命令与实战模式</h1>
+
+<div class="lesson-meta">
+  <span>第 2 课</span>
+  <span>⏱ 约 20 分钟</span>
+  <span>难度：入门 → 进阶</span>
+</div>
+
+<p>上一课你学会了"什么时候该用 String"。这课深入 String 的<strong>内部编码</strong>——Redis 对同一个 String 类型会用三种完全不同的存储方式，取决于你存的值是什么。理解编码，你才能真正搞懂 String 的内存开销和性能边界。</p>
+
+<h2>三种内部编码</h2>
+
+<div class="insight">
+  <strong>核心事实：</strong>你执行 <code>SET key value</code> 时，Redis 并不是总是用同一种结构存数据。它会根据值的特征自动选择最省内存的编码：<strong>int</strong>、<strong>embstr</strong> 或 <strong>raw</strong>。
+</div>
+
+<div class="type-card">
+  <h3><span class="type-icon">🔢</span> int 编码</h3>
+  <p class="desc">当值是<strong>整数</strong>且能用 <code>long</code> 类型表示时，Redis 直接把整数存在 redisObject 的 <code>ptr</code> 字段里——连 SDS 都不分配。</p>
+  <ul>
+    <li><strong>触发条件：</strong> <span class="cmd">SET k1 123</span> → 值是整数 → int 编码</li>
+    <li><strong>内存开销：</strong>只占一个 redisObject（16 字节），没有额外的 SDS 结构</li>
+    <li><strong>共享对象：</strong>Redis 启动时预创建 0~9999 的共享 redisObject。存这些整数时直接引用，<strong>零额外内存</strong></li>
+  </ul>
+  <div class="warning">
+    <strong>注意：</strong>浮点数不算整数！<span class="cmd">SET k1 3.14</span> → Redis 把它转成字符串 "3.14" → embstr 或 raw 编码，不是 int。
+  </div>
+</div>
+
+<div class="type-card">
+  <h3><span class="type-icon">📦</span> embstr 编码（嵌入式字符串）</h3>
+  <p class="desc">当字符串长度<strong>≤ 44 字节</strong>时，Redis 把 redisObject 和 SDS 分配在<strong>同一块连续内存</strong>里。</p>
+  <ul>
+    <li><strong>触发条件：</strong> <span class="cmd">SET k2 "hello"</span> → 5 字节 ≤ 44 → embstr</li>
+    <li><strong>为什么是 44：</strong>redisObject (16B) + sdshdr8 头 (3B) + \0 终止符 (1B) = 20B 开销。jemalloc 按 64B 分配，64 - 20 = <strong>44</strong>。刚好塞进一个内存块。</li>
+    <li><strong>优点：</strong>一次内存分配、一次释放、连续内存缓存命中率更高</li>
+  </ul>
+  <div class="warning">
+    <strong>embstr 是只读的！</strong>任何修改操作（APPEND、SETRANGE 等）都会把 embstr 转成 raw——哪怕修改后的字符串仍然 ≤ 44 字节。
+  </div>
+</div>
+
+<div class="type-card">
+  <h3><span class="type-icon">📄</span> raw 编码</h3>
+  <p class="desc">当字符串长度<strong>> 44 字节</strong>，或 embstr/int 被<strong>修改过</strong>后，Redis 把 SDS 和 redisObject 分开分配。</p>
+  <ul>
+    <li><strong>触发条件：</strong> <span class="cmd">SET k3 "aaaaa...a"</span>（45 个 a）→ > 44 字节 → raw</li>
+    <li><strong>另一种触发：</strong> <span class="cmd">SET k4 "hi"</span> → embstr，然后 <span class="cmd">APPEND k4 "!"</span> → embstr 被修改 → <strong>强制转为 raw</strong></li>
+    <li><strong>内存开销：</strong>两次分配（redisObject + SDS 各一块），缓存命中率不如 embstr</li>
+  </ul>
+</div>
+
+<h2>编码切换图</h2>
+
+<div style="background:#fff;border:1px solid var(--border);border-radius:8px;padding:20px 24px;margin:1em 0;font-family:var(--font-sans);line-height:2;">
+  <div style="text-align:center;font-weight:600;font-size:1.05em;margin-bottom:8px;">String 编码选择 & 转换</div>
+  <div><code>SET k 100</code> → <strong>int</strong>（整数，可 long 表示）</div>
+  <div><code>SET k "hello"</code> → <strong>embstr</strong>（字符串 ≤ 44B）</div>
+  <div><code>SET k "45字节以上的字符串"</code> → <strong>raw</strong>（字符串 > 44B）</div>
+  <div style="margin-top:8px;color:var(--accent);font-weight:500;">⚠️ 修改操作导致编码升级：</div>
+  <div><code>APPEND k "x"</code> → int 变 raw | embstr 变 raw</div>
+  <div style="color:var(--text-muted);font-size:0.92em;margin-top:4px;">注意：编码升级不可逆。int → raw 后即使值又变成整数，也不会回退为 int。</div>
+</div>
+
+<h2>命令全景：不只是 SET/GET</h2>
+
+<p>上一课提到了 SET、GET、INCR。现在补充 String 的<strong>完整命令图谱</strong>，按用途分组：</p>
+
+<h3>基础读写</h3>
+<table>
+  <thead><tr><th>命令</th><th>用途</th><th>要点</th></tr></thead>
+  <tbody>
+    <tr><td><span class="cmd">SET</span></td><td>设置值</td><td>支持 EX/NX/XX 等选项（见下方）</td></tr>
+    <tr><td><span class="cmd">GET</span></td><td>获取值</td><td>key 不存在返回 nil</td></tr>
+    <tr><td><span class="cmd">DEL</span></td><td>删除 key</td><td>返回删除数量</td></tr>
+    <tr><td><span class="cmd">MSET</span></td><td>批量设置</td><td><code>MSET k1 v1 k2 v2</code>，原子操作</td></tr>
+    <tr><td><span class="cmd">MGET</span></td><td>批量获取</td><td>减少网络往返，比多次 GET 快得多</td></tr>
+  </tbody>
+</table>
+
+<h3>SET 的重要选项</h3>
+<table>
+  <thead><tr><th>选项</th><th>含义</th><th>实战场景</th></tr></thead>
+  <tbody>
+    <tr><td><code>EX seconds</code></td><td>设置过期时间（秒）</td><td>缓存：<code>SET cache:user:1 "data" EX 300</code></td></tr>
+    <tr><td><code>PX milliseconds</code></td><td>设置过期时间（毫秒）</td><td>更精细的过期控制</td></tr>
+    <tr><td><code>NX</code></td><td>只在 key <strong>不存在</strong>时设置</td><td>分布式锁：保证唯一性</td></tr>
+    <tr><td><code>XX</code></td><td>只在 key <strong>已存在</strong>时设置</td><td>更新已有缓存，不新建</td></tr>
+    <tr><td><code>GET</code></td><td>设置新值同时返回旧值</td><td>原子替换 + 读取旧值</td></tr>
+  </tbody>
+</table>
+
+<div class="insight">
+  <strong>为什么 SET 支持这些选项很重要：</strong>没有这些选项时，你需要多步操作（先 GETSET 再 EXPIRE），不是原子的。SET NX EX 把"加锁 + 设过期"合并成一步——<strong>这是 Redis 分布式锁的基础</strong>。
+</div>
+
+<h3>计数器族</h3>
+<table>
+  <thead><tr><th>命令</th><th>用途</th><th>要点</th></tr></thead>
+  <tbody>
+    <tr><td><span class="cmd">INCR</span></td><td>原子 +1</td><td>值必须是整数，否则报错</td></tr>
+    <tr><td><span class="cmd">INCRBY</span></td><td>原子 +N</td><td><code>INCRBY counter 10</code></td></tr>
+    <tr><td><span class="cmd">DECR</span></td><td>原子 -1</td><td>同 INCR，方向相反</td></tr>
+    <tr><td><span class="cmd">DECRBY</span></td><td>原子 -N</td><td><code>DECRBY counter 5</code></td></tr>
+    <tr><td><span class="cmd">INCRBYFLOAT</span></td><td>原子 +浮点数</td><td>结果转回字符串存储（不是 int 编码）</td></tr>
+  </tbody>
+</table>
+
+<div class="side-note">INCR 等命令是原子的：即使 100 个客户端同时 INCR 同一个 key，也不会丢失计数。因为 Redis 单线程执行命令。</div>
+
+<h3>字符串操作</h3>
+<table>
+  <thead><tr><th>命令</th><th>用途</th><th>要点</th></tr></thead>
+  <tbody>
+    <tr><td><span class="cmd">APPEND</span></td><td>追加字符串</td><td>⚠️ 会触发 embstr → raw 转换</td></tr>
+    <tr><td><span class="cmd">STRLEN</span></td><td>获取长度</td><td>O(1)，SDS 直接记录长度</td></tr>
+    <tr><td><span class="cmd">SETRANGE</span></td><td>指定偏移量覆写</td><td>可能触发编码转换</td></tr>
+    <tr><td><span class="cmd">GETRANGE</span></td><td>获取子串</td><td>注意：大字符串的 GETRANGE 是 O(N)</td></tr>
+  </tbody>
+</table>
+
+<h2>三大实战模式</h2>
+
+<div class="type-card">
+  <h3>模式 1：缓存</h3>
+  <p class="desc">最常见的 String 用法——把数据库查询结果或计算结果缓存到 Redis，设置过期时间。</p>
+  <pre><code># 缓存用户信息，5 分钟过期
+SET cache:user:1 '{"name":"张三","age":28}' EX 300
+
+# 读取缓存
+GET cache:user:1
+
+# 缓存不存在时才写入（防止缓存击穿时多个请求同时写入）
+SET cache:user:1 '{"name":"张三","age":28}' NX EX 300</code></pre>
+  <div class="warning">
+    <strong>缓存 vs 对象存储：</strong>如果缓存的是多字段对象且经常需要只更新其中一个字段，用 Hash 更合适。String 缓存适合"整块读、整块写"的场景。
+  </div>
+</div>
+
+<div class="type-card">
+  <h3>模式 2：计数器</h3>
+  <p class="desc">利用 INCR 的原子性，实现精确计数——无需担心并发竞争。</p>
+  <pre><code># 页面访问计数
+INCR page:home:views            # +1
+INCRBY page:home:views 100      # +100
+
+# 限流：每分钟最多 100 次请求
+SET rate:user:1 0 EX 60         # 初始化，60秒过期
+INCR rate:user:1                # 每次请求 +1
+GET rate:user:1                 # 检查是否超过 100</code></pre>
+  <div class="insight">
+    <strong>计数器上限：</strong>INCR 的上限是 2^63 - 1（约 9.2 × 10^18），日常使用完全不用担心溢出。
+  </div>
+</div>
+
+<div class="type-card">
+  <h3>模式 3：分布式锁</h3>
+  <p class="desc">SET NX EX 是最简形式的分布式锁——加锁和设过期在同一步完成，避免死锁。</p>
+  <pre><code># 加锁：只有不存在时才设置，30 秒自动过期
+SET lock:order:123 "client:1" NX EX 30
+
+# 释放锁：只有持有者才能释放（需要 Lua 螺本保证原子性）
+# 简单版（非原子，生产环境不建议）：
+DEL lock:order:123
+
+# 安全版（Lua 原子释放）：
+EVAL "if redis.call('GET', KEYS[1]) == ARGV[1] then \
+  return redis.call('DEL', KEYS[1]) \
+else \
+  return 0 \
+end" 1 lock:order:123 "client:1"</code></pre>
+  <div class="warning">
+    <strong>生产环境的锁：</strong>基础 SET NX EX 有局限性（不能自动续期、单实例不保证强一致性）。Redis 官方推荐 RedLock 算法或 Redisson 实现。这个模式适合入门理解概念，后续课程会深入。
+  </div>
+</div>
+
+<h2>编码验证练习</h2>
+
+<div class="practice">
+  <h3>🔧 用 OBJECT ENCODING 观察编码切换</h3>
+  <p>在有 Redis 实例的环境中（本地或 <a href="https://try.redis.io/" target="_blank">try.redis.io</a>），执行以下命令：</p>
+
+  <pre><code># 1. int 编码
+SET num 100
+OBJECT ENCODING num        # → "int"
+
+# 2. embstr 编码（短字符串）
+SET short "hello"
+OBJECT ENCODING short      # → "embstr"
+
+# 3. embstr → raw（修改触发转换）
+APPEND short " world"
+OBJECT ENCODING short      # → "raw"  ← 注意！即使总长度 ≤ 44，修改后也是 raw
+
+# 4. raw 编码（长字符串）
+SET long "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"  # 45+ 字节
+OBJECT ENCODING long       # → "raw"
+
+# 5. int → raw（修改触发转换）
+SET num2 42
+OBJECT ENCODING num2       # → "int"
+APPEND num2 "x"
+OBJECT ENCODING num2       # → "raw"  ← 整数被追加字符后不再是整数
+
+# 6. 共享对象验证
+SET shared 9999
+OBJECT REFCOUNT shared     # → > 1（引用共享对象）
+SET notshared 10000
+OBJECT REFCOUNT notshared  # → 1（超出共享范围，新建对象）</code></pre>
+
+  <p><strong>关键观察：</strong>编码一旦升级（int→raw, embstr→raw），<strong>不会回退</strong>。这是 Redis 内存优化的一个特点——宁可多占一点内存，也不频繁做编码转换。</p>
+</div>
+
+<h2>知识检验</h2>
+
+<div class="quiz" id="quiz-1">
+  <h3>🧠 String 编码与命令测验</h3>
+
+  <div class="scenario">
+    <strong>题目 1：</strong>执行 <code>SET k 3.14</code>，Redis 内部使用什么编码？
+  </div>
+  <div class="options" data-answer="embstr">
+    <div class="option" onclick="checkAnswer(this, 'embstr', 1)">
+      <span class="type-label">embstr</span>
+      <span>3.14 不是整数，Redis 转为字符串 "3.14"，4字节 ≤ 44 → embstr</span>
+    </div>
+    <div class="option" onclick="checkAnswer(this, 'embstr', 1)">
+      <span class="type-label">int</span>
+      <span>浮点数不是 long 整数，不会用 int 编码</span>
+    </div>
+    <div class="option" onclick="checkAnswer(this, 'embstr', 1)">
+      <span class="type-label">raw</span>
+      <span>"3.14" 只有 4 字节，不超过 44 字节阈值</span>
+    </div>
+  </div>
+  <div class="feedback" id="feedback-1"></div>
+
+  <div class="scenario" style="margin-top:1.5em;">
+    <strong>题目 2：</strong>执行 <code>SET msg "hi"</code> → embstr，然后 <code>APPEND msg "!"</code>，编码变成什么？
+  </div>
+  <div class="options" data-answer="raw">
+    <div class="option" onclick="checkAnswer(this, 'raw', 2)">
+      <span class="type-label">raw</span>
+      <span>embstr 是只读的，任何修改都强制转为 raw</span>
+    </div>
+    <div class="option" onclick="checkAnswer(this, 'raw', 2)">
+      <span class="type-label">embstr</span>
+      <span>"hi!" 只有 3 字节 ≤ 44，但修改后不会保持 embstr</span>
+    </div>
+    <div class="option" onclick="checkAnswer(this, 'raw', 2)">
+      <span class="type-label">int</span>
+      <span>"hi!" 不是整数</span>
+    </div>
+  </div>
+  <div class="feedback" id="feedback-2"></div>
+
+  <div class="scenario" style="margin-top:1.5em;">
+    <strong>题目 3：</strong>以下哪个命令能实现"原子地加锁并设置 30 秒过期"？
+  </div>
+  <div class="options" data-answer="SET NX EX">
+    <div class="option" onclick="checkAnswer(this, 'SETNXEX', 3)">
+      <span class="type-label">SET NX EX</span>
+      <span>一步完成：NX 保证唯一性 + EX 设过期，原子操作</span>
+    </div>
+    <div class="option" onclick="checkAnswer(this, 'SETNXEX', 3)">
+      <span class="type-label">SETNX + EXPIRE</span>
+      <span>两步操作，不是原子——SETNX 成功但 EXPIRE 前进程崩溃 → 死锁</span>
+    </div>
+    <div class="option" onclick="checkAnswer(this, 'SETNXEX', 3)">
+      <span class="type-label">SET + EXPIRE</span>
+      <span>SET 不保证 NX 条件，可能覆盖已有锁</span>
+    </div>
+  </div>
+  <div class="feedback" id="feedback-3"></div>
+
+  <div class="scenario" style="margin-top:1.5em;">
+    <strong>题目 4：</strong>为什么 embstr 的阈值是 44 字节而不是其他值？
+  </div>
+  <div class="options" data-answer="jemalloc 64B">
+    <div class="option" onclick="checkAnswer(this, 'jemalloc64', 4)">
+      <span class="type-label">jemalloc 64B</span>
+      <span>redisObject(16)+sdshdr8(3)+\0(1)=20B，64-20=44，刚好塞进一个内存块</span>
+    </div>
+    <div class="option" onclick="checkAnswer(this, 'jemalloc64', 4)">
+      <span class="type-label">历史遗留</span>
+      <span>不是历史原因，是精确的内存计算结果</span>
+    </div>
+    <div class="option" onclick="checkAnswer(this, 'jemalloc64', 4)">
+      <span class="type-label">性能测试</span>
+      <span>44 不是 benchmark 结果，是结构体+内存分配器的数学结果</span>
+    </div>
+  </div>
+  <div class="feedback" id="feedback-4"></div>
+</div>
+
+<h2>常见坑</h2>
+
+<table>
+  <thead><tr><th>坑</th><th>原因</th><th>对策</th></tr></thead>
+  <tbody>
+    <tr>
+      <td>用 String 存大 JSON</td>
+      <td>每次更新全量读写，浪费内存和带宽</td>
+      <td>多字段对象 → 用 Hash</td>
+    </tr>
+    <tr>
+      <td>INCR 非整数 key</td>
+      <td>值不是整数时 INCR 报错</td>
+      <td>确保 key 存的是整数，或先 SET 0 初始化</td>
+    </tr>
+    <tr>
+      <td>SETNX + EXPIRE 分两步</td>
+      <td>非原子，SETNX 后崩溃 → 永久锁</td>
+      <td>用 SET NX EX 一条命令</td>
+    </tr>
+    <tr>
+      <td>NX 误用为缓存</td>
+      <td>NX 只在不存在时写 → 更新场景不生效</td>
+      <td>缓存更新用 SET XX EX（只更新已存在的）</td>
+    </tr>
+    <tr>
+      <td>大 value GETRANGE</td>
+      <td>GETRANGE 在大字符串上是 O(N)</td>
+      <td>避免在 MB 级 value 上做子串操作</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2>推荐阅读</h2>
+
+<ul>
+  <li><a href="https://redis.io/docs/data-types/strings/" target="_blank">Redis Official String Docs</a> — 官方 String 命令完整列表</li>
+  <li>《Redis 设计与实现》第 2 章「SDS」+ 第 8 章「对象」 — 编码原理源码级解读</li>
+  <li><a href="https://scp.net.cn/blog/redis/09-string/" target="_blank">Redis 源码阅读：String 对象</a> — int/embstr/raw 三编码源码分析</li>
+</ul>
+
+<div class="ask-reminder">
+  💬 有任何疑问随时问我！<br>
+  比如："embstr 修改后转 raw，那 raw 能转回 embstr 吗？"、"SET NX EX 和 RedLock 有什么区别？"
+</div>
+
+<div class="nav">
+  <a href="0001-data-type-selection.html">← 第 1 课：数据类型选型</a>
+  <a href="0003-list-deep-dive.html">下一课：List 深入 →</a>
+</div>
+
+<script>
+function checkAnswer(el, correctAnswer, questionNum) {
+  const optionsContainer = el.parentElement;
+  const answer = optionsContainer.dataset.answer;
+  const options = optionsContainer.querySelectorAll('.option');
+
+  options.forEach(opt => {
+    opt.classList.remove('correct', 'wrong');
+    opt.onclick = null;
+  });
+
+  const selectedLabel = el.querySelector('.type-label').textContent.trim();
+
+  if (selectedLabel === answer) {
+    el.classList.add('correct');
+    const feedback = document.getElementById('feedback-' + questionNum);
+    feedback.className = 'feedback show correct-feedback';
+    feedback.textContent = '✅ 正确！' + getExplanation(questionNum);
+  } else {
+    el.classList.add('wrong');
+    options.forEach(opt => {
+      if (opt.querySelector('.type-label').textContent.trim() === answer) {
+        opt.classList.add('correct');
+      }
+    });
+    const feedback = document.getElementById('feedback-' + questionNum);
+    feedback.className = 'feedback show wrong-feedback';
+    feedback.textContent = '❌ 正确答案见绿色选项。' + getExplanation(questionNum);
+  }
+}
+
+function getExplanation(num) {
+  const explanations = {
+    1: '浮点数不是 long 整数，Redis 把 "3.14" 当字符串存，4 字节 ≤ 44 → embstr。',
+    2: 'embstr 是只读编码。APPEND 等修改操作会强制转为 raw，即使结果仍然 ≤ 44 字节。',
+    3: 'SET NX EX 是一条原子命令。SETNX + EXPIRE 是两步，中间崩溃会导致死锁。',
+    4: 'redisObject(16B) + sdshdr8头(3B) + \\0(1B) = 20B 开销。jemalloc 按 64B 分配，64-20=44。'
+  };
+  return explanations[num] || '';
+}
+</script>
+
+</body>
+</html>

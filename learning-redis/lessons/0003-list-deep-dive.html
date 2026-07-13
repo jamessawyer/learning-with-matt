@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Redis List 深入：底层演进、命令与实战模式</title>
+  <link rel="stylesheet" href="../assets/styles.css">
+</head>
+<body>
+
+<h1>List 深入：底层演进、命令与实战模式</h1>
+
+<div class="lesson-meta">
+  <span>第 3 课</span>
+  <span>⏱ 约 25 分钟</span>
+  <span>难度：入门 → 进阶</span>
+</div>
+
+<p>第 1 课你学会了"什么时候该用 List"，第 2 课深入了 String 的内部编码。这课把 List 拆开看——它的底层实现经历了三次重大演进，每次都是为了解决上一次的缺陷。理解这条演进线，你就不再把 List 当成"就是个链表"。</p>
+
+<div class="insight">
+  <strong>核心事实：</strong>List 的底层不是简单链表。Redis 3.2 之后用 <strong>quicklist</strong>（链表 + 压缩节点的混合体），Redis 7.0 又把压缩节点里的 ziplist 替换为 <strong>listpack</strong>。每次演进都是上一版缺陷的直接修复。
+</div>
+
+<h2>底层演进：三代结构</h2>
+
+<div class="type-card">
+  <h3><span class="type-icon">📋</span> 第一代：linkedlist + ziplist（Redis ≤ 3.2）</h3>
+  <p class="desc">早期 Redis 根据列表大小在两种结构之间切换：</p>
+  <table>
+    <thead><tr><th>结构</th><th>优点</th><th>缺点</th><th>适用条件</th></tr></thead>
+    <tbody>
+      <tr>
+        <td><strong>ziplist</strong>（压缩列表）</td>
+        <td>连续内存，极度紧凑</td>
+        <td>连锁更新问题；大列表性能差</td>
+        <td>元素数 ≤ 512 且单元素 ≤ 64B</td>
+      </tr>
+      <tr>
+        <td><strong>linkedlist</strong>（双向链表）</td>
+        <td>插入/删除快，无连锁更新</td>
+        <td>每个节点 64B 指针开销；内存碎片</td>
+        <td>超过 ziplist 阈值时</td>
+      </tr>
+    </tbody>
+  </table>
+  <div class="warning">
+    <strong>连锁更新——ziplist 的致命缺陷：</strong>ziplist 每个元素都存了前一个元素的长度（prevlen）。插入/删除导致某个元素长度变化时，后续所有元素的 prevlen 可能需要级联修改。极端情况下，一次插入触发 N 次内存重分配。
+  </div>
+</div>
+
+<div class="type-card">
+  <h3><span class="type-icon">🔗</span> 第二代：quicklist（Redis 3.2 ~ 7.0）</h3>
+  <p class="desc">quicklist 是<strong>双向链表 + ziplist 节点</strong>的混合体。链表的每个节点不是单个元素，而是一个小 ziplist，里面存一批元素。</p>
+  <ul>
+    <li><strong>为什么混合：</strong>链表解决了 ziplist 大列表性能差的问题；小 ziplist 节点解决了 linkedlist 内存碎片的问题</li>
+    <li><strong>连锁更新被限制：</strong>只影响一个节点内部的 ziplist，不会扩散到整个列表</li>
+    <li><strong>中间节点可压缩：</strong>配置 <span class="cmd">list-compress-depth</span>，链表两端不压缩（频繁操作），中间节点用 LZF 压缩（省内存）</li>
+  </ul>
+  <div class="side-note">每个 ziplist 节点的大小由 <span class="cmd">list-max-listpack-size</span> 控制。负值表示按字节限制（-1=4KB, -2=8KB...），正值表示按元素数量限制。</div>
+</div>
+
+<div class="type-card">
+  <h3><span class="type-icon">📦</span> 第三代：quicklist + listpack（Redis ≥ 7.0）</h3>
+  <p class="desc">Redis 7.0 把 quicklist 节点里的 ziplist 替换为 <strong>listpack</strong>——彻底消灭连锁更新。</p>
+  <ul>
+    <li><strong>核心改进：</strong>listpack 取消了 prevlen 字段。每个元素只记录<strong>自身的长度</strong>（len），放在元素末尾。任何插入/删除只影响当前元素，不会级联</li>
+    <li><strong>结构更简洁：</strong>每个元素格式：<code>[encoding][data][len]</code>，自包含，不需要"记住前一个元素有多长"</li>
+    <li><strong>向后遍历：</strong>从末尾的 len 反推前一个元素的起始位置，和 ziplist 用 prevlen 的效果一样，但不会连锁更新</li>
+  </ul>
+  <div class="insight">
+    <strong>一句话理解演进：</strong>ziplist 用 prevlen 记住前一个元素多长 → 连锁更新 → listpack 把 len 移到元素自己尾部 → 只影响自己。从"记住邻居"变成"记住自己"，问题消失了。
+  </div>
+</div>
+
+<h2>底层结构对比图</h2>
+
+<div style="background:#fff;border:1px solid var(--border);border-radius:8px;padding:16px 20px;margin:1em 0;font-family:var(--font-mono);font-size:0.85em;line-height:1.8;">
+  <div style="color:var(--text-muted);font-family:var(--font-sans);font-size:0.9em;margin-bottom:8px;font-weight:500;">三代底层结构演进</div>
+  <div style="color:var(--accent);font-weight:500;">第一代（Redis ≤ 3.2）：二选一</div>
+  <div>  小列表 → ziplist（紧凑但有连锁更新风险）</div>
+  <div>  大列表 → linkedlist（灵活但内存碎片多）</div>
+  <div style="margin-top:6px;color:var(--accent);font-weight:500;">第二代（Redis 3.2 ~ 7.0）：混合</div>
+  <div>  quicklist = 双向链表 + 每节点是 ziplist</div>
+  <div>  连锁更新范围缩小到一个节点内</div>
+  <div style="margin-top:6px;color:var(--accent);font-weight:500;">第三代（Redis ≥ 7.0）：彻底修复</div>
+  <div>  quicklist = 双向链表 + 每节点是 listpack</div>
+  <div>  连锁更新问题完全消除</div>
+</div>
+
+<h2>命令全景</h2>
+
+<p>List 的命令比 String 多，但可以按<strong>用途分组</strong>来记忆：</p>
+
+<h3>推入 / 弹出（两端操作）</h3>
+<table>
+  <thead><tr><th>命令</th><th>用途</th><th>要点</th></tr></thead>
+  <tbody>
+    <tr><td><span class="cmd">LPUSH</span></td><td>从左端（头部）推入</td><td>可一次推多个：<code>LPUSH mylist a b c</code> → 列表变成 [c, b, a]</td></tr>
+    <tr><td><span class="cmd">RPUSH</span></td><td>从右端（尾部）推入</td><td>最常用的"入队"命令</td></tr>
+    <tr><td><span class="cmd">LPOP</span></td><td>从左端弹出</td><td>弹出最后元素后 key 自动删除</td></tr>
+    <tr><td><span class="cmd">RPOP</span></td><td>从右端弹出</td><td>同上</td></tr>
+    <tr><td><span class="cmd">LPUSHX</span></td><td>只在列表已存在时左推</td><td>不自动创建 key</td></tr>
+    <tr><td><span class="cmd">RPUSHX</span></td><td>只在列表已存在时右推</td><td>同上</td></tr>
+  </tbody>
+</table>
+
+<h3>查询</h3>
+<table>
+  <thead><tr><th>命令</th><th>用途</th><th>要点</th></tr></thead>
+  <tbody>
+    <tr><td><span class="cmd">LRANGE</span></td><td>按范围查元素</td><td><code>LRANGE key 0 -1</code> 查全部。O(S+N)</td></tr>
+    <tr><td><span class="cmd">LINDEX</span></td><td>按索引查单个元素</td><td>首尾 O(1)，中间 O(N)——慎用</td></tr>
+    <tr><td><span class="cmd">LLEN</span></td><td>查列表长度</td><td>O(1)，quicklist 直接记录总数</td></tr>
+    <tr><td><span class="cmd">LPOS</span></td><td>查找元素位置</td><td>O(N)，Redis 6.0.6+ 新增</td></tr>
+  </tbody>
+</table>
+
+<h3>修改</h3>
+<table>
+  <thead><tr><th>命令</th><th>用途</th><th>要点</th></tr></thead>
+  <tbody>
+    <tr><td><span class="cmd">LINSERT</span></td><td>在某个元素前/后插入</td><td>O(N)，需遍历找 pivot</td></tr>
+    <tr><td><span class="cmd">LSET</span></td><td>按索引修改元素值</td><td>首尾 O(1)，中间 O(N)</td></tr>
+    <tr><td><span class="cmd">LREM</span></td><td>删除指定值的元素</td><td>O(N+M)</td></tr>
+    <tr><td><span class="cmd">LTRIM</span></td><td>只保留指定范围</td><td>裁剪两端，O(N)。配合 LPUSH 实现固定长度列表</td></tr>
+  </tbody>
+</table>
+
+<h3>原子转移</h3>
+<table>
+  <thead><tr><th>命令</th><th>用途</th><th>要点</th></tr></thead>
+  <tbody>
+    <tr><td><span class="cmd">LMOVE</span></td><td>从一个列表弹出 → 推入另一个</td><td>原子操作，6.2+。可指定方向</td></tr>
+    <tr><td><span class="cmd">RPOPLPUSH</span></td><td>RPOP 源 + LPUSH 目标</td><td>LMOVE 的简化版，向后兼容</td></tr>
+  </tbody>
+</table>
+
+<h3>阻塞命令</h3>
+<table>
+  <thead><tr><th>命令</th><th>用途</th><th>要点</th></tr></thead>
+  <tbody>
+    <tr><td><span class="cmd">BLPOP</span></td><td>阻塞版 LPOP</td><td>列表空时等待直到有元素，超时返回 nil</td></tr>
+    <tr><td><span class="cmd">BRPOP</span></td><td>阻塞版 RPOP</td><td>同上</td></tr>
+    <tr><td><span class="cmd">BLMOVE</span></td><td>阻塞版 LMOVE</td><td>6.2+，构建可靠队列系统</td></tr>
+  </tbody>
+</table>
+
+<div class="insight">
+  <strong>为什么阻塞命令很重要：</strong>普通 LPOP/RPOP 如果列表为空就返回 nil，客户端必须不断轮询（浪费 CPU + 网络）。BLPOP 让客户端在列表为空时<strong>挂起等待</strong>，有元素时 Redis 立刻唤醒——这是构建可靠消息队列的基础。
+</div>
+
+<h2>三大实战模式</h2>
+
+<div class="type-card">
+  <h3>模式 1：最新列表（Timeline）</h3>
+  <p class="desc">微博/朋友圈的"最新动态"列表——新消息总是在头部，只看最新 N 条。</p>
+  <pre><code># 发布新动态
+LPUSH timeline:user:1 "msg:今天学了Redis List"
+LPUSH timeline:user:1 "msg:List底层是quicklist"
+
+# 读取最新10条
+LRANGE timeline:user:1 0 9
+
+# 保持列表固定长度（只保留最新100条）
+LTRIM timeline:user:1 0 99</code></pre>
+  <div class="insight">
+    <strong>LPUSH + LTRIM 组合：</strong>LPUSH 把新消息加到头部，LTRIM 立刻裁掉超出的旧消息。两个操作在同一事务或 Lua 脚本中执行，保证列表永远不超过 100 条。
+  </div>
+</div>
+
+<div class="type-card">
+  <h3>模式 2：消息队列</h3>
+  <p class="desc">一端进另一端出——生产者 LPUSH，消费者 RPOP（FIFO）。</p>
+  <pre><code># 生产者：入队
+LPUSH queue:email "task:send_email_to_user_1"
+
+# 消费者：出队
+RPOP queue:email
+
+# 可靠版：阻塞等待（空队列时自动挂起）
+BRPOP queue:email 30  # 最多等30秒
+
+# 原子转移：处理中 → 已完成
+LMOVE queue:email processing:email LEFT RIGHT</code></pre>
+  <div class="warning">
+    <strong>List 队列的局限：</strong>不支持消费确认（ACK）、不支持多消费者分组消费、不支持消息回溯。生产级消息队列用 Redis Streams（后续课程会讲）。List 队列适合简单场景。
+  </div>
+</div>
+
+<div class="type-card">
+  <h3>模式 3：栈（LIFO）</h3>
+  <p class="desc">同一端进出——最近操作优先处理（撤销栈、最近访问记录）。</p>
+  <pre><code># 入栈
+LPUSH undo:doc:1 "delete_paragraph_3"
+
+# 出栈（撤销操作）
+LPOP undo:doc:1  # → "delete_paragraph_3"
+
+# 查看栈内所有操作
+LRANGE undo:doc:1 0 -1</code></pre>
+  <div class="side-note">栈模式比队列模式少用得多。大多数场景需要的是"先进先出"或"最新优先"，纯栈只在撤销/回退类场景出现。</div>
+</div>
+
+<h2>动手练习</h2>
+
+<div class="practice">
+  <h3>🔧 用 Redis 验证 List 操作</h3>
+  <p>在 Redis 环境中执行以下命令，感受 List 的"双端操作"特性：</p>
+
+  <pre><code># 1. 基础操作：左推右推
+LPUSH mylist "C"
+LPUSH mylist "B" "A"    # 一次推多个，顺序：A在头
+RPUSH mylist "D" "E"    # 右推追加
+LRANGE mylist 0 -1      # → [A, B, C, D, E]
+
+# 2. 两端弹出
+LPOP mylist              # → "A"
+RPOP mylist              # → "E"
+LRANGE mylist 0 -1      # → [B, C, D]
+
+# 3. 固定长度列表
+LPUSH recent "item5"
+LPUSH recent "item4"
+LPUSH recent "item3"
+LTRIM recent 0 2        # 只保留3条
+LRANGE recent 0 -1      # → [item3, item4, item5]
+
+# 4. 原子转移
+LPUSH source "task1"
+LPUSH source "task2"
+LMOVE source target LEFT RIGHT
+LRANGE source 0 -1      # → [task1]
+LRANGE target 0 -1      # → [task2]
+
+# 5. 查长度
+LLEN mylist              # → 3</code></pre>
+
+  <p><strong>关键观察：</strong>LPUSH 和 RPUSH 的区别不只是"左还是右"——LPUSH 多元素时<strong>逆序插入</strong>（最后写的在头部），RPUSH 多元素时<strong>顺序追加</strong>。</p>
+</div>
+
+<h2>知识检验</h2>
+
+<div class="quiz" id="quiz-1">
+  <h3>🧠 List 底层演进与命令测验</h3>
+
+  <div class="scenario">
+    <strong>题目 1：</strong>ziplist 的"连锁更新"问题的根因是什么？
+  </div>
+  <div class="options" data-answer="prevlen级联">
+    <div class="option" onclick="checkAnswer(this, 'prevlen级联', 1)">
+      <span class="type-label">prevlen级联</span>
+      <span>每个元素记录前一元素长度，长度变化时后续元素 prevlen 级联修改</span>
+    </div>
+    <div class="option" onclick="checkAnswer(this, 'prevlen级联', 1)">
+      <span class="type-label">内存碎片</span>
+      <span>碎片是 linkedlist 的问题，不是 ziplist 连锁更新的原因</span>
+    </div>
+    <div class="option" onclick="checkAnswer(this, 'prevlen级联', 1)">
+      <span class="type-label">链表指针</span>
+      <span>链表指针开销是 linkedlist 的问题，与 ziplist 无关</span>
+    </div>
+  </div>
+  <div class="feedback" id="feedback-1"></div>
+
+  <div class="scenario" style="margin-top:1.5em;">
+    <strong>题目 2：</strong>quicklist 如何解决 ziplist 连锁更新的问题？
+  </div>
+  <div class="options" data-answer="缩小范围">
+    <div class="option" onclick="checkAnswer(this, '缩小范围', 2)">
+      <span class="type-label">缩小范围</span>
+      <span>把大列表拆成多个小 ziplist 节点，连锁更新只影响一个节点</span>
+    </div>
+    <div class="option" onclick="checkAnswer(this, '缩小范围', 2)">
+      <span class="type-label">彻底消除</span>
+      <span>quicklist 仍然用 ziplist，连锁更新未彻底消除，只是范围缩小了</span>
+    </div>
+    <div class="option" onclick="checkAnswer(this, '缩小范围', 2)">
+      <span class="type-label">取消prevlen</span>
+      <span>取消 prevlen 是 listpack 的做法，不是 quicklist 的</span>
+    </div>
+  </div>
+  <div class="feedback" id="feedback-2"></div>
+
+  <div class="scenario" style="margin-top:1.5em;">
+    <strong>题目 3：</strong>构建 FIFO 消息队列，应该用哪组命令？
+  </div>
+  <div class="options" data-answer="LPUSH+RPOP">
+    <div class="option" onclick="checkAnswer(this, 'LPUSH+RPOP', 3)">
+      <span class="type-label">LPUSH+RPOP</span>
+      <span>左端入队右端出队，先进先出（FIFO）</span>
+    </div>
+    <div class="option" onclick="checkAnswer(this, 'LPUSH+RPOP', 3)">
+      <span class="type-label">LPUSH+LPOP</span>
+      <span>同端进出是栈（LIFO），后进先出</span>
+    </div>
+    <div class="option" onclick="checkAnswer(this, 'LPUSH+RPOP', 3)">
+      <span class="type-label">RPUSH+LPOP</span>
+      <span>也可以实现 FIFO，但习惯上用 LPUSH+RPOP</span>
+    </div>
+  </div>
+  <div class="feedback" id="feedback-3"></div>
+
+  <div class="scenario" style="margin-top:1.5em;">
+    <strong>题目 4：</strong>listpack 比 ziplist 的核心改进是什么？
+  </div>
+  <div class="options" data-answer="元素自包含">
+    <div class="option" onclick="checkAnswer(this, '元素自包含', 4)">
+      <span class="type-label">元素自包含</span>
+      <span>每个元素只记录自身长度（len 在尾部），不依赖前一元素的 prevlen</span>
+    </div>
+    <div class="option" onclick="checkAnswer(this, '元素自包含', 4)">
+      <span class="type-label">内存更少</span>
+      <span>listpack 确实省了一些空间，但这不是核心改进</span>
+    </div>
+    <div class="option" onclick="checkAnswer(this, '元素自包含', 4)">
+      <span class="type-label">支持压缩</span>
+      <span>压缩是 quicklist 的 LZF 功能，不是 listpack 的改进</span>
+    </div>
+  </div>
+  <div class="feedback" id="feedback-4"></div>
+
+  <div class="scenario" style="margin-top:1.5em;">
+    <strong>题目 5：</strong>空列表时用 RPOP 返回 nil，客户端必须轮询。更好的方案是？
+  </div>
+  <div class="options" data-answer="BRPOP">
+    <div class="option" onclick="checkAnswer(this, 'BRPOP', 5)">
+      <span class="type-label">BRPOP</span>
+      <span>阻塞等待直到有元素，避免轮询浪费 CPU 和网络</span>
+    </div>
+    <div class="option" onclick="checkAnswer(this, 'BRPOP', 5)">
+      <span class="type-label">循环RPOP</span>
+      <span>循环轮询是最差方案，浪费资源且延迟高</span>
+    </div>
+    <div class="option" onclick="checkAnswer(this, 'BRPOP', 5)">
+      <span class="type-label">LMOVE</span>
+      <span>LMOVE 是原子转移，不解决空列表等待的问题</span>
+    </div>
+  </div>
+  <div class="feedback" id="feedback-5"></div>
+</div>
+
+<h2>常见坑</h2>
+
+<table>
+  <thead><tr><th>坑</th><th>原因</th><th>对策</th></tr></thead>
+  <tbody>
+    <tr>
+      <td>LINDEX 随机访问</td>
+      <td>中间元素 O(N)，大列表极慢</td>
+      <td>需要随机访问 → 用 Sorted Set</td>
+    </tr>
+    <tr>
+      <td>大列表 LRANGE 0 -1</td>
+      <td>一次返回全部元素，网络和内存爆炸</td>
+      <td>分页取：<code>LRANGE key 0 99</code></td>
+    </tr>
+    <tr>
+      <td>LPUSH 多元素顺序混淆</td>
+      <td>LPUSH a b c 实际顺序是 [c, b, a]</td>
+      <td>需要顺序追加用 RPUSH</td>
+    </tr>
+    <tr>
+      <td>用 List 做生产级队列</td>
+      <td>不支持 ACK、分组消费、消息回溯</td>
+      <td>生产级 → Redis Streams</td>
+    </tr>
+    <tr>
+      <td>弹出最后元素 key 消失</td>
+      <td>LPOP/RPOP 删完最后一个元素后 key 自动删除</td>
+      <td>设计时考虑空列表的 key 生命周期</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2>推荐阅读</h2>
+
+<ul>
+  <li><a href="https://redis.io/docs/data-types/lists/" target="_blank">Redis Official List Docs</a> — 官方 List 命令完整列表</li>
+  <li>《Redis 设计与实现》第 7 章「压缩列表」+ 第 8 章「对象」 — ziplist 结构源码级解读</li>
+  <li><a href="https://www.cnblogs.com/neolshu/p/19120893" target="_blank">Redis 底层数据结构解析：List 与 QuickList</a> — 三代演进详解</li>
+</ul>
+
+<div class="ask-reminder">
+  💬 有任何疑问随时问我！<br>
+  比如："quicklist 的中间节点压缩后怎么解压？"、"BLPOP 同时监听多个 key 时怎么决定优先级？"
+</div>
+
+<div class="nav">
+  <a href="0002-string-deep-dive.html">← 第 2 课：String 深入</a>
+  <a href="0004-set-deep-dive.html">下一课：Set 深入 →</a>
+</div>
+
+<script>
+function checkAnswer(el, correctAnswer, questionNum) {
+  var optionsContainer = el.parentElement;
+  var answer = optionsContainer.dataset.answer;
+  var options = optionsContainer.querySelectorAll('.option');
+
+  options.forEach(function(opt) {
+    opt.classList.remove('correct', 'wrong');
+    opt.onclick = null;
+  });
+
+  var selectedLabel = el.querySelector('.type-label').textContent.trim();
+
+  if (selectedLabel === answer) {
+    el.classList.add('correct');
+    var feedback = document.getElementById('feedback-' + questionNum);
+    feedback.className = 'feedback show correct-feedback';
+    feedback.textContent = '✅ 正确！' + getExplanation(questionNum);
+  } else {
+    el.classList.add('wrong');
+    options.forEach(function(opt) {
+      if (opt.querySelector('.type-label').textContent.trim() === answer) {
+        opt.classList.add('correct');
+      }
+    });
+    var feedback = document.getElementById('feedback-' + questionNum);
+    feedback.className = 'feedback show wrong-feedback';
+    feedback.textContent = '❌ 正确答案见绿色选项。' + getExplanation(questionNum);
+  }
+}
+
+function getExplanation(num) {
+  var explanations = {
+    1: 'ziplist 每个元素存 prevlen（前一元素长度），前一元素长度变化时，后续 prevlen 级联更新。',
+    2: 'quicklist 把大 ziplist 拆成多个小节点，连锁更新只影响一个节点，不扩散到全列表。',
+    3: 'LPUSH 从左端入 + RPOP 从右端出 = 先进先出（FIFO），最经典的队列模式。',
+    4: 'listpack 取消 prevlen，每个元素用 [encoding][data][len] 自包含格式，len 在尾部。修改只影响当前元素。',
+    5: 'BRPOP 在列表空时阻塞等待，有元素时立刻唤醒返回，避免客户端轮询浪费资源。'
+  };
+  return explanations[num] || '';
+}
+</script>
+
+</body>
+</html>

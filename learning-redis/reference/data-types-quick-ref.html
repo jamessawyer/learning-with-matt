@@ -1,0 +1,45 @@
+# Redis 五大数据类型速查表
+
+## String
+| 命令 | 用途 | 示例 |
+|------|------|------|
+| SET key value | 设置值 | `SET user:1:name "张三"` |
+| GET key | 获取值 | `GET user:1:name` |
+| INCR key | 原子递增 | `INCR page:views` |
+| SET key value NX EX sec | 分布式锁 | `SET lock:1 "owner" NX EX 30` |
+| MSET k1 v1 k2 v2 | 批量设置 | `MSET k1 "v1" k2 "v2"` |
+
+## List
+| 命令 | 用途 | 示例 |
+|------|------|------|
+| LPUSH key val | 左端推入 | `LPUSH timeline "msg1"` |
+| RPOP key | 右端弹出 | `RPOP queue:email` |
+| LRANGE key start stop | 范围查询 | `LRANGE timeline 0 9` |
+| LLEN key | 长度 | `LLEN timeline` |
+
+## Set
+| 命令 | 用途 | 示例 |
+|------|------|------|
+| SADD key members | 添加元素 | `SADD tags "Redis" "DB"` |
+| SINTER k1 k2 | 交集 | `SINTER friends:1 friends:2` |
+| SUNION k1 k2 | 并集 | `SUNION set1 set2` |
+| SDIFF k1 k2 | 差集 | `SDIFF set1 set2` |
+| SRANDMEMBER key n | 随机取n个 | `SRANDMEMBER lottery 3` |
+
+## Sorted Set
+| 命令 | 用途 | 示例 |
+|------|------|------|
+| ZADD key score member | 添加带分数 | `ZADD board 95 "p1"` |
+| ZRANGE key start stop | 按分数升序范围 | `ZRANGE board 0 9` |
+| ZREVRANGE key start stop | 按分数降序范围 | `ZREVRANGE board 0 9` |
+| ZREVRANK key member | 查排名 | `ZREVRANK board "p1"` |
+| ZSCORE key member | 查分数 | `ZSCORE board "p1"` |
+
+## Hash
+| 命令 | 用途 | 示例 |
+|------|------|------|
+| HSET key field val | 设置字段 | `HSET user:1 name "张三"` |
+| HGET key field | 获取字段 | `HGET user:1 name` |
+| HMGET key f1 f2 | 批量获取 | `HMGET user:1 name age` |
+| HGETALL key | 获取全部 | `HGETALL user:1` |
+| HINCRBY key field n | 字段递增 | `HINCRBY user:1 age 1` |

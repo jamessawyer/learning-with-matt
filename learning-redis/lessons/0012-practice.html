@@ -1,0 +1,766 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Redis 第 12 课：综合实战</title>
+  <link rel="stylesheet" href="../assets/styles.css">
+  <style>
+    .encoding-table { border-collapse: collapse; width: 100%; margin: 1em 0; }
+    .encoding-table th, .encoding-table td { border: 1px solid var(--border); padding: 8px 12px; text-align: left; }
+    .encoding-table th { background: var(--bg-code); font-weight: 600; }
+    .comparison-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1em; margin: 1em 0; }
+    .comparison-grid > div { background: #fff; border: 1px solid var(--border); border-radius: 8px; padding: 1em; }
+    .comparison-grid h4 { margin: 0 0 0.5em 0; }
+    .comparison-grid .label { font-weight: 600; color: var(--accent); }
+    .callout { background: var(--accent-light); border: 1px solid #f5c078; border-radius: 5px; padding: 14px 18px; margin: 1.5em 0; font-size: 0.95em; }
+    .callout strong { color: var(--accent); }
+    .insight { background: var(--accent2-light); border: 1px solid #b7d8f0; border-radius: 5px; padding: 14px 18px; margin: 1.5em 0; font-size: 0.95em; }
+    .insight strong { color: var(--accent2); }
+    .quiz-block { background: #fff; border: 2px solid var(--accent2); border-radius: 8px; padding: 20px 24px; margin: 2em 0; }
+    .quiz-block h4 { color: var(--accent2); margin-top: 0; }
+    .quiz-result { margin-top: 0.8em; padding: 10px 14px; border-radius: 4px; font-size: 0.92em; display: none; }
+    .quiz-result.show { display: block; }
+    .quiz-result.correct { background: #f6ffed; border: 1px solid #b7eb8f; color: #389e0d; }
+    .quiz-result.wrong { background: #fff2f0; border: 1px solid #ffccc7; color: #cf1322; }
+    .options { display: grid; gap: 10px; margin-top: 0.8em; }
+    .option-btn { border: 1px solid var(--border); border-radius: 5px; padding: 10px 14px; font-family: var(--font-sans); font-size: 0.95em; cursor: pointer; transition: all 0.2s; display: flex; align-items: flex-start; gap: 10px; background: var(--bg); text-align: left; }
+    .option-btn:hover { border-color: var(--accent2); background: var(--accent2-light); }
+    .option-btn.correct-btn { border-color: #52c41a; background: #f6ffed; }
+    .option-btn.wrong-btn { border-color: #ff4d4f; background: #fff2f0; }
+    .option-btn .type-label { font-family: var(--font-mono); font-weight: 600; font-size: 0.9em; color: var(--accent); min-width: 120px; flex-shrink: 0; }
+    .option-btn .explanation { font-size: 0.88em; color: var(--text-muted); line-height: 1.5; }
+    .case-card { background: #fff; border: 1px solid var(--border); border-radius: 8px; padding: 1em 1.5em; margin: 1.5em 0; box-shadow: var(--shadow); }
+    .case-card h3 { color: var(--accent); margin-top: 0.5em; }
+    .case-card .case-tag { display: inline-block; font-family: var(--font-sans); font-size: 0.8em; padding: 2px 8px; border-radius: 3px; background: var(--accent-light); color: var(--accent); font-weight: 600; margin-left: 8px; }
+    .flow-step { display: flex; align-items: center; gap: 10px; padding: 6px 0; font-size: 0.92em; }
+    .step-num { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 50%; background: var(--accent2); color: #fff; font-size: 0.8em; font-weight: 700; flex-shrink: 0; }
+    .knowledge-map { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.8em; margin: 1.5em 0; }
+    .knowledge-map .map-item { background: #fff; border: 1px solid var(--border); border-radius: 6px; padding: 10px 14px; font-size: 0.85em; }
+    .knowledge-map .map-item .map-num { font-family: var(--font-sans); font-weight: 700; color: var(--accent); font-size: 0.9em; }
+    .knowledge-map .map-item .map-title { font-weight: 600; display: block; margin-top: 2px; }
+    .knowledge-map .map-item .map-desc { color: var(--text-muted); font-size: 0.88em; display: block; margin-top: 2px; }
+    .checkpoint { background: var(--accent2-light); border: 1px solid #b7d8f0; border-radius: 5px; padding: 14px 18px; margin: 1.5em 0; }
+    .checkpoint strong { color: var(--accent2); }
+    .arch-layer { background: #fff; border: 1px solid var(--border); border-radius: 6px; padding: 12px 16px; margin: 0.8em 0; }
+    .arch-layer .layer-title { font-family: var(--font-sans); font-weight: 600; color: var(--accent); font-size: 0.95em; }
+    .arch-layer .layer-items { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+    .arch-layer .layer-item { font-family: var(--font-mono); font-size: 0.85em; padding: 2px 8px; background: var(--bg-code); border-radius: 3px; border: 1px solid var(--border); }
+  </style>
+</head>
+<body>
+  <h1>Redis 综合实战——电商系统全景架构</h1>
+  <p style="color: var(--text-muted); font-size: 0.95em;">从零到一，把前 11 课的知识串成一套完整的生产级架构</p>
+
+  <div class="lesson-meta">
+    <span>第 12 课 / 共 12 课</span>
+    <span>预计 40 分钟</span>
+    <span>收官课</span>
+  </div>
+
+  <!-- ====== 课程概览 ====== -->
+  <section>
+    <h2>1. 这课要做什么</h2>
+    <p>前 11 课你学了数据类型、持久化、复制、哨兵、集群、缓存策略——每一块都是独立的知识点。这课把它们<strong>拧成一股绳</strong>：以一个电商系统为蓝本，从 Session 管理到秒杀，完整展示 Redis 在真实业务中怎么用。</p>
+
+    <div class="insight">
+      <strong>这课不教新概念</strong>——所有知识点都来自前 11 课。重点是<strong>组合运用</strong>：一个业务场景往往同时用到 3~4 种数据类型 + 缓存策略 + 分布式锁 + 持久化配置。你会看到知识之间是怎么联动的。
+    </div>
+  </section>
+
+  <!-- ====== 知识全景图 ====== -->
+  <section>
+    <h2>2. 知识全景图：11 课知识怎么连</h2>
+    <p>先回顾一下整个学习路线，每个模块对应一课：</p>
+
+    <div class="knowledge-map">
+      <div class="map-item">
+        <span class="map-num">第 1 课</span>
+        <span class="map-title">数据类型选型</span>
+        <span class="map-desc">面对需求选对类型——后续每个案例的起点</span>
+      </div>
+      <div class="map-item">
+        <span class="map-num">第 2 课</span>
+        <span class="map-title">String 深入</span>
+        <span class="map-desc">Session、计数器、分布式锁的底层</span>
+      </div>
+      <div class="map-item">
+        <span class="map-num">第 3 课</span>
+        <span class="map-title">List 深入</span>
+        <span class="map-desc">时间线、消息队列、秒杀排队</span>
+      </div>
+      <div class="map-item">
+        <span class="map-num">第 4 课</span>
+        <span class="map-title">Set 深入</span>
+        <span class="map-desc">标签系统、共同好友、去重</span>
+      </div>
+      <div class="map-item">
+        <span class="map-num">第 5 课</span>
+        <span class="map-title">Hash 深入</span>
+        <span class="map-desc">商品详情、购物车、用户信息</span>
+      </div>
+      <div class="map-item">
+        <span class="map-num">第 6 课</span>
+        <span class="map-title">Sorted Set</span>
+        <span class="map-desc">排行榜、延迟队列、限流器</span>
+      </div>
+      <div class="map-item">
+        <span class="map-num">第 7 课</span>
+        <span class="map-title">持久化</span>
+        <span class="map-desc">RDB + AOF 混合持久化——数据不丢</span>
+      </div>
+      <div class="map-item">
+        <span class="map-num">第 8 课</span>
+        <span class="map-title">主从复制</span>
+        <span class="map-desc">读写分离——读扩展 + 数据冗余</span>
+      </div>
+      <div class="map-item">
+        <span class="map-num">第 9 课</span>
+        <span class="map-title">哨兵机制</span>
+        <span class="map-desc">自动故障转移——Master 挂了自动切</span>
+      </div>
+      <div class="map-item">
+        <span class="map-num">第 10 课</span>
+        <span class="map-title">集群</span>
+        <span class="map-desc">数据分片——突破单机内存和写入瓶颈</span>
+      </div>
+      <div class="map-item">
+        <span class="map-num">第 11 课</span>
+        <span class="map-title">缓存策略</span>
+        <span class="map-desc">穿透/击穿/雪崩防护 + 一致性方案</span>
+      </div>
+    </div>
+
+    <p>一句话总结这条线：<strong>数据类型是工具（第 1~6 课），持久化和复制是地基（第 7~8 课），哨兵和集群是骨架（第 9~10 课），缓存策略是防护层（第 11 课）</strong>。电商系统就是在这个骨架上构建的具体应用。</p>
+  </section>
+
+  <!-- ====== 案例 1: Session ====== -->
+  <section>
+    <h2>3. 案例 1：用户 Session 管理</h2>
+    <div class="case-card">
+      <h3>Session 管理 <span class="case-tag">String + TTL</span></h3>
+      <p><strong>场景</strong>：用户登录后生成 Session，多台应用服务器共享 Session（不能存本地内存）。</p>
+      <p><strong>为什么用 String</strong>：Session 是一个简单的 key-value 结构，key 是 session_id，value 是用户信息 JSON。String 最轻量，O(1) 读写。</p>
+<pre><code># 1. 用户登录成功，创建 Session
+# key = session:{session_id}，value = JSON，TTL = 30 分钟
+SET session:abc123 '{"uid":1001,"name":"lulu","role":"user"}' EX 1800
+# → OK
+
+# 2. 后续请求验证 Session（应用服务器任意一台都能读到）
+GET session:abc123
+# → '{"uid":1001,"name":"lulu","role":"user"}'
+
+# 3. 用户活跃时续期（滑动过期）
+EXPIRE session:abc123 1800
+# → (integer) 1
+
+# 4. 用户主动登出，立即删除
+DEL session:abc123
+# → (integer) 1
+
+# 5. 查看剩余存活时间
+TTL session:abc123
+# → (integer) -2（key 不存在，已过期或已删除）</code></pre>
+
+      <div class="callout">
+        <strong>生产注意</strong>：Session value 存 JSON 还是序列化对象？存 JSON——可读性好、跨语言兼容、debug 方便。不要存 Java 序列化对象（不可读、版本不兼容）。如果 Session 字段多且经常单独更新，改用 Hash（HSET session:abc123 uid 1001 name lulu role user）。
+      </div>
+    </div>
+  </section>
+
+  <!-- ====== 案例 2: 商品缓存 ====== -->
+  <section>
+    <h2>4. 案例 2：商品详情缓存</h2>
+    <div class="case-card">
+      <h3>商品缓存 <span class="case-tag">Hash + Cache Aside + 防穿透/击穿/雪崩</span></h3>
+      <p><strong>场景</strong>：商品详情页 QPS 5000+，每次查 DB 扛不住，需要缓存。</p>
+      <p><strong>为什么用 Hash 不用 String</strong>：商品有 name/price/stock/description 等字段，Hash 可以单独更新某个字段（HSET price 99.9），不用整体读-改-写。小 Hash 还能用 listpack 编码省内存（第 5 课）。</p>
+
+      <h3>读流程（Cache Aside）</h3>
+<pre><code># 1. 应用先查 Redis
+HGETALL product:1001
+# → 如果命中（返回完整商品信息），直接返回
+# → 如果 miss，继续查 DB
+
+# 2. 查 DB 得到商品信息后写回缓存
+HMSET product:1001 name "Redis实战" price 89.9 stock 100 desc "从入门到精通"
+EXPIRE product:1001 3600          # TTL 1 小时 + 随机偏移防雪崩
+# 随机偏移：EXPIRE product:1001 $((3600 + RANDOM % 600))
+# → 在 3600~4200 秒之间随机过期，避免大批同时失效</code></pre>
+
+      <h3>写流程（先更新 DB 再删缓存）</h3>
+<pre><code># 1. 应用更新 DB（价格 89.9 → 79.9）
+# DB: UPDATE products SET price=79.9 WHERE id=1001
+
+# 2. 删除缓存（不是更新缓存——第 11 课）
+DEL product:1001
+# → (integer) 1
+
+# 3. 下次读请求 miss → 查 DB → 写回新值
+HMSET product:1001 name "Redis实战" price 79.9 stock 100 desc "从入门到精通"
+EXPIRE product:1001 3600</code></pre>
+
+      <h3>三大问题防护</h3>
+      <table class="encoding-table">
+        <tr><th>问题</th><th>触发条件</th><th>防护方案</th></tr>
+        <tr><td>缓存穿透</td><td>查询不存在的商品 ID（攻击或爬虫）</td><td>参数校验（ID 必须 > 0）+ 缓存空值（SET product:9999 "" EX 60）+ 布隆过滤器</td></tr>
+        <tr><td>缓存击穿</td><td>爆款商品缓存过期瞬间</td><td>互斥锁（SETNX lock:product:1001 EX 10）或逻辑过期（value 内嵌过期时间戳）</td></tr>
+        <tr><td>缓存雪崩</td><td>大批商品 TTL 同时到期</td><td>TTL 加随机偏移（3600 + random(600)）+ Redis HA（哨兵/集群）+ 限流降级</td></tr>
+      </table>
+
+      <div class="insight">
+        <strong>选型决策</strong>：商品详情页是典型的"读多写少 + 容忍短暂不一致"场景 → Cache Aside + Hash + allkeys-lru 淘汰 + TTL 随机偏移。这就是第 11 课学的标准组合拳。
+      </div>
+    </div>
+  </section>
+
+  <!-- ====== 案例 3: 排行榜 ====== -->
+  <section>
+    <h2>5. 案例 3：排行榜系统</h2>
+    <div class="case-card">
+      <h3>排行榜 <span class="case-tag">Sorted Set</span></h3>
+      <p><strong>场景</strong>：商品销量排行榜、用户积分排行榜、实时热搜——需要排序 + 快速更新 + 范围查询。</p>
+      <p><strong>为什么用 Sorted Set</strong>：第 6 课讲过——skiplist + dict 组合，单元素查找 O(1)，范围查询 O(log N + M)，自动排序。没有第二个数据类型能同时做到这两点。</p>
+<pre><code># === 商品销量排行榜 ===
+
+# 1. 每卖出一件商品，销量 +1
+ZINCRBY rank:sales:202607 1 "product:1001"
+# → "15"（当前销量 15）
+
+# 2. 查询销量 Top 10（从高到低）
+ZREVRANGE rank:sales:202607 0 9 WITHSCORES
+# → 1) "product:1003"  "89"
+#   2) "product:1001"  "15"
+#   3) "product:1007"  "12"
+#   ...
+
+# 3. 查询某商品的排名
+ZREVRANK rank:sales:202607 "product:1001"
+# → (integer) 1（第 2 名，0-indexed）
+
+# 4. 查询某商品的销量
+ZSCORE rank:sales:202607 "product:1001"
+# → "15"
+
+# 5. 查询销量 50~100 之间的商品
+ZRANGEBYSCORE rank:sales:202607 50 100 WITHSCORES
+# → 返回销量在 50~100 之间的所有商品
+
+# 6. 清理销量 < 5 的商品（长尾清理）
+ZREMRANGEBYSCORE rank:sales:202607 0 4
+# → (integer) 3（删掉了 3 个销量不足 5 的商品）</code></pre>
+
+      <div class="callout">
+        <strong>分数相同怎么排</strong>：Sorted Set 中 score 相同时按 member 字典序排列。如果要让"同分先到先排"，把时间戳编码进 score——<code>score = 销量 * 1000000 + (MAX_TS - 当前时间戳)</code>，这样同分时先到的人 score 更大，排在前面。
+      </div>
+    </div>
+  </section>
+
+  <!-- ====== 案例 4: 时间线 ====== -->
+  <section>
+    <h2>6. 案例 4：社交时间线</h2>
+    <div class="case-card">
+      <h3>Timeline <span class="case-tag">List</span></h3>
+      <p><strong>场景</strong>：用户发布动态，粉丝的时间线展示最新 N 条。</p>
+      <p><strong>为什么用 List</strong>：第 3 课讲过——List 天然有序，LPUSH 从头插入 + LRANGE 分页，固定长度用 LTRIM 裁剪，比 Sorted Set 更轻量（不需要 score）。</p>
+<pre><code># === 推模式（写扩散）：发布时推到粉丝的时间线 ===
+
+# 1. 用户 1001 发布了一条动态 post:5001
+# 2. 遍历粉丝列表，把动态 ID 推到每个粉丝的时间线
+LPUSH timeline:2001 "post:5001"      # 粉丝 2001 的时间线
+LPUSH timeline:2002 "post:5001"      # 粉丝 2002 的时间线
+# 3. 限制时间线长度为 1000 条
+LTRIM timeline:2001 0 999
+LTRIM timeline:2002 0 999
+
+# 4. 粉丝查看时间线（分页，每页 20 条）
+LRANGE timeline:2001 0 19
+# → 1) "post:5001"  2) "post:5000"  3) "post:4998" ...
+# 第一页
+LRANGE timeline:2001 20 39
+# → 第二页
+
+# 5. 粉丝查看第 5 页
+LRANGE timeline:2001 80 99
+# → 如果返回空数组，说明没有更多了</code></pre>
+
+      <div class="insight">
+        <strong>推模式 vs 拉模式</strong>：推模式（写扩散）适合粉丝数少的场景（<1000），发布时写多次但读 O(1)；拉模式（读扩散）适合大 V（百万粉丝），发布时只写一份，读时聚合但读慢。生产中常混合用：普通用户推，大 V 拉。
+      </div>
+    </div>
+  </section>
+
+  <!-- ====== 案例 5: 购物车 ====== -->
+  <section>
+    <h2>7. 案例 5：购物车</h2>
+    <div class="case-card">
+      <h3>购物车 <span class="case-tag">Hash</span></h3>
+      <p><strong>场景</strong>：用户加购物车、修改数量、查看购物车、结算。每个用户的购物车是独立的，结构是 {商品ID: 数量}。</p>
+      <p><strong>为什么用 Hash</strong>：第 5 课讲过——购物车天然是 field-value 结构，HINCRBY 原子加减数量，HDEL 删除商品，HGETALL 查看全部。比 String JSON 方便得多（不用读-改-写）。</p>
+<pre><code># === 用户 1001 的购物车 ===
+
+# 1. 加购：商品 1001 × 2
+HSET cart:1001 1001 2
+# → (integer) 1（新增了 1 个 field）
+
+# 2. 再加购：商品 2003 × 1
+HSET cart:1001 2003 1
+# → (integer) 1
+
+# 3. 商品 1001 再加 3 个
+HINCRBY cart:1001 1001 3
+# → (integer) 5（2 + 3 = 5）
+
+# 4. 查看购物车全部商品
+HGETALL cart:1001
+# → 1) "1001"  "5"
+#   2) "2003"  "1"
+
+# 5. 商品 2003 减 1（数量归零则删除）
+HINCRBY cart:1001 2003 -1
+# → (integer) 0
+HDEL cart:1001 2003
+# → (integer) 1
+
+# 6. 查看购物车商品种类数
+HLEN cart:1001
+# → (integer) 1（只剩商品 1001）
+
+# 7. 购物车设置 30 天过期（不活跃自动清理）
+EXPIRE cart:1001 2592000
+# → (integer) 1</code></pre>
+
+      <div class="callout">
+        <strong>生产细节</strong>：购物车的 value 只存数量，商品详情（名称、价格、图片）不在购物车里——存一份在商品缓存（Hash: product:ID）中。结算是 HGETALL 购物车 → 批量 HGET 商品信息 → 计算总价。这样商品价格更新时不用同步更新所有用户的购物车。
+      </div>
+    </div>
+  </section>
+
+  <!-- ====== 案例 6: 限流器 ====== -->
+  <section>
+    <h2>8. 案例 6：API 限流器</h2>
+    <div class="case-card">
+      <h3>滑动窗口限流 <span class="case-tag">Sorted Set</span></h3>
+      <p><strong>场景</strong>：限制每个用户每分钟最多调用 API 100 次（滑动窗口）。</p>
+      <p><strong>为什么用 Sorted Set</strong>：第 6 课讲过——score 存时间戳，member 存唯一请求 ID。ZREMRANGEBYSCORE 清理窗口外数据，ZCARD 统计窗口内请求数。天然滑动窗口。</p>
+<pre><code># === 用户 1001 的 API 限流 ===
+# key = ratelimit:1001，score = 请求时间戳，member = 请求唯一ID
+
+# 1. 当前时间戳（毫秒）
+# 假设当前时间 = 1752192000000（2026-07-10 12:00:00）
+
+# 2. 清理 60 秒前的请求记录（窗口外）
+ZREMRANGEBYSCORE ratelimit:1001 0 1752191940000
+# → 删除所有 score < (当前时间 - 60000) 的记录
+# 1752191940000 = 1752192000000 - 60000（60 秒前）
+
+# 3. 检查当前窗口内请求数
+ZCARD ratelimit:1001
+# → (integer) 99（60 秒内已有 99 次请求）
+
+# 4. 如果 < 100，允许请求，记录本次请求
+ZADD ratelimit:1001 1752192000000 "req:uuid:550e8400"
+# → (integer) 1
+
+# 5. 设置 key 过期时间（60 秒后自动清理，防止内存泄漏）
+EXPIRE ratelimit:1001 60
+# → (integer) 1
+
+# === 伪代码逻辑 ===
+# current_ts = System.currentTimeMillis()
+# window_start = current_ts - 60000
+# ZREMRANGEBYSCORE key 0 window_start    # 清理旧记录
+# count = ZCARD key                       # 统计当前窗口
+# if count < 100:
+#     ZADD key current_ts unique_req_id   # 记录本次请求
+#     EXPIRE key 60                        # 设置过期
+#     return "允许"
+# else:
+#     return "限流"</code></pre>
+
+      <div class="insight">
+        <strong>为什么不用 String INCR + EXPIRE</strong>：INCR 方案是"固定窗口"——每分钟第一次请求 INCR 到 1 并设 TTL 60 秒。问题：59 秒时 100 次用完，1 秒后窗口重置又可以 100 次 → 实际 2 秒内 200 次。滑动窗口用 ZSet 不会有这个问题。
+      </div>
+    </div>
+  </section>
+
+  <!-- ====== 案例 7: 分布式锁 ====== -->
+  <section>
+    <h2>9. 案例 7：分布式锁</h2>
+    <div class="case-card">
+      <h3>分布式锁 <span class="case-tag">String + SET NX EX</span></h3>
+      <p><strong>场景</strong>：多台应用服务器同时操作同一资源（如扣库存、防重复提交），需要互斥。</p>
+      <p><strong>为什么用 String + SET NX EX</strong>：第 2 课讲过——SET NX EX 是一条原子命令，同时实现"不存在才设值"+"过期时间"，比 SETNX + EXPIRE 分两步安全。</p>
+<pre><code># === 加锁 ===
+# key = lock:order:1001，value = 唯一标识（防止别人解你的锁）
+# NX = 不存在才设值，EX 30 = 过期 30 秒
+SET lock:order:1001 "uuid:550e8400-e29b" NX EX 30
+# → "OK"（加锁成功）
+# → (nil)（锁已被其他人持有，加锁失败）
+
+# === 业务操作 ===
+# 查库存 → 扣减 → 创建订单（如果进程在这步崩溃，
+# 30 秒后锁自动过期，不会死锁）
+
+# === 解锁（Lua 脚本保证原子性）===
+# 必须先检查 value 是否匹配（防止解了别人的锁），再删除
+# 直接 DEL 会有问题：如果 A 持锁过期后 B 加锁，A 恢复后 DEL 会删掉 B 的锁
+
+# Lua 脚本：
+# if redis.call("GET", KEYS[1]) == ARGV[1] then
+#     return redis.call("DEL", KEYS[1])
+# else
+#     return 0
+# end
+
+# 在 redis-cli 中执行：
+EVAL "if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) else return 0 end" 1 lock:order:1001 "uuid:550e8400-e29b"
+# → (integer) 1（解锁成功，value 匹配）
+# → (integer) 0（解锁失败，锁已被其他人持有或已过期）</code></pre>
+
+      <div class="warning">
+        <strong>单机锁的问题</strong>：如果 Redis 是单机，Master 加锁后还没同步到 Slave 就挂了，Slave 被提升为 Master，锁丢了 → 两个客户端同时持有锁。<strong>Redlock</strong>（Redis 作者提出）通过在 N 个独立 Redis 实例上同时加锁（多数成功才算成功）来解决。生产环境中：如果对锁的可靠性要求极高（如金融扣款），用 Zookeeper 或 etcd；如果是普通业务防重，单 Redis 锁够用。
+      </div>
+    </div>
+  </section>
+
+  <!-- ====== 案例 8: 秒杀 ====== -->
+  <section>
+    <h2>10. 案例 8：秒杀系统（综合运用）</h2>
+    <div class="case-card">
+      <h3>秒杀 <span class="case-tag">String + List + Sorted Set + Set + Lua</span></h3>
+      <p><strong>场景</strong>：100 件商品，10 万人抢购，3 秒卖完。核心挑战：防超卖 + 防重复下单 + 高并发不崩溃。</p>
+      <p><strong>这是综合课的压轴案例</strong>——一个场景同时用了 4 种数据类型 + 分布式锁 + 缓存策略。</p>
+
+      <h3>架构拆解</h3>
+      <div class="arch-layer">
+        <div class="layer-title">第 1 层：库存预扣减（String + Lua 原子操作）</div>
+        <div class="layer-items">
+          <span class="layer-item">String: stock:1001</span>
+          <span class="layer-item">Lua 脚本</span>
+        </div>
+      </div>
+<pre><code># 1. 活动开始前，把库存预热到 Redis
+SET stock:1001 100
+# → OK（100 件库存）
+
+# 2. 用户抢购时，原子扣减库存 + 防重复
+# 用 Lua 脚本保证"检查已抢 + 扣减库存"两步原子执行
+
+# Lua 脚本逻辑：
+# local stock = tonumber(redis.call('GET', KEYS[1]))
+# local already = redis.call('SISMEMBER', KEYS[2], ARGV[1])
+# if already == 1 then return -1 end          -- 已抢过
+# if stock <= 0 then return 0 end              -- 库存不足
+# redis.call('DECR', KEYS[1])                   -- 扣减库存
+# redis.call('SADD', KEYS[2], ARGV[1])          -- 记录已抢
+# return 1                                      -- 抢购成功
+
+# redis-cli 执行（KEYS[1]=stock:1001, KEYS[2]=seckill:1001:users, ARGV[1]=user:5001）
+EVAL "local s=tonumber(redis.call('GET',KEYS[1])) local a=redis.call('SISMEMBER',KEYS[2],ARGV[1]) if a==1 then return -1 end if s<=0 then return 0 end redis.call('DECR',KEYS[1]) redis.call('SADD',KEYS[2],ARGV[1]) return 1" 2 stock:1001 seckill:1001:users "user:5001"
+# → (integer) 1（抢购成功）
+# → (integer) 0（库存不足）
+# → (integer) -1（已抢过，防重复）</code></pre>
+
+      <div class="arch-layer">
+        <div class="layer-title">第 2 层：异步下单（List 消息队列）</div>
+        <div class="layer-items">
+          <span class="layer-item">List: seckill:1001:orders</span>
+        </div>
+      </div>
+<pre><code># 3. 抢购成功后，不直接创建订单（DB 扛不住），
+# 而是把订单信息推入 List 消息队列，异步处理
+LPUSH seckill:1001:orders "order:user:5001:ts:1752192000"
+# → (integer) 1
+
+# 4. 消费者从队列尾部取出订单（FIFO），慢慢创建
+BRPOP seckill:1001:orders 30
+# → 1) "seckill:1001:orders"  2) "order:user:5001:ts:1752192000"
+# 阻塞最多 30 秒等待新消息
+
+# 5. 消费者创建完订单后通知用户（通过 Pub/Sub 或 WebSocket）
+# PUBLISH seckill:1001:notify "user:5001:success"</code></pre>
+
+      <div class="arch-layer">
+        <div class="layer-title">第 3 层：限流防护（Sorted Set 滑动窗口）</div>
+        <div class="layer-items">
+          <span class="layer-item">ZSet: ratelimit:1001</span>
+        </div>
+      </div>
+<pre><code># 6. 在进入秒杀前先限流，挡住刷子
+# 每用户每秒最多 1 次请求（防止脚本刷）
+# 逻辑同案例 6，窗口改为 1 秒
+ZREMRANGEBYSCORE ratelimit:seckill:1001 0 1752191999000
+ZCARD ratelimit:seckill:1001
+# → 如果 >= 1，直接返回"操作太频繁"
+ZADD ratelimit:seckill:1001 1752192000000 "req:550e8400"
+EXPIRE ratelimit:seckill:1001 1</code></pre>
+
+      <div class="callout">
+        <strong>为什么这样设计</strong>：① Lua 脚本保证扣库存 + 防重复两步原子执行——不会超卖。② 异步下单用 List 而不是直接写 DB——DB 峰值从 10 万 QPS 降到消费者可承受的速度。③ 限流在入口拦——大部分无效请求根本到不了库存扣减这一步。④ 整个流程没有一处用到分布式锁——Lua 脚本本身就是原子的，比锁更高效。
+      </div>
+    </div>
+  </section>
+
+  <!-- ====== 生产部署清单 ====== -->
+  <section>
+    <h2>11. 生产部署清单</h2>
+    <p>把前 11 课的配置知识点汇总成一份可以直接用的生产配置清单。</p>
+
+    <h3>持久化配置（第 7 课）</h3>
+<pre><code># redis.conf 生产推荐配置
+
+# === 混合持久化（Redis 7 Multi-Part AOF）===
+appendonly yes                           # 开启 AOF
+appendfsync everysec                     # 每秒刷盘（性能与安全的平衡点）
+auto-aof-rewrite-percentage 100          # AOF 文件翻倍时触发重写
+auto-aof-rewrite-min-size 64mb           # AOF 最小重写阈值
+
+# === RDB 快照 ===
+save 3600 1                              # 1 小时内有 1 个 key 变化
+save 300 100                             # 5 分钟内有 100 个 key 变化
+save 60 10000                            # 1 分钟内有 10000 个 key 变化
+
+# === 内存优化 ===
+maxmemory 4gb                            # 生产必须设上限（服务器内存的 60~70%）
+maxmemory-policy allkeys-lru             # 缓存场景首选 LRU 淘汰</code></pre>
+
+    <h3>主从 + 哨兵配置（第 8~9 课）</h3>
+<pre><code># === Slave 节点 ===
+replicaof 192.168.1.10 6379              # 指向 Master
+replica-read-only yes                    # 从节点只读
+repl-backlog-size 256mb                  # 复制积压缓冲区（生产建议 64~512MB）
+
+# === Sentinel（sentinel.conf）===
+sentinel monitor mymaster 192.168.1.10 6379 2    # quorum=2（3 哨兵时）
+sentinel down-after-milliseconds mymaster 30000  # 30 秒无响应判定下线
+sentinel failover-timeout mymaster 180000        # 故障转移超时 3 分钟
+sentinel parallel-syncs mymaster 1               # 每次只让 1 个从节点同步新主</code></pre>
+
+    <h3>集群配置（第 10 课）</h3>
+<pre><code># === Cluster 节点 ===
+cluster-enabled yes                      # 开启集群模式
+cluster-config-file nodes.conf           # 集群配置文件（自动生成）
+cluster-node-timeout 15000               # 节点超时 15 秒
+cluster-require-full-coverage yes        # 全部槽覆盖才提供服务（生产推荐 yes）
+
+# === Docker/NAT 环境 ===
+cluster-announce-ip 192.168.1.10         # 声明外部可达 IP
+cluster-announce-port 6379               # 声明外部端口
+cluster-announce-bus-port 16379          # 声明集群总线端口</code></pre>
+
+    <h3>缓存策略配置（第 11 课）</h3>
+<table class="encoding-table">
+  <tr><th>配置项</th><th>推荐值</th><th>理由</th></tr>
+  <tr><td>maxmemory-policy</td><td>allkeys-lru</td><td>缓存场景：热点数据保留，冷数据淘汰</td></tr>
+  <tr><td>TTL 策略</td><td>基础 TTL + 随机偏移</td><td>防雪崩：TTL = base + random(jitter)</td></tr>
+  <tr><td>布隆过滤器</td><td>RedisBloom 模块</td><td>防穿透：对不存在 ID 的查询提前拦截</td></tr>
+  <tr><td>互斥锁 TTL</td><td>10~30 秒</td><td>防击穿：锁持有时间略大于 DB 查询时间</td></tr>
+  <tr><td>一致性方案</td><td>先更新 DB 再删缓存 + 延迟双删</td><td>窗口短，并发安全</td></tr>
+</table>
+  </section>
+
+  <!-- ====== 知识校验 ====== -->
+  <section>
+    <h2>12. 知识校验（综合测验）</h2>
+
+    <div class="quiz-block" data-answer="Hash + Cache Aside + allkeys-lru">
+      <h4>题目 1：商品缓存选型</h4>
+      <p class="quiz-question">电商商品详情页，QPS 5000，商品有 name/price/stock/description 等字段，价格频繁更新。应该选哪种数据类型 + 缓存模式 + 淘汰策略的组合？</p>
+      <div class="options">
+        <button class="option-btn" onclick="checkQuiz(this)">
+          <span class="type-label">Hash + Cache Aside + allkeys-lru</span>
+          <div class="explanation">Hash 支持单字段更新（HSET price），Cache Aside 适合读多写少，allkeys-lru 保证热点商品不被淘汰</div>
+        </button>
+        <button class="option-btn" onclick="checkQuiz(this)">
+          <span class="type-label">String + Cache Aside + volatile-lru</span>
+          <div class="explanation">String 存 JSON 需要读-改-写整体更新价格，volatile-lru 只淘汰有 TTL 的 key，无 TTL 的商品 key 不会被淘汰</div>
+        </button>
+        <button class="option-btn" onclick="checkQuiz(this)">
+          <span class="type-label">Hash + Write Through + noeviction</span>
+          <div class="explanation">Write Through 每次写都同步更新缓存和 DB，延迟高不适合商品场景；noeviction 内存满直接报错，不适合缓存</div>
+        </button>
+      </div>
+      <div class="quiz-result" id="result1"></div>
+    </div>
+
+    <div class="quiz-block" data-answer="Lua 脚本保证扣减+防重复原子执行">
+      <h4>题目 2：秒杀防超卖</h4>
+      <p class="quiz-question">秒杀场景中，100 件库存 10 万人抢。为什么用 Lua 脚本而不是"DECR 库存 + SADD 已抢集合"两条命令？</p>
+      <div class="options">
+        <button class="option-btn" onclick="checkQuiz(this)">
+          <span class="type-label">Lua 脚本保证扣减+防重复原子执行</span>
+          <div class="explanation">两条独立命令之间存在时间窗口：A 执行 DECR 成功但还没 SADD，B 也通过了 DECR 检查 → 超卖。Lua 脚本在 Redis 中原子执行，中间不会被其他命令插入</div>
+        </button>
+        <button class="option-btn" onclick="checkQuiz(this)">
+          <span class="type-label">Lua 脚本执行速度更快</span>
+          <div class="explanation">Lua 脚本的主要优势是原子性，不是速度。实际上 Lua 脚本在 Redis 单线程中执行，速度和两条命令差不多</div>
+        </button>
+        <button class="option-btn" onclick="checkQuiz(this)">
+          <span class="type-label">两条命令需要分布式锁保护</span>
+          <div class="explanation">分布式锁可以解决，但代价更大（加锁-执行-解锁三步网络往返）。Lua 脚本一步到位，更高效</div>
+        </button>
+      </div>
+      <div class="quiz-result" id="result2"></div>
+    </div>
+
+    <div class="quiz-block" data-answer="先更新 DB 再删缓存">
+      <h4>题目 3：一致性操作顺序</h4>
+      <p class="quiz-question">商品价格从 89.9 改为 79.9，Cache Aside 模式下应该怎么操作？</p>
+      <div class="options">
+        <button class="option-btn" onclick="checkQuiz(this)">
+          <span class="type-label">先更新 DB 再删缓存</span>
+          <div class="explanation">先更新 DB → 删缓存 → 下次读 miss 查 DB 写回新值。不一致窗口极短，且不会出现"删缓存后并发读把旧值写回"的问题</div>
+        </button>
+        <button class="option-btn" onclick="checkQuiz(this)">
+          <span class="type-label">先删缓存再更新 DB</span>
+          <div class="explanation">删缓存后窗口期内并发读请求会从 DB 读到旧值（89.9）并写回缓存 → 不一致持续到缓存自然过期</div>
+        </button>
+        <button class="option-btn" onclick="checkQuiz(this)">
+          <span class="type-label">同时更新缓存和 DB</span>
+          <div class="explanation">双写在并发场景下可能导致缓存旧值覆盖新值，且两个操作不可能真正"同时"完成</div>
+        </button>
+      </div>
+      <div class="quiz-result" id="result3"></div>
+    </div>
+
+    <div class="quiz-block" data-answer="哨兵自动故障转移 + 主从读写分离">
+      <h4>题目 4：高可用架构选型</h4>
+      <p class="quiz-question">电商系统每天 10 万 QPS，数据量 8GB（单机可容纳），要求 Master 挂了能在 1 分钟内自动恢复。应该选什么架构？</p>
+      <div class="options">
+        <button class="option-btn" onclick="checkQuiz(this)">
+          <span class="type-label">哨兵自动故障转移 + 主从读写分离</span>
+          <div class="explanation">8GB 单机可容纳 → 不需要集群分片。10 万 QPS → 主从读写分离分担读压力。Master 挂了 → 哨兵 30 秒检测 + 自动选主，1 分钟内恢复</div>
+        </button>
+        <button class="option-btn" onclick="checkQuiz(this)">
+          <span class="type-label">Cluster 集群 3 主 3 从</span>
+          <div class="explanation">数据量 8GB 单机就能放，不需要分片。集群的故障转移也是自动的，但引入了跨槽限制（事务/mget），运维复杂度更高</div>
+        </button>
+        <button class="option-btn" onclick="checkQuiz(this)">
+          <span class="type-label">单机 + RDB 持久化</span>
+          <div class="explanation">单机没有高可用——Master 挂了需要人工重启恢复，不满足"1 分钟自动恢复"的要求</div>
+        </button>
+      </div>
+      <div class="quiz-result" id="result4"></div>
+    </div>
+
+    <div class="quiz-block" data-answer="String + List + Sorted Set + Set">
+      <h4>题目 5：秒杀系统数据类型识别</h4>
+      <p class="quiz-question">秒杀系统的核心流程用到了以下哪些 Redis 数据类型？（选择全部用到的组合）</p>
+      <div class="options">
+        <button class="option-btn" onclick="checkQuiz(this)">
+          <span class="type-label">String + List + Sorted Set + Set</span>
+          <div class="explanation">String 存库存（SET/DECR）、List 异步下单队列（LPUSH/BRPOP）、Sorted Set 限流（滑动窗口）、Set 防重复抢购（SISMEMBER/SADD）。四种类型缺一不可</div>
+        </button>
+        <button class="option-btn" onclick="checkQuiz(this)">
+          <span class="type-label">Hash + List + Set</span>
+          <div class="explanation">Hash 在秒杀核心流程中不是必需的——库存用 String DECR 就够，不需要 field-value 结构；且缺少 Sorted Set 无法做限流</div>
+        </button>
+        <button class="option-btn" onclick="checkQuiz(this)">
+          <span class="type-label">String + Sorted Set + Set</span>
+          <div class="explanation">缺少 List 消息队列——没有异步下单，所有请求直接打 DB 会导致 DB 瞬间崩溃</div>
+        </button>
+      </div>
+      <div class="quiz-result" id="result5"></div>
+    </div>
+  </section>
+
+  <!-- ====== 全课程知识速记表 ====== -->
+  <section>
+    <h2>13. 全课程知识速记表</h2>
+    <table class="encoding-table">
+      <tr><th>课号</th><th>主题</th><th>核心要点</th></tr>
+      <tr><td>第 1 课</td><td>数据类型选型</td><td>String（缓存/计数器/锁）、List（队列/时间线）、Set（去重/运算）、Hash（对象存储）、ZSet（排行榜/限流）</td></tr>
+      <tr><td>第 2 课</td><td>String 深入</td><td>三种编码（int/embstr/raw，阈值 44 字节）、SET NX EX 原子操作、编码升级不可逆</td></tr>
+      <tr><td>第 3 课</td><td>List 深入</td><td>三代演进（linkedlist→quicklist→listpack）、连锁更新问题、BRPOP 阻塞队列</td></tr>
+      <tr><td>第 4 课</td><td>Set 深入</td><td>Redis 7 三级编码（intset→listpack→hashtable）、集合运算优化、SPOP 随机抽取</td></tr>
+      <tr><td>第 5 课</td><td>Hash 深入</td><td>listpack/hashtable 编码、渐进式 rehash、Hash vs String JSON（省内存 + 单字段原子操作）</td></tr>
+      <tr><td>第 6 课</td><td>Sorted Set</td><td>skiplist + dict 组合（2 倍内存换两种查询最优）、跳表 vs 红黑树、排行榜/延迟队列/限流</td></tr>
+      <tr><td>第 7 课</td><td>持久化</td><td>RDB（快恢复、丢数据多）+ AOF（丢数据少、恢复慢）、混合持久化（Redis 7 MP-AOF）、everysec 生产首选</td></tr>
+      <tr><td>第 8 课</td><td>主从复制</td><td>全量同步（PSYNC ? -1）+ 部分重同步（replid+offset+backlog）、读写分离、复制风暴与树形复制</td></tr>
+      <tr><td>第 9 课</td><td>哨兵机制</td><td>SDOWN→ODOWN（quorum 共识）→Raft 选主→故障转移。≥3 哨兵，quorum=哨兵数/2+1</td></tr>
+      <tr><td>第 10 课</td><td>集群</td><td>16384 哈希槽（CRC16 % 16384）、MOVED（永久）vs ASK（临时）重定向、Gossip 协议、reshard 扩缩容</td></tr>
+      <tr><td>第 11 课</td><td>缓存策略</td><td>Cache Aside + allkeys-lru + TTL 随机偏移。穿透→布隆过滤器、击穿→互斥锁、雪崩→随机 TTL + HA</td></tr>
+      <tr><td>第 12 课</td><td>综合实战</td><td>8 个实战案例串联全部知识点，生产配置清单，Lua 原子操作秒杀</td></tr>
+    </table>
+  </section>
+
+  <!-- ====== 学习路线回顾 ====== -->
+  <section>
+    <h2>14. 学习路线回顾与后续方向</h2>
+
+    <p>恭喜你完成了 Redis 系统学习课程的全部 12 课。回顾一下走过的路：</p>
+
+    <div class="checkpoint">
+      <strong>高性能主线（第 1~7 课）</strong>：从数据类型选型到每种类型的底层编码，从持久化的 RDB/AOF 到混合持久化。你知道了 Redis 不只是 SET/GET，每种数据类型都有智能编码选择和性能权衡。
+    </div>
+
+    <div class="checkpoint">
+      <strong>高可靠主线（第 8~9 课）</strong>：主从复制解决了读扩展和数据冗余，哨兵机制解决了 Master 单点故障。你理解了全量同步/部分重同步的区别、Raft 选举的原理、为什么需要 ≥3 个哨兵。
+    </div>
+
+    <div class="checkpoint">
+      <strong>高可扩展主线（第 10 课）</strong>：集群通过哈希槽分片突破了单机瓶颈。你理解了 16384 个槽的设计原因、MOVED vs ASK 的区别、Gossip 协议的通信机制。
+    </div>
+
+    <div class="checkpoint">
+      <strong>实战主线（第 11~12 课）</strong>：缓存策略解决了穿透/击穿/雪崩三大问题，综合实战把所有知识串联成一套完整的电商系统架构。
+    </div>
+
+    <h3>后续学习方向</h3>
+    <table class="encoding-table">
+      <tr><th>方向</th><th>内容</th><th>推荐资源</th></tr>
+      <tr><td>Redis 源码</td><td>阅读 C 源码，理解 t_string.c、t_list.c 等实现</td><td>《Redis 设计与实现》黄健宏</td></tr>
+      <tr><td>性能调优</td><td>慢查询分析、内存碎片、bigkey 检测、pipeline</td><td>redis-cli --bigkeys / --latency / SLOWLOG</td></tr>
+      <tr><td>Redis 模块</td><td>RedisBloom（布隆过滤器）、RediSearch（全文搜索）、RedisJSON</td><td>Redis 官方模块文档</td></tr>
+      <tr><td>Redis Streams</td><td>5.0+ 引入的消息流类型，比 List 更适合消息队列</td><td>Redis 官方文档 Streams</td></tr>
+      <tr><td>云原生 Redis</td><td>Redis Cloud、AWS ElastiCache、阿里云 Tair</td><td>各云厂商文档</td></tr>
+      <tr><td>Redis 8 新特性</td><td>多线程 I/O 增强、Vector Sets（向量搜索）、JSON 原生支持</td><td>Redis 官方博客</td></tr>
+    </table>
+
+    <div class="insight">
+      <strong>最重要的建议</strong>：理论学完了，下一步是<strong>在真实项目中使用</strong>。挑一个你工作中的场景（缓存、排行榜、限流、消息队列），用今天学的方案实现一遍。遇到问题回来查速记表——这才是把知识变成能力的过程。
+    </div>
+  </section>
+
+  <div class="ask-reminder">
+    全部 12 课学习完成！有任何综合问题随时问。
+  </div>
+
+  <div class="nav">
+    <a href="0011-cache-strategy.html">← 第 11 课：缓存策略</a>
+    <a href="../MISSION.md">课程总览 →</a>
+  </div>
+
+  <script>
+    function checkQuiz(btn) {
+      const block = btn.closest('.quiz-block');
+      const answer = block.dataset.answer;
+      const label = btn.querySelector('.type-label').textContent.trim();
+      const resultDiv = block.querySelector('.quiz-result');
+      const allBtns = block.querySelectorAll('.option-btn');
+
+      // Reset all buttons
+      allBtns.forEach(b => {
+        b.classList.remove('correct-btn', 'wrong-btn');
+        b.disabled = false;
+      });
+
+      if (label === answer) {
+        btn.classList.add('correct-btn');
+        resultDiv.className = 'quiz-result show correct';
+        resultDiv.textContent = '✅ 正确！' + btn.querySelector('.explanation').textContent;
+        // Disable other buttons on correct answer
+        allBtns.forEach(b => { if (b !== btn) b.disabled = true; });
+      } else {
+        btn.classList.add('wrong-btn');
+        resultDiv.className = 'quiz-result show wrong';
+        // Find the correct button's explanation
+        const correctBtn = Array.from(allBtns).find(b => b.querySelector('.type-label').textContent.trim() === answer);
+        const correctExp = correctBtn ? correctBtn.querySelector('.explanation').textContent : '';
+        resultDiv.textContent = '❌ 错误。正确答案是: ' + answer + '。' + correctExp;
+      }
+    }
+  </script>
+</body>
+</html>

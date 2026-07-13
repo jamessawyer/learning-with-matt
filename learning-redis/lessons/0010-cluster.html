@@ -1,0 +1,692 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Redis 第 10 课：集群与数据分片</title>
+  <link rel="stylesheet" href="../assets/styles.css">
+  <style>
+    .encoding-table { border-collapse: collapse; width: 100%; margin: 1em 0; }
+    .encoding-table th, .encoding-table td { border: 1px solid var(--border); padding: 8px 12px; text-align: left; }
+    .encoding-table th { background: var(--bg-code); font-weight: 600; }
+    .comparison-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 1em; margin: 1em 0; }
+    .comparison-grid > div { background: #fff; border: 1px solid var(--border); border-radius: 8px; padding: 1em; }
+    .comparison-grid h4 { margin: 0 0 0.5em 0; }
+    .comparison-grid .label { font-weight: 600; color: var(--accent); }
+    .flow-step { background: #fff; border: 1px solid var(--border); border-radius: 8px; padding: 12px 16px; margin: 0.8em 0; position: relative; }
+    .flow-step .step-num { font-family: var(--font-sans); font-weight: 700; color: var(--accent); font-size: 0.9em; }
+    .callout { background: var(--accent-light); border: 1px solid #f5c078; border-radius: 5px; padding: 14px 18px; margin: 1.5em 0; font-size: 0.95em; }
+    .callout strong { color: var(--accent); }
+    .quiz-block { background: #fff; border: 2px solid var(--accent2); border-radius: 8px; padding: 20px 24px; margin: 1.5em 0; }
+    .quiz-block h4 { color: var(--accent2); margin: 0 0 0.5em 0; }
+    .quiz-question { font-weight: 500; line-height: 1.6; margin-bottom: 0.8em; }
+    .options { display: grid; gap: 10px; margin-top: 0.8em; }
+    .option-btn { border: 1px solid var(--border); border-radius: 5px; padding: 10px 14px; font-family: var(--font-sans); font-size: 0.95em; cursor: pointer; transition: all 0.2s; background: var(--bg); }
+    .option-btn:hover { border-color: var(--accent2); background: var(--accent2-light); }
+    .option-btn.correct { border-color: #52c41a; background: #f6ffed; }
+    .option-btn.wrong { border-color: #ff4d4f; background: #fff2f0; }
+    .option-btn .type-label { font-family: var(--font-mono); font-weight: 600; font-size: 0.9em; color: var(--accent); }
+    .option-btn .explanation { font-size: 0.85em; color: var(--text-muted); margin-top: 4px; display: none; }
+    .option-btn.correct .explanation, .option-btn.wrong .explanation { display: block; }
+    .quiz-result { margin-top: 1em; padding: 10px 14px; border-radius: 4px; font-size: 0.92em; display: none; }
+    .quiz-result.show { display: block; }
+    .quiz-result.correct-result { background: #f6ffed; border: 1px solid #b7eb8f; color: #389e0d; }
+    .quiz-result.wrong-result { background: #fff2f0; border: 1px solid #ffccc7; color: #cf1322; }
+    .bar-row { display: flex; align-items: center; gap: 10px; margin: 0.5em 0; }
+    .bar-label { font-family: var(--font-sans); font-weight: 600; min-width: 80px; font-size: 0.85em; }
+    .bar-track { flex: 1; background: var(--bg-code); height: 24px; border-radius: 4px; border: 1px solid var(--border); }
+    .bar-fill { height: 100%; border-radius: 3px; transition: width 0.6s; }
+    .bar-fill.slot { background: var(--accent); }
+    .bar-fill.node { background: var(--accent2); }
+    .bar-value { font-family: var(--font-mono); font-size: 0.85em; min-width: 80px; text-align: right; }
+    .memory-bar { background: #fff; border: 1px solid var(--border); border-radius: 8px; padding: 16px 20px; margin: 1.5em 0; }
+    .breadcrumb { font-family: var(--font-sans); font-size: 0.85em; color: var(--text-light); margin-bottom: 1.5em; }
+    .breadcrumb a { color: var(--accent2); }
+  </style>
+</head>
+<body>
+
+  <div class="breadcrumb">
+    <a href="0001-data-type-selection.html">第 1 课</a> →
+    <a href="0002-string-deep-dive.html">第 2 课</a> →
+    <a href="0003-list-deep-dive.html">第 3 课</a> →
+    <a href="0004-set-deep-dive.html">第 4 课</a> →
+    <a href="0005-hash-deep-dive.html">第 5 课</a> →
+    <a href="0006-sorted-set-deep-dive.html">第 6 课</a> →
+    <a href="0007-persistence.html">第 7 课</a> →
+    <a href="0008-replication.html">第 8 课</a> →
+    <a href="0009-sentinel.html">第 9 课</a> →
+    **第 10 课**
+  </div>
+
+  <h1>第 10 课：集群与数据分片</h1>
+  <p class="subtitle" style="font-family: var(--font-sans); font-size: 0.95em; color: var(--text-muted); margin-bottom: 2em;">从"单机扛不住"到理解哈希槽分片、Gossip 通信、MOVED/ASK 重定向、故障转移与数据倾斜的完整架构</p>
+
+  <div class="lesson-meta">
+    <span>🧩 高可扩展主线</span>
+    <span>⏱ 约 25 分钟</span>
+    <span>🔑 哈希槽 · Gossip · MOVED · ASK · 故障转移</span>
+  </div>
+
+  <!-- ====== 第一部分：为什么需要集群 ====== -->
+  <section>
+    <h2>1. 为什么需要集群</h2>
+    <p>前 9 课我们学了数据类型、持久化、主从复制、哨兵——这些解决了<strong>高性能</strong>和<strong>高可靠</strong>。但还有一个问题没解决：</p>
+
+    <div class="comparison-grid" style="grid-template-columns: 1fr 1fr;">
+      <div>
+        <h4>单机瓶颈</h4>
+        <p><span class="label">内存：</span>单机最多几百 GB，数据量上 TB 怎么办？</p>
+        <p><span class="label">写入：</span>单线程 QPS 约 10 万，百万并发扛不住</p>
+        <p><span class="label">网络：</span>单机网卡带宽有限</p>
+        <p><span class="label">单点：</span>主从+哨兵解决了故障转移，但写入能力仍受限于单个 Master</p>
+      </div>
+      <div>
+        <h4>集群解决什么</h4>
+        <p><span class="label">横向扩展：</span>N 个 Master = N × 内存容量、N × 写入 QPS</p>
+        <p><span class="label">自动分片：</span>数据自动分散到多个节点，客户端路由到正确节点</p>
+        <p><span class="label">自带 HA：</span>不需要哨兵，集群内置故障转移</p>
+        <p><span class="label">去中心化：</span>无代理层，客户端直连数据节点</p>
+      </div>
+    </div>
+
+    <div class="callout">
+      <strong>关键区别</strong>：主从复制 + 嗨兵解决的是"读扩展 + 高可用"，但<strong>写扩展和存储容量</strong>仍然受限于单个 Master。Redis Cluster 解决的是<strong>写扩展 + 存储扩展 + 高可用</strong>三件事。
+    </div>
+  </section>
+
+  <!-- ====== 第二部分：分片演进 ====== -->
+  <section>
+    <h2>2. 分片思路演进：从取模到哈希槽</h2>
+    <p>分布式存储最核心的问题：数据怎么分到多个节点？Redis Cluster 选了<strong>哈希槽</strong>方案。先理解为什么：</p>
+
+    <table class="encoding-table">
+      <tr><th>方案</th><th>原理</th><th>增减节点时</th><th>数据倾斜</th><th>Redis 选择</th></tr>
+      <tr>
+        <td><strong>取模分片</strong></td>
+        <td><code>hash(key) % N</code>，N 是节点数</td>
+        <td>❌ N 变化 → 几乎所有 key 归属全变，需全量迁移</td>
+        <td>均匀（前提是 hash 函数好）</td>
+        <td>否</td>
+      </tr>
+      <tr>
+        <td><strong>一致性哈希</strong></td>
+        <td>key 和节点映射到哈希环，顺时针找节点</td>
+        <td>✅ 只影响相邻节点，迁移量小</td>
+        <td>⚠️ 可能不均，需虚拟节点缓解</td>
+        <td>否</td>
+      </tr>
+      <tr>
+        <td><strong>哈希槽</strong></td>
+        <td>key → 槽（固定）→ 节点（可变），中间加缓冲层</td>
+        <td>✅ 只移动槽（连带数据），key→槽映射永不变</td>
+        <td>✅ 槽粒度细，分布均匀</td>
+        <td><strong>✅ Redis 选择</strong></td>
+      </tr>
+    </table>
+
+    <div class="callout">
+      <strong>哈希槽的核心设计</strong>：key → 槽的映射是<strong>永久的</strong>（CRC16 % 16384 不变），只有槽 → 节点的映射会变。增减节点只移动槽，不重新计算 key 的槽号。这就是为什么 Redis 没选一致性哈希——中间层（槽）让扩缩容更可控。
+    </div>
+  </section>
+
+  <!-- ====== 第三部分：16384 哈希槽 ====== -->
+  <section>
+    <h2>3. 16384 个哈希槽</h2>
+
+    <h3>3.1 槽号计算</h3>
+<pre><code>slot = CRC16(key) % 16384
+
+# 示例
+CRC16("user:1001") % 16384 → 槽 5798
+CRC16("order:2026") % 16384 → 槽 924
+CRC16("{usergroup}:1001") % 16384 → 只算 "usergroup" 部分
+</code></pre>
+
+    <h3>3.2 为什么是 16384（2^14）而不是 65536？</h3>
+    <p>这是 Redis 作者 antirez 的设计取舍，两个核心原因：</p>
+
+    <div class="comparison-grid" style="grid-template-columns: 1fr 1fr;">
+      <div>
+        <h4>心跳包大小</h4>
+        <p>Gossip 协议每个节点需携带<strong>槽位位图</strong>（bitmap），告诉别人"我负责哪些槽"。</p>
+        <p><span class="label">16384 位：</span>2KB 心跳包</p>
+        <p><span class="label">65536 位：</span>8KB 心跳包（4 倍带宽）</p>
+        <p>节点间每秒 PING 互探，心跳包太大 → 网络开销爆炸</p>
+      </div>
+      <div>
+        <h4>节点规模匹配</h4>
+        <p>Redis Cluster 设计上<strong>主节点不超过 1000</strong>。</p>
+        <p><span class="label">16384 / 1000：</span>每节点约 16 个槽，粒度够细</p>
+        <p><span class="label">1024 / 1000：</span>每节点约 1 个槽，粒度太粗，不利于负载均衡</p>
+        <p>16384 在心跳包大小和槽位精度之间取得最佳平衡</p>
+      </div>
+    </div>
+
+    <div class="memory-bar">
+      <h4>3 主节点默认槽分配</h4>
+      <div class="bar-row">
+        <span class="bar-label">Node A</span>
+        <div class="bar-track">
+          <div class="bar-fill slot" style="width: 33.3%"></div>
+        </div>
+        <span class="bar-value">0 ~ 5460（5461 个）</span>
+      </div>
+      <div class="bar-row">
+        <span class="bar-label">Node B</span>
+        <div class="bar-track">
+          <div class="bar-fill node" style="width: 33.3%"></div>
+        </div>
+        <span class="bar-value">5461 ~ 10922（5462 个）</span>
+      </div>
+      <div class="bar-row">
+        <span class="bar-label">Node C</span>
+        <div class="bar-track">
+          <div class="bar-fill slot" style="width: 33.4%"></div>
+        </div>
+        <span class="bar-value">10923 ~ 16383（5461 个）</span>
+      </div>
+      <p style="font-size: 0.85em; color: #888;">总计 16384 槽均匀分配给 3 个 Master。扩容时从各节点抽一部分槽给新节点。</p>
+    </div>
+
+    <h3>3.3 Hash Tag（哈希标签）</h3>
+    <p>Cluster 限制：涉及多个 key 的操作（MGET、MSET、事务、Lua），所有 key 必须<strong>落在同一槽</strong>。否则报 <code>CROSSSLOT</code> 错误。</p>
+    <p>Hash Tag <code>{...}</code> 是 Redis 给的"后门"：只对花括号内的部分计算槽号。</p>
+<pre><code># ❌ 不同槽，MGET 报 CROSSSLOT 错误
+MGET user:1001:name user:1002:name
+# user:1001 → 槽 5798（Node A）
+# user:1002 → 槽 924（Node B）
+# 两个 key 在不同节点，无法原子读取
+
+# ✅ 使用 Hash Tag 强制同槽
+MGET {user1001}:name {user1001}:age {user1001}:city
+# 只对 "user1001" 计算 CRC16 → 同一槽号 → 同一节点 → ✅
+
+# ⚠️ 滥用 Hash Tag 的反面
+# 所有 key 都用 {user} → 全挤到同一个槽 → 数据倾斜
+{user}:1001:name   # CRC16("user") → 槽 X
+{user}:1002:name   # CRC16("user") → 槽 X（同一个！）
+# 百万用户挤一个槽，Node A 被打爆
+
+# ✅ 正确做法：带上分散维度
+{user:1001}:name   # CRC16("user:1001") → 槽 5798
+{user:1002}:name   # CRC16("user:1002") → 槽 924
+</code></pre>
+
+    <div class="callout">
+      <strong>Hash Tag 原则</strong>：只对<strong>确实需要一起操作的 key</strong> 使用。把相关 key 拴到同一槽，不相关的 key 让它们自然分散。滥用 Hash Tag 是数据倾斜的头号原因。
+    </div>
+  </section>
+
+  <!-- ====== 第四部分：请求路由 ====== -->
+  <section>
+    <h2>4. 请求路由：MOVED 与 ASK</h2>
+
+    <h3>4.1 一条命令的完整链路</h3>
+    <div class="flow-step"><span class="step-num">① 客户端计算槽号</span>：CRC16(key) % 16384 → 槽号</div>
+    <div class="flow-step"><span class="step-num">② 查本地映射表</span>：slot → node（客户端缓存 CLUSTER SLOTS 的结果）</div>
+    <div class="flow-step"><span class="step-num">③ 直连目标节点</span>：发送命令到对应 Master</div>
+    <div class="flow-step"><span class="step-num">④ 节点判断</span>：槽归我 → 查本地 dict 返回结果；不归我 → 返回重定向</div>
+
+    <div class="insight">
+      <strong>核心要点</strong>：Redis Cluster 不是"所有节点到处找 key"，而是<strong>按槽路由</strong>。key 不存在但槽归当前节点 → 直接返回 nil，不会去其他节点找。
+    </div>
+
+    <h3>4.2 MOVED：永久搬家</h3>
+<pre><code># 客户端向 Node A 发请求，但槽已归 Node B
+127.0.0.1:7001> SET user:1 Tom
+(error) MOVED 5798 127.0.0.1:7002
+# 含义：槽 5798 永久归属 7002，请更新通讯录
+</code></pre>
+    <p>智能客户端收到 MOVED 后<strong>更新本地槽映射表</strong>，后续直连正确节点，不再走弯路。</p>
+
+    <h3>4.3 ASK：临时问路</h3>
+    <p>发生在<strong>槽迁移过程中</strong>——部分数据已到新节点，但迁移还没完成。</p>
+<pre><code># 槽正在从 Node A 迁往 Node B，key 已在 B
+127.0.0.1:7001> GET user:1
+(error) ASK 5798 127.0.0.1:7002
+# 含义：这次临时去 B 问一下，但通讯录先别改
+</code></pre>
+
+    <table class="encoding-table">
+      <tr><th>维度</th><th>MOVED</th><th>ASK</th></tr>
+      <tr><td>含义</td><td>永久搬家，更新通讯录</td><td>临时去那边找，通讯录先别改</td></tr>
+      <tr><td>槽状态</td><td>已稳定归属新节点</td><td>正在迁移（MIGRATING/IMPORTING）</td></tr>
+      <tr><td>客户端动作</td><td>更新映射表，后续直连新节点</td><td>发 ASKING 后临时访问目标节点，不更新映射</td></tr>
+      <tr><td>发生时机</td><td>扩缩容完成后</td><td>扩缩容进行中</td></tr>
+    </table>
+
+    <div class="callout">
+      <strong>一句话总结</strong>：迁移中用 ASK（临时、不更新映射），迁移完成后用 MOVED（永久、更新映射）。这和搬家一样——搬着的时候临时去新地址取东西，搬完了就把新地址写进通讯录。
+    </div>
+  </section>
+
+  <!-- ====== 第五部分：Gossip 协议 ====== -->
+  <section>
+    <h2>5. Gossip 协议：节点间的耳语</h2>
+    <p>Redis Cluster 是<strong>去中心化</strong>的——没有 ZooKeeper、没有哨兵进程、没有代理层。节点间靠 Gossip 协议自己发现彼此、交换状态、达成共识。</p>
+
+    <h3>5.1 集群总线</h3>
+    <p>每个节点除了服务端口（如 6379），还监听一个<strong>集群总线端口 = 服务端口 + 10000</strong>（如 16379），专门收发 Gossip 消息。</p>
+    <div class="callout">
+      <strong>部署注意</strong>：跨机器部署时，服务端口和集群总线端口都要放通防火墙。只开放 6379 不开放 16379 → 集群无法通信！
+    </div>
+
+    <h3>5.2 消息类型</h3>
+    <table class="encoding-table">
+      <tr><th>消息</th><th>作用</th></tr>
+      <tr><td><code>MEET</code></td><td>邀请新节点加入集群（CLUSTER MEET 触发，握手用）</td></tr>
+      <tr><td><code>PING</code></td><td>周期性心跳，捎带部分节点状态（每秒发给随机几个节点）</td></tr>
+      <tr><td><code>PONG</code></td><td>对 PING/MEET 的回应，也用于主动广播自己的最新信息</td></tr>
+      <tr><td><code>FAIL</code></td><td>某节点被判定客观下线后广播"它挂了"，让全网快速知晓</td></tr>
+    </table>
+
+    <h3>5.3 扩散机制</h3>
+    <p>节点<strong>每秒随机挑选几个其他节点</strong>发 PING，每条消息捎带自己知道的部分节点状态。收到消息的节点继续外传——像流言一样扩散，少量消息就能让全网<strong>最终一致</strong>。</p>
+
+    <div class="insight">
+      <strong>为什么主节点不建议超过 1000</strong>：Gossip 消息复杂度随节点数增长。节点越多 → 心跳包越多 → 带宽/CPU 开销越大 → 集群状态收敛越慢。超过 1000 个 Master 时，Gossip 本身就成了性能瓶颈。
+    </div>
+  </section>
+
+  <!-- ====== 第六部分：故障转移 ====== -->
+  <section>
+    <h2>6. 故障转移：集群自带的 HA</h2>
+    <p>Redis Cluster <strong>不需要哨兵</strong>——它自带故障转移。判定逻辑类似哨兵，但由节点之间通过 Gossip 自己完成。</p>
+
+    <h3>6.1 完整流程</h3>
+    <div class="flow-step"><span class="step-num">① PFAIL（疑似下线，主观）</span>：节点 B 在 <code>cluster-node-timeout</code>（默认 15 秒）内没收到节点 A 的 PING 回复 → B 把 A 标记为 PFAIL</div>
+    <div class="flow-step"><span class="step-num">② 扩散报告</span>：B 通过 Gossip 把"我觉得 A 疑似下线"的报告捎带给其他节点</div>
+    <div class="flow-step"><span class="step-num">③ FAIL（客观下线）</span>：超过<strong>半数主节点</strong>都报告 A 是 PFAIL → A 升级为 FAIL，广播 FAIL 消息</div>
+    <div class="flow-step"><span class="step-num">④ 从节点选举</span>：A 的从节点发起选举，向所有主节点拉票。复制偏移量最大（数据最全）的从节点优先发起</div>
+    <div class="flow-step"><span class="step-num">⑤ 晋升新主</span>：某从节点获得<strong>超过半数主节点</strong>的票 → 执行 <code>SLAVEOF NO ONE</code> 升为新主，接管原主的所有槽，广播更新</div>
+
+    <div class="callout">
+      <strong>和哨兵的对比</strong>：哨兵是独立进程做监控和选举，Cluster 是数据节点自己做。好处：无额外组件、架构更简单；代价：数据节点既要干活又要监控，压力更集中。
+    </div>
+
+    <h3>6.2 cluster-require-full-coverage</h3>
+    <p>这个配置决定集群对故障的态度：</p>
+    <table class="encoding-table">
+      <tr><th>配置值</th><th>行为</th><th>适用场景</th></tr>
+      <tr><td><code>yes</code>（默认）</td><td>某主挂了且无从节点顶上 → 整个集群停止服务</td><td>数据完整性优先（金融、交易）</td></tr>
+      <tr><td><code>no</code></td><td>继续服务其他正常槽，挂掉的槽报 CLUSTERDOWN</td><td>可用性优先（缓存、会话）</td></tr>
+    </table>
+
+    <div class="insight">
+      <strong>选举的多数派原则</strong>：如果存活的主节点不足半数，即使有主节点宕机也<strong>无法触发故障转移</strong>。3 主集群中如果 2 个主同时挂 → 只剩 1 主，凑不齐多数票 → 整个集群不可用。这是牺牲分区容错性（P）来保证一致性（C）的 CP 取舍。
+    </div>
+  </section>
+
+  <!-- ====== 第七部分：扩缩容 ====== -->
+  <section>
+    <h2>7. 扩缩容：Reshard</h2>
+
+    <h3>7.1 核心原理</h3>
+    <p>Redis Cluster 迁移的最小单位是<strong>槽</strong>。reshard 底层是逐个 key 搬家，同时保证迁移期间业务不中断。</p>
+
+    <h3>7.2 Reshard 内部流程</h3>
+    <div class="flow-step"><span class="step-num">① 打标记</span>：目标节点 B 把槽标为 <code>IMPORTING</code>（正在导入），源节点 A 标为 <code>MIGRATING</code>（正在迁出）</div>
+    <div class="flow-step"><span class="step-num">② 逐 key 搬运</span>：A 用 <code>MIGRATE</code> 命令把槽里的 key 一个个原子地传给 B（传输 + 删除是原子操作）</div>
+    <div class="flow-step"><span class="step-num">③ 迁移中的访问</span>：key 还在 A → A 正常返回；key 已搬到 B → A 返回 <code>ASK</code>，客户端临时去 B 取</div>
+    <div class="flow-step"><span class="step-num">④ 正式易主</span>：所有 key 搬完 → <code>CLUSTER SETSLOT &lt;slot&gt; NODE B</code> → Gossip 扩散 → 客户端收到 MOVED（永久更新映射）</div>
+
+    <h3>7.3 扩容操作</h3>
+<pre><code># 1. 启动新空节点（开启 cluster-enabled yes）
+# 2. 把新节点加入集群
+redis-cli --cluster add-node 127.0.0.1:7007 127.0.0.1:7001
+
+# 3. 给新节点分配槽（从各 Master 抽一部分）
+redis-cli --cluster reshard 127.0.0.1:7001
+# 按提示输入：迁移槽数量、目标节点 ID、来源节点
+
+# 4. 验证
+redis-cli -p 7001 CLUSTER NODES
+redis-cli --cluster check 127.0.0.1:7001
+</code></pre>
+
+    <h3>7.4 槽均衡与缩容</h3>
+<pre><code># 槽分布不均 → rebalance（不一定加节点）
+redis-cli --cluster rebalance 127.0.0.1:7001
+
+# 删除节点（先移走它的槽，再删除）
+redis-cli --cluster del-node 127.0.0.1:7001 &lt;node-id&gt;
+
+# 检查是否有 open slot（迁移中断的残留）
+redis-cli --cluster check 127.0.0.1:7001
+redis-cli --cluster fix 127.0.0.1:7001  # 自动修复
+</code></pre>
+  </section>
+
+  <!-- ====== 第八部分：数据倾斜 ====== -->
+  <section>
+    <h2>8. 数据倾斜：集群的隐疾</h2>
+
+    <table class="encoding-table">
+      <tr><th>类型</th><th>现象</th><th>原因</th><th>解决方案</th></tr>
+      <tr>
+        <td><strong>数据量倾斜</strong></td>
+        <td>某节点内存明显高于其他</td>
+        <td>大 key 或槽分配不均</td>
+        <td><code>rebalance</code> 均衡槽；拆分大 key</td>
+      </tr>
+      <tr>
+        <td><strong>请求量倾斜</strong></td>
+        <td>某节点 CPU/QPS 被打爆，但数据量不大</td>
+        <td>热点 key 被疯狂访问</td>
+        <td>热点 key 多副本打散（<code>hotkey:1</code>/<code>hotkey:2</code>），客户端随机读</td>
+      </tr>
+    </table>
+
+    <h3>诊断命令</h3>
+<pre><code># 查看槽分布
+redis-cli --cluster check 127.0.0.1:7001
+
+# 查看 key 属于哪个槽
+CLUSTER KEYSLOT user:1001        # → 5798
+
+# 查看槽里有多少 key
+CLUSTER COUNTKEYSINSLOT 5798     # → 15000
+
+# 抽样查看槽里的 key
+CLUSTER GETKEYSINSLOT 5798 20    # → 前 20 个 key
+</code></pre>
+
+    <h3>Hash Tag 倾斜修复</h3>
+<pre><code># ❌ 错误写法：百万用户挤一个槽
+{user}:1001:profile → CRC16("user") → 同一个槽
+{user}:1002:profile → CRC16("user") → 同一个槽
+
+# ✅ 正确写法：带上分散维度
+{user:1001}:profile → CRC16("user:1001") → 槽 5798
+{user:1002}:profile → CRC16("user:1002") → 槽 924
+</code></pre>
+
+    <div class="callout">
+      <strong>先拆 key 再迁槽</strong>：大 key 和热点 key 是数据倾斜的根本原因。不要急着 reshard——先拆分大 key、修正 Hash Tag，再均衡槽分布。
+    </div>
+  </section>
+
+  <!-- ====== 第九部分：集群的限制 ====== -->
+  <section>
+    <h2>9. 集群限制与注意事项</h2>
+
+    <table class="encoding-table">
+      <tr><th>限制</th><th>说明</th><th>解决方案</th></tr>
+      <tr><td>跨槽多 key 操作</td><td>MGET/MSET/事务/Lua 脚本要求所有 key 同槽</td><td>Hash Tag <code>{...}</code> 强制同槽</td></tr>
+      <tr><td><code>KEYS *</code> 只返回本节点</td><td>SCAN 命令只遍历当前节点的 key</td><td>每个节点分别 SCAN，或用 <code>--cluster-only-masters</code></td></tr>
+      <tr><td>Slot 迁移期间短暂抖动</td><td>ASK 重定向增加一次额外网络往返</td><td>分批少量迁移，避免集中大批量</td></tr>
+      <tr><td>主节点过多</td><td>Gossip 开销随节点数增长</td><td>Master ≤ 1000，实际控制在更小规模</td></tr>
+      <tr><td>网络分区可能脑裂</td><td>少数派分区中的 Master 可能仍接受写入</td><td>合理配置 <code>cluster-node-timeout</code>，使用 <code>min-replicas-to-write</code></td></tr>
+      <tr><td>单个 Master 只一个 Slave</td><td>Slave 也挂 → 分片完全不可用</td><td>生产环境每个 Master 至少 2 个 Replica</td></tr>
+      <tr><td>Lua 脚本跨槽限制</td><td>Lua 脚本中的所有 key 必须同槽</td><td>Redis 7+ 用 Functions + Hash Tag 替代</td></tr>
+    </table>
+  </section>
+
+  <!-- ====== 第十部分：Redis 7 Cluster 变化 ====== -->
+  <section>
+    <h2>10. Redis 7+ Cluster 新特性</h2>
+
+    <table class="encoding-table">
+      <tr><th>特性</th><th>Redis ≤ 6.x</th><th>Redis 7+</th></tr>
+      <tr><td>脚本系统</td><td>Lua <code>EVAL/EVALSHA</code></td><td><code>Functions</code>（模块化管理、FCALL/FCALL_RO）</td></tr>
+      <tr><td>槽信息查询</td><td><code>CLUSTER SLOTS</code></td><td>新增 <code>CLUSTER SHARDS</code>（更结构化的返回）</td></tr>
+      <tr><td>多线程 I/O</td><td>仅读取多线程</td><td>读写均多线程（<code>io-threads-do-writes yes</code>）</td></tr>
+      <tr><td>ACL</td><td>命令组级权限</td><td>命令级权限（<code>+GET -DEL</code>）</td></tr>
+      <tr><td>RESP 协议</td><td>RESP2</td><td>RESP3（更丰富的返回类型）</td></tr>
+      <tr><td>Cluster Proxy</td><td>无</td><td>内置代理支持（实验性）</td></tr>
+    </table>
+
+    <div class="insight">
+      <strong>Functions 对 Cluster 的影响</strong>：Lua 脚本 <code>EVAL</code> 在 Cluster 中必须所有 key 同槽。Functions 同样有这个限制，但它提供了<strong>模块化管理</strong>（FUNCTION LOAD/DELETE/LIST/DUMP），比散落的 Lua 脚本更好维护。跨槽操作的解决方案不变——Hash Tag。
+    </div>
+  </section>
+
+  <!-- ====== 第十一部分：配置参数 ====== -->
+  <section>
+    <h2>11. 配置参数速查</h2>
+
+    <table class="encoding-table">
+      <tr><th>参数</th><th>默认值</th><th>说明</th></tr>
+      <tr><td><code>cluster-enabled</code></td><td>no</td><td>开启集群模式（必填 yes）</td></tr>
+      <tr><td><code>cluster-config-file</code></td><td>nodes.conf</td><td>保存节点 ID、槽分配、集群拓扑（自动维护）</td></tr>
+      <tr><td><code>cluster-node-timeout</code></td><td>15000（15 秒）</td><td>节点超时阈值——PING 无回复超过此时间 → PFAIL</td></tr>
+      <tr><td><code>cluster-require-full-coverage</code></td><td>yes</td><td>某槽不可用时整个集群是否停止服务</td></tr>
+      <tr><td><code>cluster-announce-ip</code></td><td>—</td><td>Docker/NAT 环境下对外暴露的 IP</td></tr>
+      <tr><td><code>cluster-announce-bus-port</code></td><td>—</td><td>Docker/NAT 环境下对外暴露的总线端口</td></tr>
+      <tr><td><code>cluster-migration-barrier</code></td><td>1</td><td>从节点至少保留多少个从节点才允许迁移给孤立主</td></tr>
+      <tr><td><code>cluster-slave-validity-factor</code></td><td>10</td><td>从节点断线超过 factor × timeout 则不参与选举</td></tr>
+    </table>
+  </section>
+
+  <!-- ====== 第十二部分：Docker 验证 ====== -->
+  <section>
+    <h2>12. Docker 验证：3 主 3 从集群搭建</h2>
+
+    <h3>docker-compose.yml</h3>
+<pre><code># 6 个 Redis 实例，端口 7001~7006
+services:
+  redis-7001:
+    image: redis:7-alpine
+    ports: ["7001:6379", "17001:16379"]
+    command: redis-server --cluster-enabled yes --cluster-config-file nodes.conf --cluster-node-timeout 15000 --appendonly yes --port 6379
+  redis-7002:
+    image: redis:7-alpine
+    ports: ["7002:6379", "17002:16379"]
+    command: redis-server --cluster-enabled yes --cluster-config-file nodes.conf --cluster-node-timeout 15000 --appendonly yes --port 6379
+  # ... 7003~7006 同理
+</code></pre>
+
+    <h3>创建集群</h3>
+<pre><code># 启动所有容器
+docker compose up -d
+
+# 创建 3 主 3 从集群
+redis-cli --cluster create \
+  127.0.0.1:7001 127.0.0.1:7002 127.0.0.1:7003 \
+  127.0.0.1:7004 127.0.0.1:7005 127.0.0.1:7006 \
+  --cluster-replicas 1
+
+# 验证集群状态
+redis-cli -p 7001 CLUSTER INFO
+# cluster_state:ok
+# cluster_slots_assigned:16384
+
+# 查看节点和槽分配
+redis-cli -p 7001 CLUSTER NODES
+
+# 写入数据测试路由
+redis-cli -p 7001 SET user:1001 Tom
+# 如果槽 5798 不归 7001 → 返回 MOVED
+# 使用 -c 模式自动跟随重定向
+redis-cli -c -p 7001 SET user:1001 Tom
+# → 自动路由到正确节点
+</code></pre>
+
+    <h3>故障转移测试</h3>
+<pre><code># 1. 找到某 Master（如 7002）
+redis-cli -p 7001 CLUSTER NODES | grep master
+
+# 2. 停掉它
+docker compose stop redis-7002
+
+# 3. 等待 cluster-node-timeout（15 秒）后观察
+redis-cli -p 7001 CLUSTER NODES
+# 7002 的 Slave 晋升为新 Master
+
+# 4. 恢复 7002，它变成新 Master 的 Slave
+docker compose start redis-7002
+redis-cli -p 7001 CLUSTER NODES
+# 7002 角色: slave
+</code></pre>
+  </section>
+
+  <!-- ====== 第十三部分：速记表 ====== -->
+  <section>
+    <h2>13. 速记表</h2>
+    <table class="encoding-table">
+      <tr><th>概念</th><th>要点</th></tr>
+      <tr><td>分片方案</td><td>哈希槽（CRC16 % 16384），key→槽永久不变，只移动槽→节点映射</td></tr>
+      <tr><td>16384 原因</td><td>2KB 心跳位图 vs 8KB（65536）+ 适配 ≤1000 节点规模</td></tr>
+      <tr><td>Hash Tag</td><td><code>{...}</code> 只算括号内部分，强制同槽；只对需要一起操作的 key 使用</td></tr>
+      <tr><td>MOVED</td><td>永久重定向，客户端更新映射表</td></tr>
+      <tr><td>ASK</td><td>临时重定向（迁移中），不更新映射表</td></tr>
+      <tr><td>Gossip</td><td>去中心化，MEET/PING/PONG/FAIL，集群总线端口 = 服务端口 + 10000</td></tr>
+      <tr><td>故障转移</td><td>PFAIL → FAIL（≥半数主节点共识）→ 从节点选举 → 晋升新主</td></tr>
+      <tr><td>扩缩容</td><td>reshard 逐 key 迁移，rebalance 自动均衡</td></tr>
+      <tr><td>数据倾斜</td><td>先拆大 key/修正 Hash Tag，再均衡槽</td></tr>
+      <tr><td>跨槽限制</td><td>MGET/事务/Lua 要求同槽 → Hash Tag 解决</td></tr>
+      <tr><td>节点规模</td><td>Master ≤ 1000（官方建议），实际更小</td></tr>
+      <tr><td>Redis 7 新增</td><td>Functions、CLUSTER SHARDS、多线程写回、ACL 命令级</td></tr>
+    </table>
+  </section>
+
+  <!-- ====== 第十四部分：知识校验 ====== -->
+  <section>
+    <h2>14. 知识校验</h2>
+
+    <div class="quiz-block" data-answer="key→槽永不变，只移动槽→节点">
+      <h4>题目 1：哈希槽的核心设计</h4>
+      <p class="quiz-question">Redis Cluster 扩容时，为什么不需要重新计算所有 key 的归属？</p>
+      <div class="options">
+        <button class="option-btn" onclick="checkQuiz(this)">
+          <span class="type-label">key→槽永不变，只移动槽→节点</span>
+          <div class="explanation">中间层（槽）让扩缩容只改变槽→节点的映射，key→槽的 CRC16 % 16384 计算永远不变</div>
+        </button>
+        <button class="option-btn" onclick="checkQuiz(this)">
+          <span class="type-label">CRC16 会自动重新分配</span>
+          <div class="explanation">CRC16 % 16384 是固定算法，不会因为节点数变化而改变 key 的槽号</div>
+        </button>
+        <button class="option-btn" onclick="checkQuiz(this)">
+          <span class="type-label">一致性哈希自动调整</span>
+          <div class="explanation">Redis Cluster 不使用一致性哈希，使用的是哈希槽方案</div>
+        </button>
+      </div>
+      <div class="quiz-result" id="result1"></div>
+    </div>
+
+    <div class="quiz-block" data-answer="心跳位图 2KB vs 8KB + 节点规模适配">
+      <h4>题目 2：为什么 16384 而不是 65536</h4>
+      <p class="quiz-question">Redis 作者 antirez 选择 16384 个槽而不是 65536 的两个核心原因是什么？</p>
+      <div class="options">
+        <button class="option-btn" onclick="checkQuiz(this)">
+          <span class="type-label">心跳位图 2KB vs 8KB + 节点规模适配</span>
+          <div class="explanation">16384 位 = 2KB 心跳包，65536 位 = 8KB（4倍带宽）；且 ≤1000 节点时每节点约 16 个槽，粒度足够</div>
+        </button>
+        <button class="option-btn" onclick="checkQuiz(this)">
+          <span class="type-label">CRC16 计算更快 + 内存更省</span>
+          <div class="explanation">CRC16 计算速度和槽数无关；内存节省是槽位位图带宽的问题</div>
+        </button>
+        <button class="option-btn" onclick="checkQuiz(this)">
+          <span class="type-label">16384 是 2 的幂次，方便哈希运算</span>
+          <div class="explanation">65536 也是 2 的幂次（2^16），这不是选择 16384 的关键原因</div>
+        </button>
+      </div>
+      <div class="quiz-result" id="result2"></div>
+    </div>
+
+    <div class="quiz-block" data-answer="ASK 临时不更新映射，MOVED 永久更新映射">
+      <h4>题目 3：MOVED vs ASK</h4>
+      <p class="quiz-question">客户端收到 ASK 重定向和 MOVED 重定向后，行为有什么关键区别？</p>
+      <div class="options">
+        <button class="option-btn" onclick="checkQuiz(this)">
+          <span class="type-label">ASK 临时不更新映射，MOVED 永久更新映射</span>
+          <div class="explanation">ASK 表示迁移还没完成，客户端不更新本地槽表；MOVED 表示迁移完成，客户端更新槽表后直连新节点</div>
+        </button>
+        <button class="option-btn" onclick="checkQuiz(this)">
+          <span class="type-label">ASK 和 MOVED 都更新映射，只是 ASK 多一步</span>
+          <div class="explanation">如果 ASK 也更新映射，迁移未完成时客户端会直连新节点，但那里可能还没有所有数据</div>
+        </button>
+        <button class="option-btn" onclick="checkQuiz(this)">
+          <span class="type-label">ASK 只读操作，MOVED 写操作</span>
+          <div class="explanation">ASK 和 MOVED 与读/写无关，它们是路由重定向机制</div>
+        </button>
+      </div>
+      <div class="quiz-result" id="result3"></div>
+    </div>
+
+    <div class="quiz-block" data-answer="≥半数主节点标记 PFAIL">
+      <h4>题目 4：故障转移触发条件</h4>
+      <p class="quiz-question">Redis Cluster 中，一个主节点从 PFAIL（疑似下线）升级为 FAIL（客观下线）的条件是什么？</p>
+      <div class="options">
+        <button class="option-btn" onclick="checkQuiz(this)">
+          <span class="type-label">≥半数主节点标记 PFAIL</span>
+          <div class="explanation">类似哨兵的 ODOWN，需要多数派共识。1 个节点说"它挂了"可能是误判，≥半数确认才可靠</div>
+        </button>
+        <button class="option-btn" onclick="checkQuiz(this)">
+          <span class="type-label">所有从节点都确认</span>
+          <div class="explanation">从节点没有投票权判定 FAIL，只有主节点参与 PFAIL/FAIL 判断</div>
+        </button>
+        <button class="option-btn" onclick="checkQuiz(this)">
+          <span class="type-label">cluster-node-timeout 超时即自动升级</span>
+          <div class="explanation">超时只是 PFAIL（主观），FAIL（客观）需要半数主节点共识</div>
+        </button>
+      </div>
+      <div class="quiz-result" id="result4"></div>
+    </div>
+
+    <div class="quiz-block" data-answer="先拆大 key 再均衡槽">
+      <h4>题目 5：数据倾斜修复顺序</h5>
+      <p class="quiz-question">发现集群某节点内存明显偏高，正确的修复顺序是什么？</p>
+      <div class="options">
+        <button class="option-btn" onclick="checkQuiz(this)">
+          <span class="type-label">先拆大 key 再均衡槽</span>
+          <div class="explanation">大 key 是倾斜的根本原因，直接 reshard 可能把大 key 连同槽一起移走，问题没解决只是换了节点</div>
+        </button>
+        <button class="option-btn" onclick="checkQuiz(this)">
+          <span class="type-label">先 rebalance 再看效果</span>
+          <div class="explanation">如果倾斜是因为大 key，rebalance 只是换了节点承载大 key，问题没解决</div>
+        </button>
+        <button class="option-btn" onclick="checkQuiz(this)">
+          <span class="type-label">直接删除大 key</span>
+          <div class="explanation">大 key 通常有业务价值，不能直接删。应该拆分成小 key</div>
+        </button>
+      </div>
+      <div class="quiz-result" id="result5"></div>
+    </div>
+  </section>
+
+  <!-- ====== Ask reminder ====== -->
+  <div class="ask-reminder">
+    💡 学完这课有问题？直接问。比如"为什么 cluster-require-full-coverage 默认是 yes"、"ASKING 命令具体怎么用"这类问题，随时聊。
+  </div>
+
+  <!-- ====== Navigation ====== -->
+  <div class="nav">
+    <a href="0009-sentinel.html">← 第 9 课：哨兵机制</a>
+    <a href="0007-persistence.html">回顾：第 7 课 持久化</a>
+  </div>
+
+  <script>
+    function checkQuiz(btn) {
+      const block = btn.closest('.quiz-block');
+      const answer = block.dataset.answer;
+      const label = btn.querySelector('.type-label').textContent.trim();
+      const resultEl = block.querySelector('.quiz-result');
+      const allBtns = block.querySelectorAll('.option-btn');
+
+      allBtns.forEach(b => {
+        b.classList.remove('correct', 'wrong');
+        b.disabled = true;
+      });
+
+      if (label === answer) {
+        btn.classList.add('correct');
+        resultEl.textContent = '✅ 正确！' + btn.querySelector('.explanation').textContent;
+        resultEl.className = 'quiz-result show correct-result';
+      } else {
+        btn.classList.add('wrong');
+        resultEl.textContent = '❌ 不对。正确答案：' + answer;
+        resultEl.className = 'quiz-result show wrong-result';
+        // Highlight the correct answer
+        allBtns.forEach(b => {
+          if (b.querySelector('.type-label').textContent.trim() === answer) {
+            b.classList.add('correct');
+          }
+        });
+      }
+    }
+  </script>
+
+</body>
+</html>

@@ -1,0 +1,542 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Redis 第 5 课：Hash 深入——编码、命令与实战模式</title>
+  <link rel="stylesheet" href="../assets/styles.css">
+  <style>
+    .encoding-table { border-collapse: collapse; width: 100%; margin: 1em 0; }
+    .encoding-table th, .encoding-table td { border: 1px solid var(--border); padding: 8px 12px; text-align: left; }
+    .encoding-table th { background: var(--accent-bg); font-weight: 600; }
+    .comparison-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1em; margin: 1em 0; }
+    .comparison-grid > div { background: var(--card-bg); border: 1px solid var(--border); border-radius: 8px; padding: 1em; }
+    .comparison-grid h4 { margin: 0 0 0.5em 0; }
+    .comparison-grid .label { font-weight: 600; color: var(--accent); }
+    .cmd-group { margin: 1.5em 0; }
+    .cmd-group h4 { color: var(--accent); margin: 0 0 0.5em 0; }
+    .cmd-table { border-collapse: collapse; width: 100%; }
+    .cmd-table th, .cmd-table td { border: 1px solid var(--border); padding: 6px 10px; font-size: 0.88em; }
+    .cmd-table th { background: var(--accent-bg); font-weight: 600; }
+    .cmd-table td:first-child { font-weight: 600; color: var(--accent); }
+    .cmd-table .complexity { color: #888; font-size: 0.82em; }
+    .pattern-card { background: var(--card-bg); border: 1px solid var(--border); border-radius: 8px; padding: 1em 1.2em; margin: 1em 0; }
+    .pattern-card h4 { margin: 0 0 0.5em 0; color: var(--accent); }
+    .pattern-card .pattern-tag { display: inline-block; background: var(--accent-bg); border-radius: 4px; padding: 2px 8px; font-size: 0.8em; margin-right: 6px; }
+    .comparison-detail { display: grid; grid-template-columns: 1fr 1fr; gap: 1em; margin: 1em 0; }
+    .comparison-detail > div { background: var(--card-bg); border: 1px solid var(--border); border-radius: 8px; padding: 1em; }
+    .comparison-detail h4 { margin: 0 0 0.5em 0; }
+    .comparison-detail .label { font-weight: 600; color: var(--accent); }
+    .comparison-detail .winner { color: #2ecc71; font-weight: 600; }
+    .quiz-block { background: var(--card-bg); border: 2px solid var(--accent); border-radius: 10px; padding: 1.2em; margin: 1.5em 0; }
+    .quiz-block h4 { margin: 0 0 0.5em 0; color: var(--accent); }
+    .quiz-question { font-weight: 600; margin: 0.5em 0; }
+    .options { display: flex; flex-direction: column; gap: 0.5em; margin: 0.8em 0; }
+    .option-btn { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 8px 14px; cursor: pointer; text-align: left; transition: all 0.2s; }
+    .option-btn:hover { border-color: var(--accent); background: var(--accent-bg); }
+    .option-btn.correct { border-color: #2ecc71; background: #e8f8e8; }
+    .option-btn.wrong { border-color: #e74c3c; background: #fde8e8; }
+    .option-btn .type-label { font-weight: 600; }
+    .option-btn .explanation { font-size: 0.85em; color: #666; margin-top: 4px; }
+    .quiz-result { margin-top: 0.8em; padding: 0.6em; border-radius: 6px; font-weight: 600; }
+    .quiz-result.pass { background: #e8f8e8; color: #2ecc71; }
+    .quiz-result.fail { background: #fde8e8; color: #e74c3c; }
+    .rehash-diagram { background: var(--card-bg); border: 1px solid var(--border); border-radius: 8px; padding: 1em; margin: 1.5em 0; }
+    .rehash-diagram h4 { margin: 0 0 0.5em 0; color: var(--accent); }
+    .breadcrumb { display: flex; gap: 8px; margin-bottom: 1.5em; font-family: var(--font-sans); font-size: 0.85em; }
+    .breadcrumb a { color: var(--accent2); text-decoration: none; }
+    .breadcrumb .current { color: var(--accent); font-weight: 600; }
+    .card-bg { --card-bg: #fff; --accent-bg: var(--accent-light); }
+    :root { --card-bg: #fff; --accent-bg: var(--accent-light); }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <nav class="breadcrumb">
+      <a href="0001-data-type-selection.html">第 1 课</a>
+      <a href="0002-string-deep-dive.html">第 2 课</a>
+      <a href="0003-list-deep-dive.html">第 3 课</a>
+      <a href="0004-set-deep-dive.html">第 4 课</a>
+      <span class="current">第 5 课：Hash 深入</span>
+    </nav>
+
+    <header class="lesson-header">
+      <h1>第 5 课：Hash 深入——编码、命令与实战模式</h1>
+      <p class="subtitle">从"就是个迷你 JSON"到理解 listpack/hashtable 双编码、渐进式 rehash 和对象存储的最佳实践</p>
+    </header>
+
+    <!-- ====== 第一部分：Hash 的定位与核心特性 ====== -->
+    <section>
+      <h2>1. Hash 的定位：field-value 映射表</h2>
+      <p>Hash 是 Redis 里最"结构化"的数据类型。一个 Hash key 下可以存多个 field-value 对，像一个迷你版的 JSON 对象：</p>
+<pre><code>HSET user:1001 name "张三" age 28 city "武汉"
+HGET user:1001 name
+# → "张三"
+HGETALL user:1001
+# → name, "张三", age, "28", city, "武汉"
+</code></pre>
+
+      <p>Hash 的两个核心设计意图：</p>
+      <div class="key-points">
+        <div class="point">
+          <strong>结构化存储</strong>：用一个 key 管理一组相关属性，不必每个属性一个独立的 key
+        </div>
+        <div class="point">
+          <strong>单字段操作</strong>：可以只读/写一个 field，不需要取出整个对象再改
+        </div>
+      </div>
+
+      <div class="callout">
+        <strong>Hash vs String 存 JSON</strong>：很多新手用 String 存 JSON 字符串来表示对象，但这样每次要改一个属性就得读出整个 JSON、改、再写回去。Hash 可以直接 <code>HSET</code> 改一个 field，省掉了序列化/反序列化的开销，也省掉了并发修改时的冲突风险。
+      </div>
+    </section>
+
+    <!-- ====== 第二部分：双编码策略 ====== -->
+    <section>
+      <h2>2. 双编码策略：listpack vs hashtable</h2>
+      <p>和 String、List、Set 一样，Hash 也有底层的智能编码选择机制。Redis 会根据 Hash 的大小自动选择最合适的底层结构。</p>
+
+      <div class="comparison-grid">
+        <div>
+          <h4>listpack 编码（Redis 7+）</h4>
+          <p><span class="label">触发条件：</span>field-value 对数 ≤ <code>hash-max-listpack-entries</code>（默认 512）<strong>且</strong> 每个 field/value 长度 ≤ <code>hash-max-listpack-value</code>（默认 64 字节）</p>
+          <p><span class="label">结构：</span>连续内存，field 和 value 交替存储为相邻 entry</p>
+          <p><span class="label">内存：</span>极其省——小 Hash 比独立 key 存储节省约 5~10 倍内存</p>
+          <p><span class="label">查找：</span>遍历 O(N)，但因为 N 很小（≤512），实际很快且 CPU cache 友好</p>
+        </div>
+        <div>
+          <h4>hashtable 编码</h4>
+          <p><span class="label">触发条件：</span>field-value 对数超过 512，或任一 field/value 超过 64 字节</p>
+          <p><span class="label">结构：</span>Redis 字典（dict），桶数组 + 链表解决冲突</p>
+          <p><span class="label">内存：</span>较贵——每个 field-value 需要一个 dictEntry（含 key/value/next 三个指针）</p>
+          <p><span class="label">查找：</span>O(1)，哈希定位</p>
+        </div>
+      </div>
+
+      <div class="callout">
+        <strong>编码切换不可逆</strong>：listpack → hashtable 是单向的。一旦触发升级（field 数量超过 512 或某个 field/value 超过 64 字节），即使后来删掉多余的字段、只剩几个短字段，编码也回不去。和 String 的 embstr → raw、Set 的 intset → listpack 同理。
+      </div>
+
+      <h3>版本差异</h3>
+      <table class="encoding-table">
+        <tr><th>版本</th><th>小规模编码</th><th>大规模编码</th><th>配置项名称</th><th>连锁更新</th></tr>
+        <tr><td>Redis ≤ 6.2</td><td>ziplist</td><td>hashtable</td><td>hash-max-ziplist-entries / hash-max-ziplist-value</td><td>⚠️ 存在</td></tr>
+        <tr><td>Redis 7+</td><td>listpack</td><td>hashtable</td><td>hash-max-listpack-entries / hash-max-listpack-value</td><td>✅ 已消除</td></tr>
+      </table>
+
+      <div class="insight">
+        <strong>listpack 替换 ziplist 的根因</strong>：ziplist 的每个 entry 开头记录<strong>前一个 entry 的长度</strong>（prevlen），当长度变化时可能引发连锁更新——一个 entry 变长导致后继 entry 的 prevlen 从 1 字节扩到 5 字节，后继自身变长又继续影响下一个……listpack 把长度信息移到<strong>自身末尾</strong>（backlen），改自己的不影响别人，连锁更新问题彻底消除。这个机制在 List 和 Set 课里都讲过，Hash 的 listpack 原理完全一样。
+      </div>
+    </section>
+
+    <!-- ====== 第三部分：渐进式 rehash ====== -->
+    <section>
+      <h2>3. hashtable 的核心机制：渐进式 rehash</h2>
+      <p>当 Hash 从 listpack 升级为 hashtable 后，随着 field 数量增长，hashtable 的桶数组需要扩容。Redis 不会一次性迁移所有数据（那会阻塞服务），而是采用<strong>渐进式 rehash</strong>：</p>
+
+      <div class="rehash-diagram">
+        <h4>渐进式 rehash 过程</h4>
+        <p><strong>阶段 1：触发扩容</strong></p>
+        <p>当 hashtable 负载因子（used / size）超过阈值（≥1 且没有 bgsave，或 ≥5 任何时候），Redis 分配一个更大的新桶数组（通常是 2 倍）。</p>
+
+        <p><strong>阶段 2：同时维护新旧两张表</strong></p>
+        <p>dict 结构同时持有 ht[0]（旧表）和 ht[1]（新表），rehashidx 从 0 开始逐步推进。</p>
+
+        <p><strong>阶段 3：逐步迁移</strong></p>
+        <p>每次对 dict 执行增删改查操作时，顺便把 ht[0] 中 rehashidx 位置的桶里所有节点迁移到 ht[1]。rehashidx 向后推进。同时，所有新增操作直接写入 ht[1]。</p>
+
+        <p><strong>阶段 4：完成</strong></p>
+        <p>当 ht[0] 所有桶都迁移完毕，释放 ht[0]，ht[1] 变成新的 ht[0]，rehashidx 重置为 -1。</p>
+      </div>
+
+      <div class="callout">
+        <strong>为什么渐进式？</strong>如果一次性 rehash 几百万个 field，Redis 会阻塞几秒甚至几十秒。渐进式把开销分散到每次日常操作中，对外看起来毫无停顿。代价是 rehash 期间内存占用翻倍（同时持有两张表），查找时需要先查 ht[0] 再查 ht[1]。
+      </div>
+    </section>
+
+    <!-- ====== 第四部分：命令全景 ====== -->
+    <section>
+      <h2>4. 命令全景</h2>
+
+      <div class="cmd-group">
+        <h4>读写操作</h4>
+        <table class="cmd-table">
+          <tr><th>命令</th><th>用途</th><th>复杂度</th><th>注意</th></tr>
+          <tr><td>HSET</td><td>设置一个或多个 field-value</td><td class="complexity">O(N)（N=设置的字段数）</td><td>返回新增字段数（不含更新）；替代已过时的 HMSET</td></tr>
+          <tr><td>HGET</td><td>获取指定 field 的值</td><td class="complexity">O(1)</td><td>field 不存在返回 nil</td></tr>
+          <tr><td>HMGET</td><td>批量获取多个 field</td><td class="complexity">O(N)</td><td>不存在的 field 返回 nil，顺序与请求一致</td></tr>
+          <tr><td>HSETNX</td><td>仅在 field 不存在时设置</td><td class="complexity">O(1)</td><td>field 已存在则不操作，返回 0；防止覆盖</td></tr>
+          <tr><td>HDEL</td><td>删除一个或多个 field</td><td class="complexity">O(N)</td><td>删完所有 field 后 key 自动移除</td></tr>
+        </table>
+      </div>
+
+      <div class="cmd-group">
+        <h4>查询与遍历</h4>
+        <table class="cmd-table">
+          <tr><th>命令</th><th>用途</th><th>复杂度</th><th>注意</th></tr>
+          <tr><td>HLEN</td><td>返回 field 数量</td><td class="complexity">O(1)</td><td>key 不存在返回 0</td></tr>
+          <tr><td>HEXISTS</td><td>判断 field 是否存在</td><td class="complexity">O(1)</td><td>返回 1/0</td></tr>
+          <tr><td>HKEYS</td><td>返回所有 field 名</td><td class="complexity">O(N)</td><td>⚠️ 大 Hash 慎用，改用 HSCAN</td></tr>
+          <tr><td>HVALS</td><td>返回所有 value</td><td class="complexity">O(N)</td><td>⚠️ 大 Hash 慎用，改用 HSCAN</td></tr>
+          <tr><td>HGETALL</td><td>返回所有 field-value</td><td class="complexity">O(N)</td><td>⚠️ 大 Hash 慎用，改用 HSCAN</td></tr>
+          <tr><td>HSCAN</td><td>增量遍历 field-value</td><td class="complexity">O(1) 每次调用</td><td>✅ 推荐用于大 Hash</td></tr>
+          <tr><td>HSTRLEN</td><td>返回 field 值的字符串长度</td><td class="complexity">O(1)</td><td>v3.2+ 命令</td></tr>
+        </table>
+      </div>
+
+      <div class="cmd-group">
+        <h4>数值操作</h4>
+        <table class="cmd-table">
+          <tr><th>命令</th><th>用途</th><th>复杂度</th><th>注意</th></tr>
+          <tr><td>HINCRBY</td><td>field 值增加整数</td><td class="complexity">O(1)</td><td>field 不存在自动创建（初始 0）；值必须是数字</td></tr>
+          <tr><td>HINCRBYFLOAT</td><td>field 值增加浮点数</td><td class="complexity">O(1)</td><td>v2.6+；值必须是数字</td></tr>
+        </table>
+      </div>
+
+      <div class="cmd-group">
+        <h4>随机与高级</h4>
+        <table class="cmd-table">
+          <tr><th>命令</th><th>用途</th><th>复杂度</th><th>注意</th></tr>
+          <tr><td>HRANDFIELD</td><td>随机返回一个或多个 field</td><td class="complexity">O(N)</td><td>v6.2+；可选 WITHVALUES</td></tr>
+        </table>
+      </div>
+
+      <div class="insight">
+        <strong>核心区别</strong>：HSET 从 v2.0 起已支持多 field 设置，<code>HMSET</code> 已过时，新代码不要用。Hash 里没有"删除所有 field 但保留 key"的命令——<code>HDEL</code> 删完所有 field 后 key 自动消失。
+      </div>
+    </section>
+
+    <!-- ====== 第五部分：实战模式 ====== -->
+    <section>
+      <h2>5. 三大实战模式</h2>
+
+      <div class="pattern-card">
+        <h4>模式 1：对象存储</h4>
+        <span class="pattern-tag">核心场景</span>
+        <span class="pattern-tag">HSET / HGET / HMGET</span>
+
+        <p>用 Hash 存储实体对象（用户、商品、配置项等），每个 field 对应一个属性：</p>
+<pre><code># 存储用户信息
+HSET user:1001 name "张三" age 28 city "武汉" role "developer"
+
+# 只取需要的信息（不需要读整个对象）
+HMGET user:1001 name role
+# → ["张三", "developer"]
+
+# 只改一个属性（不需要序列化整个对象）
+HSET user:1001 city "深圳"
+
+# 检查某个属性是否存在
+HEXISTS user:1001 email
+# → 0（没有 email 字段）
+</code></pre>
+
+        <h3>Hash vs String 存 JSON 对比</h3>
+        <div class="comparison-detail">
+          <div>
+            <h4>String 存 JSON</h4>
+            <p><span class="label">写入：</span><code>SET user:1001 '{"name":"张三","age":28}'</code></p>
+            <p><span class="label">改一个属性：</span>读出 JSON → 解析 → 改值 → 序列化 → SET 写回（3 步 + 并发风险）</p>
+            <p><span class="label">取一个属性：</span>GET 读出整个 JSON → 解析 → 取值</p>
+            <p><span class="label">内存：</span>整个 JSON 字符串 + redisObject + SDS 开销</p>
+          </div>
+          <div>
+            <h4>Hash 存对象</h4>
+            <p><span class="label">写入：</span><code>HSET user:1001 name "张三" age 28</code></p>
+            <p><span class="label">改一个属性：</span><code>HSET user:1001 age 29</code>（一步搞定，原子操作）</p>
+            <p><span class="label">取一个属性：</span><code>HGET user:1001 name</code>（只返回需要的值）</p>
+            <p><span class="label">内存：</span>小 Hash 用 listpack 紧凑存储，比独立 key 省 5~10 倍<span class="winner">✅</span></p>
+          </div>
+        </div>
+      </div>
+
+      <div class="pattern-card">
+        <h4>模式 2：计数器组</h4>
+        <span class="pattern-tag">HINCRBY</span>
+        <span class="pattern-tag">多指标统计</span>
+
+        <p>一个 key 管理一组相关计数器，比每个计数器一个独立 String key 更高效：</p>
+<pre><code># 文章统计：阅读、点赞、评论、收藏
+HINCRBY article:1001 views 1    # → 1
+HINCRBY article:1001 views 1    # → 2
+HINCRBY article:1001 likes 1    # → 1
+HINCRBY article:1001 comments 1 # → 1
+
+# 一次获取所有指标
+HGETALL article:1001
+# → views, "2", likes, "1", comments, "1"
+
+# 只取关键指标
+HMGET article:1001 views likes
+# → ["2", "1"]
+</code></pre>
+
+        <p>优势：相关计数器天然聚合在一个 key 下，方便批量读取和管理。设置过期时间只需对这一个 key 做 <code>EXPIRE</code>。</p>
+      </div>
+
+      <div class="pattern-card">
+        <h4>模式 3：购物车</h4>
+        <span class="pattern-tag">HSET / HINCRBY / HDEL / HLEN</span>
+        <span class="pattern-tag">电商核心场景</span>
+
+        <p>Hash 天然适合购物车——field 是商品 ID，value 是数量：</p>
+<pre><code># 添加商品（数量为 2）
+HSET cart:user:1001 item:2001 2
+
+# 再加一件同款商品（数量变为 3）
+HINCRBY cart:user:1001 item:2001 1
+# → 3
+
+# 添加另一个商品
+HSET cart:user:1001 item:3005 1
+
+# 获取购物车商品数
+HLEN cart:user:1001
+# → 2（2 种商品）
+
+# 移除商品
+HDEL cart:user:1001 item:2001
+
+# 获取购物车全部内容
+HGETALL cart:user:1001
+# → item:3005, "1"
+</code></pre>
+
+        <p>关键：HINCRBY 可以原子性地增加数量，HDEL 可以直接移除某个商品，不需要读-改-写三步。</p>
+      </div>
+    </section>
+
+    <!-- ====== 第六部分：编码验证练习 ====== -->
+    <section>
+      <h2>6. 用 Redis 验证编码切换</h2>
+      <p>用 <code>OBJECT ENCODING</code> 实时观察 Hash 的编码选择（Redis 7+ 版本）：</p>
+<pre><code># 1. 少量短字段 → listpack（紧凑存储）
+HSET smallhash name "张三" age 28
+OBJECT ENCODING smallhash
+# → "listpack"
+
+# 2. 添加一个超过 64 字节的 field-value → 升级为 hashtable
+HSET smallhash bio "这是一个非常长的个人简介字符串，超过了64字节的阈值限制，所以Redis会把这个Hash从listpack升级为hashtable编码来存储"
+OBJECT ENCODING smallhash
+# → "hashtable"
+
+# 3. 删掉长字段，编码不会回退
+HDEL smallhash bio
+OBJECT ENCODING smallhash
+# → "hashtable"（仍然是 hashtable，不可逆！）
+
+# 4. 验证阈值配置
+CONFIG GET hash-max-listpack-entries
+# → 512（field-value 对数阈值）
+CONFIG GET hash-max-listpack-value
+# → 64（每个 field/value 长度阈值，字节）
+
+# 5. 大量字段超过阈值 → hashtable
+# 用脚本添加超过 512 个字段（简化演示）
+HSET bighash f1 v1
+OBJECT ENCODING bighash
+# → "listpack"（还很少）
+
+# 持续添加到超过 512 个字段后
+OBJECT ENCODING bighash
+# → "hashtable"（数量超过阈值）
+</code></pre>
+
+      <div class="warning">
+        <strong>Redis 6.2 及更早版本</strong>：小 Hash 的编码是 <code>ziplist</code>，不是 <code>listpack</code>。配置项名称是 <code>hash-max-ziplist-entries</code> / <code>hash-max-ziplist-value</code>。如果你在旧版本验证，OBJECT ENCODING 返回的是 <code>"ziplist"</code>。
+      </div>
+    </section>
+
+    <!-- ====== 第七部分：性能与注意事项 ====== -->
+    <section>
+      <h2>7. 性能与注意事项</h2>
+
+      <h3>大 Hash 的坑</h3>
+      <table class="encoding-table">
+        <tr><th>问题</th><th>说明</th><th>对策</th></tr>
+        <tr><td>HGETALL 阻塞</td><td>几十万 field 的 Hash，HGETALL 会返回海量数据，阻塞 Redis</td><td>改用 HSCAN 增量遍历</td></tr>
+        <tr><td>HKEYS/HVALS 同理</td><td>返回所有 field 名或值，同样 O(N)</td><td>改用 HSCAN</td></tr>
+        <tr><td>DEL 大 Hash</td><td>删除大 Hash 会一次性释放大量内存，可能短暂阻塞</td><td>用 HSCAN + HDEL 逐步清理</td></tr>
+        <tr><td>rehash 期间内存翻倍</td><td>渐进式 rehash 同时持有新旧两张 hashtable</td><td>控制 Hash 大小，避免频繁触发扩容</td></tr>
+      </table>
+
+      <h3>Hash vs 独立 key 的选择标准</h3>
+      <table class="encoding-table">
+        <tr><th>场景</th><th>推荐</th><th>理由</th></tr>
+        <tr><td>对象属性（用户/商品/配置）</td><td>Hash ✅</td><td>单字段操作、内存省、天然聚合</td></tr>
+        <tr><td>每个属性需要独立过期</td><td>独立 key ⚠️</td><td>Hash 的 field 不支持单独过期（Redis ≤7.2）；Redis 7.4+ 支持 HEXPIRE</td></tr>
+        <tr><td>属性数量可能很大（>512）</td><td>看情况</td><td>超过阈值会转为 hashtable，不再有 listpack 的内存优势</td></tr>
+        <tr><td>纯计数器</td><td>Hash ✅</td><td>HINCRBY 原子递增，一组计数器聚在一个 key</td></tr>
+      </table>
+
+      <div class="insight">
+        <strong>Redis 7.4 新特性：field 级过期</strong>：新增 <code>HEXPIRE</code> / <code>HTTL</code> / <code>HPERSIST</code> 等命令，可以为 Hash 的单个 field 设置过期时间。这补上了 Hash 对比独立 key 的最后一个短板。如果你的 Redis 版本 ≥ 7.4，可以大胆用 Hash 替代独立 key 存对象。
+      </div>
+    </section>
+
+    <!-- ====== 第八部分：知识校验 ====== -->
+    <section>
+      <h2>8. 知识校验</h2>
+
+      <div class="quiz-block" data-answer="hashtable，不可逆">
+        <h4>题目 1：编码切换方向</h4>
+        <p class="quiz-question">一个 Hash 当前是 listpack 编码，你添加了一个超过 64 字节的 value 后编码变成了 hashtable。之后你删掉了那个长 value，编码会怎样？</p>
+        <div class="options">
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">hashtable，不可逆</span>
+            <div class="explanation">编码升级是单向的，删掉触发升级的元素也不会回退，和 String 的 embstr→raw、Set 的 intset→listpack→hashtable 同理</div>
+          </button>
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">回退为 listpack</span>
+            <div class="explanation">编码切换一旦触发就是不可逆的，即使条件重新满足也不会回退</div>
+          </button>
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">取决于当前 field 数量是否 ≤ 512</span>
+            <div class="explanation">编码切换与当前数量无关，一旦升级就是永久性的</div>
+          </button>
+        </div>
+        <div class="quiz-result" id="result1"></div>
+      </div>
+
+      <div class="quiz-block" data-answer="backlen 记录自身长度，不影响后继 entry">
+        <h4>题目 2：listpack 为什么没有连锁更新</h4>
+        <p class="quiz-question">listpack 彻底消除了 ziplist 的连锁更新问题，核心设计改变是什么？</p>
+        <div class="options">
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">backlen 记录自身长度，不影响后继 entry</span>
+            <div class="explanation">ziplist 的 prevlen 记在下一个 entry 开头，自身变长会影响后继；listpack 的 backlen 记在自身末尾，改自己不影响别人</div>
+          </button>
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">listpack 限制每个 entry 最大长度</span>
+            <div class="explanation">listpack 没有限制 entry 最大长度，连锁更新的消除靠的是结构设计的改变</div>
+          </button>
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">listpack 使用跳表代替连续数组</span>
+            <div class="explanation">listpack 仍然是连续内存布局，没有使用跳表</div>
+          </button>
+        </div>
+        <div class="quiz-result" id="result2"></div>
+      </div>
+
+      <div class="quiz-block" data-answer="渐进式 rehash，分散到每次操作中">
+        <h4>题目 3：hashtable 扩容如何避免阻塞</h4>
+        <p class="quiz-question">当一个 Hash 的 hashtable 需要扩容（从 1024 桶扩到 2048 桶，假设有 50 万个 field），Redis 如何处理？</p>
+        <div class="options">
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">一次性迁移，阻塞几秒</span>
+            <div class="explanation">Redis 不会这样做，几秒阻塞对线上服务不可接受</div>
+          </button>
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="label">渐进式 rehash，分散到每次操作中</span>
+            <div class="explanation">每次增删改查操作时顺便迁移一个桶的数据，开销分散，对外无停顿</div>
+          </button>
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">后台线程异步迁移</span>
+            <div class="explanation">Redis 的渐进式 rehash 不是后台线程，而是在主线程的正常操作中逐步完成</div>
+          </button>
+        </div>
+        <div class="quiz-result" id="result3"></div>
+      </div>
+
+      <div class="quiz-block" data-answer="HSET user:1001 city 深圳，一步原子操作">
+        <h4>题目 4：Hash vs String 存对象</h4>
+        <p class="quiz-question">用 String 存 JSON 表示用户对象 <code>{"name":"张三","city":"武汉"}</code>，现在要把 city 改为"深圳"，Hash 方式比 String 方式的核心优势是什么？</p>
+        <div class="options">
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">HSET user:1001 city 深圳，一步原子操作</span>
+            <div class="explanation">String 方式需要 GET→解析→改→序列化→SET（3步+并发风险）；Hash 直接 HSET 一个 field 即可</div>
+          </button>
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">Hash 存的 JSON 更紧凑</span>
+            <div class="explanation">Hash 不存 JSON 字符串，它用 field-value 映射存，不是"更紧凑的 JSON"</div>
+          </button>
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">Hash 支持给单个 field 设置过期时间</span>
+            <div class="explanation">Redis ≤7.2 不支持 field 级过期；只有 Redis 7.4+ 的 HEXPIRE 才支持。这不是 Hash 的"核心优势"</div>
+          </button>
+        </div>
+        <div class="quiz-result" id="result4"></div>
+      </div>
+
+      <div class="quiz-block" data-answer="512">
+        <h4>题目 5：listpack 编码阈值</h4>
+        <p class="quiz-question">Redis 7+ 中，Hash 保持 listpack 编码的条件之一是 field-value 对数不超过多少？（默认配置）</p>
+        <div class="options">
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">128</span>
+            <div class="explanation">128 是 ZSet 的 listpack 阈值，不是 Hash 的</div>
+          </button>
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">512</span>
+            <div class="explanation">hash-max-listpack-entries 默认值为 512，超过此数量编码升级为 hashtable</div>
+          </button>
+          <button class="option-btn" onclick="checkQuiz(this)">
+            <span class="type-label">64</span>
+            <div class="explanation">64 是 hash-max-listpack-value（单个 field/value 长度阈值），不是数量阈值</div>
+          </button>
+        </div>
+        <div class="quiz-result" id="result5"></div>
+      </div>
+    </section>
+
+    <!-- ====== 速记表 ====== -->
+    <section>
+      <h2>速记表</h2>
+      <table class="encoding-table">
+        <tr><th>概念</th><th>要点</th></tr>
+        <tr><td>listpack 编码条件</td><td>field-value 对数 ≤ 512 且 每个 field/value ≤ 64 字节（默认）</td></tr>
+        <tr><td>编码切换</td><td>listpack → hashtable 单向不可逆</td></tr>
+        <tr><td>listpack 结构</td><td>field 和 value 交替存储为相邻 entry，backlen 记自身长度</td></tr>
+        <tr><td>listpack vs ziplist</td><td>backlen（自身末尾）替代 prevlen（后继开头），消除连锁更新</td></tr>
+        <tr><td>hashtable 结构</td><td>dict 桶数组 + 链表，O(1) 查找</td></tr>
+        <tr><td>渐进式 rehash</td><td>扩容时同时维护新旧两张表，每次操作顺便迁移一个桶</td></tr>
+        <tr><td>rehash 代价</td><td>期间内存翻倍，查找需查两张表</td></tr>
+        <tr><td>Hash 核心优势</td><td>单 field 操作（无需序列化）+ 小 Hash 内存省（listpack 紧凑）</td></tr>
+        <tr><td>大 Hash 遍历</td><td>用 HSCAN，不用 HGETALL/HKEYS/HVALS</td></tr>
+        <tr><td>Redis ≤6.2</td><td>小 Hash 用 ziplist（存在连锁更新），配置项名 hash-max-ziplist-*</td></tr>
+        <tr><td>Redis 7.4+</td><td>支持 field 级过期（HEXPIRE / HTTL）</td></tr>
+        <tr><td>HMSET</td><td>已过时，用 HSET（从 v2.0 起已支持多 field）</td></tr>
+      </table>
+    </section>
+
+    <!-- ====== 导航 ====== -->
+    <nav class="nav">
+      <a href="0004-set-deep-dive.html">← 第 4 课：Set 深入</a>
+      <a href="#">第 6 课：Sorted Set 深入 →</a>
+    </nav>
+
+    <div class="ask-reminder">
+      学完有疑问随时问我，比如"渐进式 rehash 的负载因子阈值是多少"、"Hash 的 field 数量上限是多少"这类问题。<br>
+      准备好了告诉我，继续下一课。
+    </div>
+  </div>
+
+  <script>
+    function checkQuiz(btn) {
+      const block = btn.closest('.quiz-block');
+      const answer = block.dataset.answer;
+      const label = btn.querySelector('.type-label').textContent.trim();
+      const resultEl = block.querySelector('.quiz-result');
+      const allBtns = block.querySelectorAll('.option-btn');
+
+      allBtns.forEach(b => {
+        b.style.pointerEvents = 'none';
+        const bLabel = b.querySelector('.type-label').textContent.trim();
+        if (bLabel === answer) {
+          b.classList.add('correct');
+        } else if (b === btn && bLabel !== answer) {
+          b.classList.add('wrong');
+        }
+      });
+
+      if (label === answer) {
+        resultEl.textContent = '✅ 正确！';
+        resultEl.className = 'quiz-result pass';
+      } else {
+        resultEl.textContent = '❌ 错误。正确答案：' + answer;
+        resultEl.className = 'quiz-result fail';
+      }
+    }
+  </script>
+</body>
+</html>
