@@ -1,0 +1,498 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>L9 - 插件源码剖析：unplugin-icons</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <script>mermaid.initialize({startOnLoad:true, theme:'neutral'});</script>
+</head>
+<body>
+
+<h1>插件源码剖析：unplugin-icons</h1>
+
+<div class="lesson-meta">
+  <span>L9 · 插件专题</span>
+  <span>约 35 分钟</span>
+  <span><a href="../ROADMAP.md">返回路线图</a></span>
+</div>
+
+<div class="progress-bar">
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step active"></div>
+</div>
+
+<div class="epigraph">
+  "Icons should be as easy as importing a function — but render as beautifully as hand-crafted SVG."
+  <cite>— 图标自动化的终极目标</cite>
+</div>
+
+<p>前两课我们剖析了 vite-aliases 的"单 Hook 注入"模式和 auto-import 的"引擎 + 适配器"架构。这一课的 unplugin-icons 把这两个模式都用上了，还加了一个新武器——<strong>虚拟模块</strong>。</p>
+
+<p>unplugin-icons 让你写 <code>import MdiHome from '~icons/mdi/home'</code>，就能得到一个可用的 Vue/React/Svelte 组件。这个 import 路径指向的文件并不存在——它是插件在运行时<strong>凭空生成</strong>的。这就是虚拟模块的魔力。</p>
+
+<div class="callout-analogy">
+  <p>如果 auto-import 是一个"自动管家"（帮你摆好常用物品），那 unplugin-icons 是一个"自动售货机"。你投币（写 import 语句），售货机根据你选的品类（图标集/图标名）现场制作一杯饮料（组件代码）递给你。饮料不是预先存在的——是你下单后才生成的。</p>
+</div>
+
+<h2>一、虚拟模块：不存在的 import</h2>
+
+<h3>什么是虚拟模块？</h3>
+
+<p>在 L2 中我们学过，Vite 的模块解析流程是：<code>import X from 'Y'</code> → <code>resolveId</code> 找到文件路径 → <code>load</code> 读取文件内容。虚拟模块打破了"找到文件路径"这一步——它让插件为<strong>不存在的模块 ID</strong> 返回内容。</p>
+
+<p>unplugin-icons 的虚拟模块 ID 格式是 <code>~icons/{collection}/{name}</code>：</p>
+
+<pre><code><span class="cmt">// 这些"文件"都不存在于磁盘上</span>
+<span class="kw">import</span> MdiHome <span class="kw">from</span> <span class="str">'~icons/mdi/home'</span>
+<span class="kw">import</span> CarbonMoon <span class="kw">from</span> <span class="str">'~icons/carbon/moon'</span>
+<span class="kw">import</span> RiGithubFill <span class="kw">from</span> <span class="str">'~icons/ri/github-fill'</span>
+
+<span class="cmt">// 每个 import 得到一个框架特定的图标组件</span>
+<span class="cmt">// Vue: { template: '&lt;svg ...&gt;', ... } </span>
+<span class="cmt">// React: () => &lt;svg ...&gt;</span></code></pre>
+
+<h3>虚拟模块的 Hook 链</h3>
+
+<p>实现虚拟模块需要三个 Hook 配合——这是 Vite/Rollup 插件系统的经典模式：</p>
+
+<div class="mermaid">
+sequenceDiagram
+  participant App as 应用代码
+  participant Vite as Vite 解析器
+  participant Plugin as unplugin-icons
+  participant Iconify as Iconify 数据
+
+  App->>Vite: import MdiHome from '~icons/mdi/home'
+  Vite->>Plugin: resolveId('~icons/mdi/home')
+  Note over Plugin: 识别 ~icons/ 前缀（返回原始 ID 表示"我处理"）
+  Plugin-->>Vite: '~icons/mdi/home'
+
+  Vite->>Plugin: loadInclude('~icons/mdi/home')
+  Plugin-->>Vite: true
+
+  Vite->>Plugin: load('~icons/mdi/home')
+  Plugin->>Iconify: loadNodeIcon('mdi', 'home')
+  Iconify-->>Plugin: SVG 数据
+  Plugin->>Plugin: 编译器生成组件代码
+  Plugin-->>Vite: "export default { ... }"（Vue 组件代码）
+
+  Note over Vite: Vite 拿到组件代码（当作正常模块处理）
+</div>
+
+<p>三个 Hook 各司其职：</p>
+
+<ul style="margin-bottom: var(--space-lg); padding-left: var(--space-lg);">
+  <li><strong>resolveId</strong>：告诉 Vite"这个模块 ID 我来处理，你别去文件系统找了"</li>
+  <li><strong>loadInclude</strong>：过滤函数，快速判断某个 ID 是否归这个插件管</li>
+  <li><strong>load</strong>：实际生成模块内容——从 Iconify 数据库取 SVG，编译成组件代码</li>
+</ul>
+
+<div class="sidenote">这个 resolveId + load 的组合是虚拟模块的标准实现方式。Vite 自身的 CSS 模块、Web Worker 模块、甚至 L6 讲的 Environment API 内部都用了类似的模式。</div>
+
+<h2>二、模块 ID 解析：从字符串到图标数据</h2>
+
+<p>当插件收到 <code>~icons/mdi/home</code> 时，第一步是解析这个 ID：</p>
+
+<pre><code><span class="cmt">// 解析虚拟模块 ID</span>
+<span class="kw">const</span> PREFIX = <span class="str">'~icons/'</span>;
+
+<span class="kw">function</span> <span class="fn">resolveId</span>(id: <span class="typ">string</span>) {
+  <span class="kw">if</span> (!id.<span class="fn">startsWith</span>(PREFIX)) <span class="kw">return</span>;  <span class="cmt">// 不是我们的模块，跳过</span>
+
+  <span class="kw">const</span> path = id.<span class="fn">slice</span>(PREFIX.length);  <span class="cmt">// "mdi/home"</span>
+  <span class="kw">const</span> [collection, name] = path.<span class="fn">split</span>(<span class="str">'/'</span>);
+
+  <span class="kw">return</span> { collection, name };
+  <span class="cmt">// → { collection: 'mdi', name: 'home' }</span>
+}</code></pre>
+
+<p>实际上还支持更复杂的格式：<code>~icons/mdi/home?width=2em&amp;color=red</code>——查询参数可以覆盖图标的默认样式。这让同一个图标在不同地方可以有不同的尺寸和颜色。</p>
+
+<h2>三、图标加载：Iconify 生态</h2>
+
+<p>解析出 <code>collection</code> 和 <code>name</code> 后，插件调用 <code>@iconify/utils</code> 的 <code>loadNodeIcon</code> 函数加载图标数据：</p>
+
+<pre><code><span class="cmt">// @iconify/utils 的 loadNodeIcon</span>
+<span class="kw">const</span> iconData = <span class="kw">await</span> <span class="fn">loadNodeIcon</span>(<span class="str">'mdi'</span>, <span class="str">'home'</span>, {
+  <span class="cmt">// 可选的自定义选项</span>
+  <span class="prop">customizations</span>: {
+    <span class="fn">customize</span>(icon, props, category) {
+      <span class="cmt">// 修改 SVG 属性</span>
+      props.width = <span class="str">'1.2em'</span>;
+      props.height = <span class="str">'1.2em'</span>;
+      <span class="kw">return</span> props;
+    }
+  }
+});
+
+<span class="cmt">// iconData 包含：</span>
+<span class="cmt">// {</span>
+<span class="cmt">//   body: '&lt;path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/&gt;',</span>
+<span class="cmt">//   width: 24,</span>
+<span class="cmt">//   height: 24,</span>
+<span class="cmt">// }</span></code></pre>
+
+<p>Iconify 是目前最大的开源图标库，统一了 200+ 个图标集（Material Design、Carbon、Remix Icon、Phosphor 等）的数据格式。<code>@iconify/utils</code> 负责从这些集合中查找和加载图标——它内部有缓存机制，同一个图标不会重复加载。</p>
+
+<h3>自定义图标集</h3>
+
+<p>除了 Iconify 的在线集合，unplugin-icons 支持<strong>本地文件系统</strong>图标集——你可以把自己设计的 SVG 图标放到项目目录中：</p>
+
+<pre><code><span class="cmt">// vite.config.ts</span>
+<span class="fn">Icons</span>({
+  <span class="prop">customCollections</span>: {
+    <span class="str">'my-icons'</span>: <span class="fn">FileSystemIconLoader</span>(
+      <span class="str">'./src/assets/icons'</span>,  <span class="cmt">// SVG 文件目录</span>
+      (svg) => svg.<span class="fn">replace</span>(<span class="str">'fill'</span>, <span class="str">'stroke'</span>)  <span class="cmt">// 可选：SVG 预处理</span>
+    ),
+  },
+})
+
+<span class="cmt">// 使用：import MyIcon from '~icons/my-icons/logo'</span>
+<span class="cmt">// → 加载 ./src/assets/icons/logo.svg</span></code></pre>
+
+<p><code>FileSystemIconLoader</code> 的工作方式：把目录名作为集合名，文件名（去掉 .svg）作为图标名。加载时读取 SVG 文件内容，可选地通过回调函数做预处理。</p>
+
+<h2>四、编译器：SVG → 框架组件</h2>
+
+<p>拿到 SVG 数据后，下一步是把它变成<strong>特定框架的组件代码</strong>。这是 unplugin-icons 最精巧的部分——它内置了 11 种编译器：</p>
+
+<table>
+  <thead><tr><th>编译器</th><th>目标框架</th><th>输出格式</th></tr></thead>
+  <tbody>
+    <tr><td><code>vue3</code></td><td>Vue 3</td><td>render 函数组件</td></tr>
+    <tr><td><code>jsx</code></td><td>React / Preact</td><td>JSX 箭头函数组件</td></tr>
+    <tr><td><code>solid</code></td><td>Solid.js</td><td>Solid JSX 组件</td></tr>
+    <tr><td><code>svelte</code></td><td>Svelte 3/4/5</td><td>.svelte 组件（支持 runes）</td></tr>
+    <tr><td><code>astro</code></td><td>Astro</td><td>Astro 组件</td></tr>
+    <tr><td><code>qwik</code></td><td>Qwik</td><td>Qwik 组件</td></tr>
+    <tr><td><code>web-components</code></td><td>原生 Web Components</td><td>Custom Element 类</td></tr>
+    <tr><td><code>raw</code></td><td>无框架</td><td>原始 SVG 字符串</td></tr>
+    <tr><td><code>none</code></td><td>无</td><td>不编译（用于自定义处理）</td></tr>
+  </tbody>
+</table>
+
+<p>以 Vue 3 编译器为例，它把 SVG 数据转换成这样的组件代码：</p>
+
+<pre><code><span class="cmt">// Vue 3 编译器生成的代码（简化）</span>
+<span class="kw">import</span> { defineComponent, h } <span class="kw">from</span> <span class="str">'vue'</span>
+
+<span class="kw">export default</span> <span class="fn">defineComponent</span>({
+  <span class="prop">name</span>: <span class="str">'IconMdiHome'</span>,
+  <span class="fn">setup</span>(props) {
+    <span class="kw">return</span> () => <span class="fn">h</span>(<span class="str">'svg'</span>, {
+      <span class="prop">xmlns</span>: <span class="str">'http://www.w3.org/2000/svg'</span>,
+      <span class="prop">viewBox</span>: <span class="str">'0 0 24 24'</span>,
+      <span class="prop">width</span>: props.width || <span class="str">'1em'</span>,
+      <span class="prop">height</span>: props.height || <span class="str">'1em'</span>,
+      <span class="prop">innerHTML</span>: <span class="str">'&lt;path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/&gt;'</span>,
+      ...props,  <span class="cmt">// 透传其他 props（class, style 等）</span>
+    })
+  }
+})</code></pre>
+
+<p>React 编译器生成的则完全不同：</p>
+
+<pre><code><span class="cmt">// React/JSX 编译器生成的代码（简化）</span>
+<span class="kw">import</span> React <span class="kw">from</span> <span class="str">'react'</span>
+
+<span class="kw">export default function</span> <span class="fn">IconMdiHome</span>(props) {
+  <span class="kw">return</span> (
+    &lt;<span class="kw">svg</span>
+      <span class="prop">xmlns</span>=<span class="str">"http://www.w3.org/2000/svg"</span>
+      <span class="prop">viewBox</span>=<span class="str">"0 0 24 24"</span>
+      <span class="prop">width</span>={props.width || <span class="str">"1em"</span>}
+      <span class="prop">height</span>={props.height || <span class="str">"1em"</span>}
+      <span class="prop">dangerouslySetInnerHTML</span>={{
+        <span class="prop">__html</span>: <span class="str">'&lt;path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/&gt;'</span>
+      }}
+      {...props}
+    /&gt;
+  )
+}</code></pre>
+
+<p>同一个 SVG 数据，不同编译器输出不同框架的组件——这就是编译器模式的价值。</p>
+
+<h2>五、三级自定义体系</h2>
+
+<p>unplugin-icons 提供了三个层次的自定义能力，从粗到细：</p>
+
+<div class="mermaid">
+flowchart TD
+  subgraph level1 ["第一级：@iconify/utils 选项"]
+    direction LR
+    L1["全局配置<br/>字体大小、颜色、CSS 类"]
+  end
+
+  subgraph level2 ["第二级：iconCustomizer 回调"]
+    direction LR
+    L2["按图标自定义<br/>(collection, icon, props) => void"]
+  end
+
+  subgraph level3 ["第三级：URL 查询参数"]
+    direction LR
+    L3["按导入自定义<br/>~icons/mdi/home?width=2em&amp;color=red"]
+  end
+
+  level1 --> level2 --> level3
+
+  NOTE["优先级：查询参数 > iconCustomizer > 全局配置"]
+</div>
+
+<h3>第一级：全局默认</h3>
+
+<pre><code><span class="fn">Icons</span>({
+  <span class="prop">scale</span>: <span class="num">1.2</span>,       <span class="cmt">// 全局缩放（默认 1）</span>
+  <span class="prop">defaultStyle</span>: <span class="str">'color: red;'</span>,  <span class="cmt">// 全局内联样式</span>
+  <span class="prop">defaultClass</span>: <span class="str">'icon-base'</span>,    <span class="cmt">// 全局 CSS 类名</span>
+})</code></pre>
+
+<h3>第二级：iconCustomizer 回调</h3>
+
+<pre><code><span class="fn">Icons</span>({
+  <span class="fn">iconCustomizer</span>(collection, icon, props) {
+    <span class="cmt">// 为特定集合设置特殊样式</span>
+    <span class="kw">if</span> (collection === <span class="str">'mdi'</span>) {
+      props.<span class="prop">style</span> = <span class="str">'width: 1.5em; height: 1.5em;'</span>
+    }
+    <span class="cmt">// 为特定图标设置类名</span>
+    <span class="kw">if</span> (icon === <span class="str">'home'</span>) {
+      props.<span class="prop">class</span> = <span class="str">'nav-icon'</span>
+    }
+  }
+})</code></pre>
+
+<h3>第三级：URL 查询参数</h3>
+
+<pre><code><span class="cmt">// 在 import 语句中直接指定样式</span>
+<span class="kw">import</span> BigHome <span class="kw">from</span> <span class="str">'~icons/mdi/home?width=2em&amp;height=2em&amp;color=blue'</span>
+<span class="kw">import</span> RedHeart <span class="kw">from</span> <span class="str">'~icons/carbon/favorite?class=text-red-500'</span></code></pre>
+
+<p>查询参数的解析在 <code>resolveId</code> 阶段完成——插件把 <code>?</code> 后面的部分提取出来，传递给编译器的 props。</p>
+
+<h2>六、完整数据流</h2>
+
+<p>从一个 import 语句到最终的组件渲染，完整流程如下：</p>
+
+<div class="mermaid">
+flowchart TD
+  subgraph resolve ["resolveId 阶段"]
+    direction TB
+    IMPORT["import MdiHome from '~icons/mdi/home'"] --> CHECK{"以 ~icons/ 开头？"}
+    CHECK -->|"否"| SKIP["交给其他插件处理"]
+    CHECK -->|"是"| PARSE["解析 collection=mdi, name=home"]
+    PARSE --> QUERY["提取查询参数（如有）"]
+  end
+
+  subgraph load ["load 阶段"]
+    direction TB
+    LOAD["load() 被调用"] --> ICONIFY["loadNodeIcon('mdi', 'home')"]
+    ICONIFY --> CUSTOM["应用 iconCustomizer"]
+    CUSTOM --> MERGE["合并查询参数覆盖"]
+  end
+
+  subgraph compile ["编译阶段"]
+    direction TB
+    SVG["SVG 数据"] --> COMPILER{"compiler 类型？"}
+    COMPILER -->|"vue3"| VUE["生成 Vue 3 render 函数"]
+    COMPILER -->|"jsx"| REACT["生成 React JSX 组件"]
+    COMPILER -->|"solid"| SOLID["生成 Solid 组件"]
+    COMPILER -->|"raw"| RAW["返回原始 SVG 字符串"]
+  end
+
+  subgraph vite ["Vite 处理"]
+    direction TB
+    CODE["组件代码字符串"] --> TRANSFORM["Vite transform 管道"]
+    TRANSFORM --> HMR["注册到 Module Graph"]
+    HMR --> READY["浏览器可加载"]
+  end
+
+  resolve --> load --> compile --> vite
+</div>
+
+<h2>七、与 Vite 模块图的集成</h2>
+
+<p>虚拟模块生成后，Vite 会把它当作普通模块处理——加入 Module Graph、支持 HMR、参与构建。但有一个特殊之处：虚拟模块没有真实的文件路径，所以文件系统的变更不会触发它的更新。</p>
+
+<p>unplugin-icons 通过 <code>configureServer</code> Hook 监听自定义图标集的目录变化：</p>
+
+<pre><code><span class="fn">configureServer</span>(server) {
+  <span class="kw">if</span> (hasCustomCollections) {
+    <span class="kw">const</span> watcher = chokidar.<span class="fn">watch</span>(customPaths);
+    watcher.<span class="fn">on</span>(<span class="str">'change'</span>, (path) => {
+      <span class="cmt">// 找到使用了这个图标的所有模块</span>
+      <span class="kw">const</span> moduleId = <span class="fn">resolveModuleId</span>(path);
+      <span class="cmt">// 触发 HMR 更新</span>
+      <span class="kw">const</span> mod = server.moduleGraph.<span class="fn">getModuleById</span>(moduleId);
+      <span class="kw">if</span> (mod) {
+        server.moduleGraph.<span class="fn">invalidateModule</span>(mod);
+        server.ws.<span class="fn">send</span>({ <span class="prop">type</span>: <span class="str">'full-reload'</span> });
+      }
+    });
+  }
+}</code></pre>
+
+<p>这让我们回到 L2 的 Module Graph 知识——Vite 的 HMR 是基于模块图的精确更新。虚拟模块虽然没有文件路径，但通过 <code>invalidateModule</code> 可以强制重新加载。</p>
+
+<div class="callout-pitfall">
+  <p>Iconify 在线集合的图标不受 HMR 影响——它们来自 npm 包（<code>@iconify-json/mdi</code> 等），更新需要重新安装包。只有 <code>customCollections</code> 的本地 SVG 文件支持热更新。</p>
+</div>
+
+<h2>八、性能优化：缓存策略</h2>
+
+<p>图标编译是一个相对昂贵的操作（SVG 解析 + 代码生成）。unplugin-icons 的缓存策略分两层：</p>
+
+<ul style="margin-bottom: var(--space-lg); padding-left: var(--space-lg);">
+  <li><strong>Iconify 层</strong>：<code>@iconify/utils</code> 内部缓存已加载的图标数据。同一个图标多次 import 不会重复读取 JSON 文件</li>
+  <li><strong>Vite 层</strong>：编译后的组件代码进入 Vite 的 Module Graph，后续请求直接从缓存返回，不会重新调用 <code>load</code> Hook</li>
+</ul>
+
+<p>这意味着每个图标只会被加载和编译一次——即使你在 20 个文件中 import 同一个图标，<code>loadNodeIcon</code> 也只执行一次。</p>
+
+<h2>九、实战：电商项目中的图标方案</h2>
+
+<p>假设你正在开发一个电商后台管理系统，需要 200+ 个图标。传统方案是下载 SVG 文件手动管理，unplugin-icons 的方案是：</p>
+
+<pre><code><span class="cmt">// 1. 安装需要的图标集（按需，只装用到的）</span>
+<span class="cmt">// npm i -D @iconify-json/mdi @iconify-json/carbon</span>
+
+<span class="cmt">// 2. vite.config.ts</span>
+<span class="kw">import</span> Icons <span class="kw">from</span> <span class="str">'unplugin-icons/vite'</span>
+
+<span class="kw">export default</span> <span class="fn">defineConfig</span>({
+  <span class="prop">plugins</span>: [
+    <span class="fn">Icons</span>({
+      <span class="prop">compiler</span>: <span class="str">'vue3'</span>,     <span class="cmt">// Vue 3 项目</span>
+      <span class="prop">scale</span>: <span class="num">1.2</span>,
+      <span class="prop">defaultClass</span>: <span class="str">'icon'</span>,
+      <span class="prop">customCollections</span>: {
+        <span class="str">'biz'</span>: <span class="fn">FileSystemIconLoader</span>(<span class="str">'./src/assets/biz-icons'</span>),
+      },
+    }),
+    <span class="cmt">// 配合 auto-import 实现零 import</span>
+    <span class="fn">AutoImport</span>({
+      <span class="prop">resolvers</span>: [
+        <span class="fn">IconsResolver</span>({
+          <span class="prop">prefix</span>: <span class="str">'Icon'</span>,  <span class="cmt">// 组件名以 Icon 开头</span>
+        }),
+      ],
+    }),
+  ],
+})
+
+<span class="cmt">// 3. 在组件中直接使用——无需 import！</span>
+<span class="cmt">// &lt;IconMdiHome /&gt;       → mdi 集合的 home 图标</span>
+<span class="cmt">// &lt;IconCarbonDashboard /&gt; → carbon 集合的 dashboard 图标</span>
+<span class="cmt">// &lt;IconBizLogo /&gt;       → 自定义业务图标</span></code></pre>
+
+<p>注意这里 unplugin-icons 和 unplugin-auto-import 的<strong>联动</strong>：<code>IconsResolver</code> 让 auto-import 能识别图标组件名，自动注入 import。两个插件配合实现了"写组件名就能用图标"的体验。</p>
+
+<h2>十、设计启示</h2>
+
+<p>unplugin-icons 展示了三个高级模式：</p>
+
+<p><strong>模式一：虚拟模块。</strong>当你的插件需要生成"不存在的文件"时，用 <code>resolveId</code> + <code>load</code> 组合。这个模式适用于代码生成、资源转换、API 代理等场景。L4 中 plugin-vue 的 SFC 编译也用了类似思路。</p>
+
+<p><strong>模式二：编译器抽象。</strong>把"数据"（SVG）和"表示"（框架组件代码）分离，通过可切换的编译器适配不同框架。这让同一套图标数据能服务 Vue、React、Svelte 等任何框架。</p>
+
+<p><strong>模式三：插件联动。</strong>unplugin-icons 提供 <code>IconsResolver</code>，让 auto-import 能识别图标组件。插件之间通过 Resolver 接口协作，而不是互相依赖——这是健康的插件生态应有的样子。</p>
+
+<div class="callout-deep">
+  <p>回顾三课插件专题的演进：vite-aliases 用了 1 个 Hook（config），auto-import 用了 1 个核心 Hook（transform）+ DTS 生成，unplugin-icons 用了 3 个 Hook（resolveId + loadInclude + load）+ configureServer。复杂度递增，但每个插件都选择了<strong>恰好够用</strong>的 Hook 组合——没有过度设计，也没有功能缺失。这就是生产级 Vite 插件的设计之道。</p>
+</div>
+
+<div class="section-divider">· · ·</div>
+
+<h2>知识检测</h2>
+
+<div class="quiz">
+  <h3>Q1：unplugin-icons 的虚拟模块是通过哪组 Hook 实现的？</h3>
+  <div class="quiz-question">
+    <ul class="quiz-options">
+      <li data-explanation="config Hook 用于修改 Vite 配置，不能生成虚拟模块内容。">config + configResolved</li>
+      <li data-correct="true" data-explanation="resolveId 拦截模块解析（告诉 Vite '我来处理这个 ID'），load 返回生成的模块内容。这是虚拟模块的标准实现模式。">resolveId + load</li>
+      <li data-explanation="configureServer 用于扩展开发服务器中间件，transform 用于转换已有模块的代码——它们不能创建不存在的模块。">configureServer + transform</li>
+      <li data-explanation="handleHotUpdate 处理 HMR 更新，buildEnd 在构建结束后触发——它们和模块创建无关。">handleHotUpdate + buildEnd</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+</div>
+
+<div class="quiz">
+  <h3>Q2：unplugin-icons 内置了多种编译器（vue3、jsx、solid 等），这种设计的核心优势是什么？</h3>
+  <div class="quiz-question">
+    <ul class="quiz-options">
+      <li data-explanation="编译器的目的不是性能优化——是让同一份 SVG 数据能在不同框架中使用。">让图标渲染性能更好</li>
+      <li data-correct="true" data-explanation="SVG 数据是框架无关的，但组件代码是框架特定的。通过可切换的编译器，同一套图标数据能生成 Vue、React、Svelte 等任何框架的组件代码——一套数据，多套输出。">同一套图标数据能生成不同框架的组件代码，实现跨框架复用</li>
+      <li data-explanation="编译器不减少图标集的数据量——SVG 数据来自 Iconify，和编译器无关。">减小图标集的 npm 包体积</li>
+      <li data-explanation="编译器的目的是跨框架适配，不是处理 SVG 兼容性。不同框架的 SVG 渲染基本一致。">自动处理不同浏览器对 SVG 的兼容性差异</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+</div>
+
+<div class="quiz">
+  <h3>Q3：<code>IconsResolver</code> 在 unplugin-auto-import 中的作用是什么？</h3>
+  <div class="quiz-question">
+    <ul class="quiz-options">
+      <li data-explanation="IconsResolver 不负责编译 SVG——那是 unplugin-icons 的 load Hook 的工作。">将 SVG 编译为框架组件</li>
+      <li data-correct="true" data-explanation="IconsResolver 让 auto-import 能识别以特定前缀（如 Icon）开头的组件名，自动为它们注入 import 语句。这样你在模板中写 &lt;IconMdiHome /&gt; 就不需要手动 import 了。">让 auto-import 识别图标组件名并自动注入 import</li>
+      <li data-explanation="IconsResolver 不管理图标缓存——缓存由 @iconify/utils 和 Vite Module Graph 处理。">缓存已加载的图标数据</li>
+      <li data-explanation="IconsResolver 不处理文件监听——那是 configureServer + chokidar 的工作。">监听自定义图标集的文件变化</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+</div>
+
+<div class="quiz">
+  <h3>Q4：在 unplugin-icons 的三级自定义体系中，如果全局配置 scale=1.2、iconCustomizer 设置 width=2em、URL 查询参数指定 width=3em，最终图标的宽度是多少？</h3>
+  <div class="quiz-question">
+    <ul class="quiz-options">
+      <li data-explanation="全局配置优先级最低，会被更具体的设置覆盖。">1.2em（全局 scale）</li>
+      <li data-explanation="iconCustomizer 会覆盖全局配置，但会被查询参数覆盖。">2em（iconCustomizer）</li>
+      <li data-correct="true" data-explanation="优先级是：URL 查询参数 > iconCustomizer > 全局配置。查询参数最具体（针对单个 import），所以优先级最高。">3em（URL 查询参数）</li>
+      <li data-explanation="三个设置不会合并——高优先级直接覆盖低优先级的同名属性。">三个值取平均（约 2.07em）</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+</div>
+
+<div class="lesson-footer">
+  <p>推荐阅读：<a href="https://github.com/unplugin/unplugin-icons" target="_blank">unplugin-icons GitHub 仓库</a></p>
+  <p>延伸阅读：<a href="https://iconify.design/docs/icons/" target="_blank">Iconify 文档</a>（图标数据格式） · <a href="https://github.com/unplugin/unplugin" target="_blank">Unplugin</a>（跨构建工具框架）</p>
+  <p>上一课：<a href="0008-auto-import.html">L8 - 插件源码剖析：unplugin-auto-import</a></p>
+  <p style="margin-top: var(--space-md); color: #999; font-size: 0.82rem;">有任何疑问？随时向你的 AI 助教提问。</p>
+</div>
+
+<script>
+document.querySelectorAll('.quiz-options').forEach(function(options) {
+  options.querySelectorAll('li').forEach(function(option) {
+    option.addEventListener('click', function() {
+      var feedback = this.closest('.quiz-question').querySelector('.quiz-feedback');
+      var isCorrect = this.hasAttribute('data-correct');
+      var explanation = this.getAttribute('data-explanation');
+
+      options.querySelectorAll('li').forEach(function(li) {
+        li.classList.remove('correct', 'wrong');
+        li.style.pointerEvents = 'none';
+      });
+
+      this.classList.add(isCorrect ? 'correct' : 'wrong');
+      feedback.textContent = explanation;
+      feedback.className = 'quiz-feedback show ' + (isCorrect ? 'correct-fb' : 'wrong-fb');
+    });
+  });
+});
+</script>
+
+</body>
+</html>

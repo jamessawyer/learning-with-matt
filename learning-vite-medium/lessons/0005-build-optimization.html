@@ -1,0 +1,703 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>L5 - 构建优化与性能调优</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <script>mermaid.initialize({startOnLoad:true, theme:'neutral'});</script>
+</head>
+<body>
+
+<h1>构建优化与性能调优</h1>
+
+<div class="lesson-meta">
+  <span>L5 · 核心课</span>
+  <span>约 35 分钟</span>
+  <span><a href="../ROADMAP.md">返回路线图</a></span>
+</div>
+
+<div class="progress-bar">
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step active"></div>
+  <div class="progress-step"></div>
+</div>
+
+<div class="epigraph">
+  "Performance is not a feature. It's a contract with your users."
+  <cite>— Vite 团队</cite>
+</div>
+
+<p>前四课我们建立了 Vite 的完整心智模型：架构全貌、开发服务器的 ESM 机制、Rolldown 生产构建引擎、插件系统的扩展能力。从这一课开始，我们要把这些知识转化为实际的工程产出——<strong>让你的项目构建更快、产物更小、体验更好</strong>。</p>
+
+<p>这一课是六级路线图中最"实战"的一课。我们不讲空洞的理论，而是围绕一个真实的电商项目场景，从分包策略、Tree-shaking 失效诊断、预加载优化、构建分析、开发体验、到性能诊断，走一遍完整的优化流程。</p>
+
+<div class="callout-analogy">
+  <p>把构建优化想象成物流仓储优化。你的代码仓库就像一个巨大的仓库，里面堆满了商品（模块）。分包策略是"怎么把商品打包到不同的货车上"；Tree-shaking 是"把没人买的商品从货车上搬下来"；预加载是"提前把下一站要卸的货搬到车门口"；构建分析是"盘点仓库，看看哪些角落堆满了没用的东西"。</p>
+</div>
+
+<h2>一、分包策略：把代码装进正确的"货车"</h2>
+
+<p>分包（Code Splitting）是构建优化中最重要的一环。它的目标很简单：<strong>让用户只下载当前页面需要的代码</strong>。</p>
+
+<p>想象一个电商首页：用户只需要首页组件、路由、公共 UI 组件和状态管理库。但如果不做分包，用户可能会被迫下载整个商品详情页、购物车、结算流程的代码——可能超过 1MB。通过分包，我们可以把初始包控制在 200KB 以内。</p>
+
+<h3>动态导入：分包的基础</h3>
+
+<p>最直接的分包方式是动态 <code>import()</code>。当 Rolldown 遇到动态导入时，会自动把它拆成一个独立的 chunk：</p>
+
+<pre><code><span class="cmt">// router.ts — 路由级别的代码分割</span>
+<span class="kw">const</span> routes = [
+  {
+    <span class="prop">path</span>: <span class="str">'/'</span>,
+    <span class="prop">component</span>: () => <span class="kw">import</span>(<span class="str">'./pages/Home.vue'</span>)     <span class="cmt">// 首页 chunk</span>
+  },
+  {
+    <span class="prop">path</span>: <span class="str">'/product/:id'</span>,
+    <span class="prop">component</span>: () => <span class="kw">import</span>(<span class="str">'./pages/Product.vue'</span>)  <span class="cmt">// 商品详情 chunk</span>
+  },
+  {
+    <span class="prop">path</span>: <span class="str">'/cart'</span>,
+    <span class="prop">component</span>: () => <span class="kw">import</span>(<span class="str">'./pages/Cart.vue'</span>)     <span class="cmt">// 购物车 chunk</span>
+  },
+  {
+    <span class="prop">path</span>: <span class="str">'/checkout'</span>,
+    <span class="prop">component</span>: () => <span class="kw">import</span>(<span class="str">'./pages/Checkout.vue'</span>)  <span class="cmt">// 结算 chunk</span>
+  }
+]</code></pre>
+
+<p>动态导入是"自然"的分包方式——你不需要额外的配置，Rolldown 会自动为每个动态导入创建一个独立的 chunk。大多数情况下，路由级别的分割已经够用了。</p>
+
+<h3>advancedChunks：精细控制分包（Vite 8）</h3>
+
+<p>但光靠动态导入还不够。考虑这个问题：你的首页和商品详情页都用了 Ant Design Vue 的 <code>Button</code>、<code>Modal</code>、<code>Table</code> 组件。如果不做额外配置，这些公共代码会被打进"入口 chunk"（entry chunk），导致初始包过大。</p>
+
+<p>Vite 8 引入了 <code>build.advancedChunks</code> API（替代了旧的 <code>manualChunks</code>），让你可以基于模块路径的正则表达式来精确控制分包：</p>
+
+<pre><code><span class="cmt">// vite.config.ts</span>
+<span class="kw">export default</span> <span class="fn">defineConfig</span>({
+  <span class="prop">build</span>: {
+    <span class="prop">advancedChunks</span>: {
+      <span class="prop">groups</span>: [
+        {
+          <span class="cmt">// 把 node_modules 中的 UI 库单独拆出来</span>
+          <span class="prop">name</span>: <span class="str">'vendor-ui'</span>,
+          <span class="prop">test</span>: <span class="str">/[\\/]node_modules[\\/](ant-design-vue|@ant-design)[\\/]/</span>,
+          <span class="prop">minSize</span>: <span class="num">10000</span>,    <span class="cmt">// 最小 10KB 才拆</span>
+          <span class="prop">maxSize</span>: <span class="num">250000</span>,   <span class="cmt">// 最大 250KB，超过会继续拆</span>
+          <span class="prop">minModules</span>: <span class="num">3</span>,     <span class="cmt">// 至少 3 个模块才成组</span>
+        },
+        {
+          <span class="cmt">// 把图表库单独拆出来（只在报表页用到）</span>
+          <span class="prop">name</span>: <span class="str">'vendor-charts'</span>,
+          <span class="prop">test</span>: <span class="str">/[\\/]node_modules[\\/](echarts|zrender)[\\/]/</span>,
+          <span class="prop">minSize</span>: <span class="num">5000</span>,
+        },
+        {
+          <span class="cmt">// 把其他第三方库归到一个通用 chunk</span>
+          <span class="prop">name</span>: <span class="str">'vendor-common'</span>,
+          <span class="prop">test</span>: <span class="str">/[\\/]node_modules[\\/]/</span>,
+          <span class="prop">minSize</span>: <span class="num">10000</span>,
+        }
+      ]
+    }
+  }
+})</code></pre>
+
+<div class="callout-deep">
+  <p><strong>advancedChunks vs manualChunks：</strong>旧的 <code>manualChunks</code> 需要你手动列出每个模块属于哪个 chunk，配置冗长且难以维护。<code>advancedChunks</code> 用正则匹配 + 大小组合条件，更加灵活。它还支持 <code>minSize</code>（避免拆出太小的 chunk）和 <code>maxSize</code>（避免单个 chunk 过大），让 Rolldown 在满足条件的前提下自动做出最优的分包决策。</p>
+</div>
+
+<h3>分包的决策流程</h3>
+
+<p>面对一个实际项目，分包策略应该怎么定？下面这个流程图展示了决策思路：</p>
+
+<div class="mermaid">
+flowchart TD
+  A["分析构建产物\nrollup-plugin-visualizer"] --> B{"入口 chunk\n大于 200KB?"}
+  B -->|"否"| OK["分包策略合理"]
+  B -->|"是"| C{"有大型第三方库?"}
+  C -->|"是"| D["用 advancedChunks\n拆出 vendor chunk"]
+  C -->|"否"| E{"有按路由的\n动态导入?"}
+  E -->|"否"| F["添加路由级\ndynamic import"]
+  E -->|"是"| G{"公共模块\n被多个入口引用?"}
+  G -->|"是"| H["配置 advancedChunks\ngroups 提取公共模块"]
+  G -->|"否"| I["检查是否有\n可延迟加载的模块"]
+  D --> J["重新构建\n验证效果"]
+  F --> J
+  H --> J
+  I --> J
+  J --> A
+
+  style A fill:#eef2ff,stroke:#4338ca,color:#2d2a26
+  style OK fill:#f0fdf4,stroke:#16a34a,color:#2d2a26
+  style J fill:#fefce8,stroke:#a16207,color:#2d2a26
+</div>
+
+<div class="callout-tip">
+  <p><strong>分包的黄金法则：</strong>目标是将初始加载的 JS 控制在 200KB 以下（gzip 后）。单个 chunk 的理想大小是 50-200KB。太小的 chunk（小于 10KB）反而会增加 HTTP 请求开销，得不偿失。</p>
+</div>
+
+<h2>二、Tree-shaking 深入：搬下没人买的"商品"</h2>
+
+<p>在 L3 中我们已经了解了 Tree-shaking 的基本原理——Rolldown 会分析 ES Module 的 <code>import</code>/<code>export</code> 语句，把没有被引用的导出标记删除。但在实际项目中，Tree-shaking 经常会"失效"，导致大量无用代码留在最终产物中。</p>
+
+<p>这一节，我们来系统地诊断 Tree-shaking 失效的场景，并给出解决方案。</p>
+
+<h3>失效场景一：CommonJS 导入</h3>
+
+<p>这是最常见的"隐形杀手"。当你导入一个 CJS 模块时，Rolldown 无法做静态分析，只能把整个模块都保留：</p>
+
+<pre><code><span class="cmt">// 反面案例：CJS 模块无法 tree-shake</span>
+<span class="kw">import</span> lodash <span class="kw">from</span> <span class="str">'lodash'</span>          <span class="cmt">// 整个 lodash 都被打入！</span>
+lodash.<span class="fn">debounce</span>(handleSearch, <span class="num">300</span>)
+
+<span class="cmt">// 正确做法 1：使用具名导入（需要库本身支持 ESM）</span>
+<span class="kw">import</span> { debounce } <span class="kw">from</span> <span class="str">'lodash-es'</span>  <span class="cmt">// 只打入 debounce</span>
+
+<span class="cmt">// 正确做法 2：使用按需导入包</span>
+<span class="kw">import</span> debounce <span class="kw">from</span> <span class="str">'lodash.debounce'</span> <span class="cmt">// 只打入 debounce</span></code></pre>
+
+<h3>失效场景二：默认导出整个对象</h3>
+
+<pre><code><span class="cmt">// utils/constants.ts — 反面案例</span>
+<span class="kw">export default</span> {
+  <span class="prop">MAX_RETRY</span>: <span class="num">3</span>,
+  <span class="prop">TIMEOUT</span>: <span class="num">5000</span>,
+  <span class="prop">API_BASE</span>: <span class="str">'https://api.example.com'</span>,
+  <span class="cmt">// ... 还有 50 个常量</span>
+}
+
+<span class="cmt">// 使用时：</span>
+<span class="kw">import</span> constants <span class="kw">from</span> <span class="str">'./utils/constants'</span>
+console.<span class="fn">log</span>(constants.<span class="prop">MAX_RETRY</span>)
+<span class="cmt">// Rolldown 无法确定 MAX_RETRY 是否有副作用，整个对象都保留</span>
+
+<span class="cmt">// 正确做法：使用具名导出</span>
+<span class="kw">export const</span> <span class="prop">MAX_RETRY</span> = <span class="num">3</span>
+<span class="kw">export const</span> <span class="prop">TIMEOUT</span> = <span class="num">5000</span>
+<span class="cmt">// 使用时只导入需要的：</span>
+<span class="kw">import</span> { <span class="prop">MAX_RETRY</span> } <span class="kw">from</span> <span class="str">'./utils/constants'</span></code></pre>
+
+<h3>失效场景三：模块的副作用</h3>
+
+<p>如果一个模块在顶层执行了代码（比如修改全局变量、注册 polyfill），Rolldown 不敢删除它——因为可能有其他模块依赖这些副作用。</p>
+
+<pre><code><span class="cmt">// polyfills.ts — 这个模块有副作用</span>
+<span class="kw">import</span> <span class="str">'core-js/stable'</span>     <span class="cmt">// 纯副作用：注入 polyfill</span>
+window.<span class="prop">__APP_VERSION__</span> = <span class="str">'1.0.0'</span>  <span class="cmt">// 副作用：修改全局</span>
+
+<span class="cmt">// 如果你在 main.ts 中 import 了这个文件但没有用到任何导出</span>
+<span class="kw">import</span> <span class="str">'./polyfills'</span>
+<span class="cmt">// Rolldown 会保留整个 polyfills.ts，因为它有副作用</span></code></pre>
+
+<p>这就是 <code>sideEffects</code> 字段发挥作用的地方。在 <code>package.json</code> 中声明：</p>
+
+<pre><code>{
+  <span class="str">"sideEffects"</span>: [
+    <span class="str">"./src/polyfills.ts"</span>,
+    <span class="str">"./src/global.css"</span>
+  ]
+}</code></pre>
+
+<p>这样 Rolldown 就知道：除了 <code>polyfills.ts</code> 和 <code>global.css</code>，其他文件如果没有被引用，都可以安全删除。</p>
+
+<h3>失效场景四：Barrel 文件（index.ts 聚合导出）</h3>
+
+<div class="callout-pitfall">
+  <p><strong>Barrel 文件是 Tree-shaking 的头号敌人。</strong>所谓 Barrel 文件，就是 <code>index.ts</code> 中用 <code>export * from</code> 聚合了所有子模块的导出。Rolldown 必须加载和解析所有子模块才能确定最终导出什么，这会导致所有子模块都被打入产物，即使你只用了其中一个函数。</p>
+</div>
+
+<pre><code><span class="cmt">// components/index.ts — 典型的 Barrel 文件</span>
+<span class="kw">export</span> * <span class="kw">from</span> <span class="str">'./Button'</span>
+<span class="kw">export</span> * <span class="kw">from</span> <span class="str">'./Modal'</span>
+<span class="kw">export</span> * <span class="kw">from</span> <span class="str">'./Table'</span>
+<span class="kw">export</span> * <span class="kw">from</span> <span class="str">'./DatePicker'</span>
+<span class="cmt">// ... 还有 50 个组件</span>
+
+<span class="cmt">// 使用时：</span>
+<span class="kw">import</span> { <span class="prop">Button</span> } <span class="kw">from</span> <span class="str">'./components'</span>
+<span class="cmt">// 所有 50+ 个组件都被打入了！</span>
+
+<span class="cmt">// 正确做法：直接从子路径导入</span>
+<span class="kw">import</span> { <span class="prop">Button</span> } <span class="kw">from</span> <span class="str">'./components/Button'</span></code></pre>
+
+<h3>诊断 Tree-shaking 失效</h3>
+
+<p>怎么发现你的项目中有哪些 Tree-shaking 失效？结合构建分析工具（后面会讲），重点关注以下信号：</p>
+
+<div class="mermaid">
+flowchart LR
+  A["构建产物分析"] --> B{"某个 chunk\n异常大?"}
+  B -->|"是"| C{"包含未使用的\n第三方库?"}
+  C -->|"是"| D["检查是否 CJS 导入\n换用 ESM 版本"]
+  C -->|"否"| E{"包含未使用的\n内部模块?"}
+  E -->|"是"| F["检查 Barrel 文件\n改为直接导入"]
+  E -->|"否"| G{"模块体积与\n预期不符?"}
+  G -->|"是"| H["检查默认导出对象\n改为具名导出"]
+  G -->|"否"| I["检查 sideEffects\n声明是否正确"]
+  B -->|"否"| OK["Tree-shaking\n工作正常"]
+
+  style A fill:#eef2ff,stroke:#4338ca,color:#2d2a26
+  style OK fill:#f0fdf4,stroke:#16a34a,color:#2d2a26
+  style D fill:#fef2f2,stroke:#b91c1c,color:#2d2a26
+  style F fill:#fef2f2,stroke:#b91c1c,color:#2d2a26
+  style H fill:#fef2f2,stroke:#b91c1c,color:#2d2a26
+</div>
+
+<h2>三、预加载策略：提前把"货"搬到门口</h2>
+
+<p>分包之后，用户导航到新页面时需要动态加载对应的 chunk。如果不做任何优化，用户点击链接后会出现短暂的"空白等待"——浏览器需要先下载 JS，再执行。</p>
+
+<p><code>&lt;link rel="modulepreload"&gt;</code> 可以解决这个问题。它告诉浏览器："这个模块等会儿要用，趁现在网络空闲先下载下来。"</p>
+
+<h3>Vite 的自动 modulepreload</h3>
+
+<p>Vite 会自动为入口 chunk 的依赖生成 <code>modulepreload</code> 链接。构建后的 <code>index.html</code> 会包含类似这样的内容：</p>
+
+<pre><code><span class="cmt">&lt;!-- Vite 自动生成的预加载链接 --&gt;</span>
+&lt;<span class="kw">link</span> <span class="prop">rel</span>=<span class="str">"modulepreload"</span> <span class="prop">href</span>=<span class="str">"/assets/vendor-common-a1b2c3.js"</span>&gt;
+&lt;<span class="kw">link</span> <span class="prop">rel</span>=<span class="str">"modulepreload"</span> <span class="prop">href</span>=<span class="str">"/assets/vendor-ui-d4e5f6.js"</span>&gt;
+&lt;<span class="kw">link</span> <span class="prop">rel</span>=<span class="str">"modulepreload"</span> <span class="prop">href</span>=<span class="str">"/assets/index-g7h8i9.js"</span>&gt;
+&lt;<span class="kw">link</span> <span class="prop">rel</span>=<span class="str">"stylesheet"</span> <span class="prop">href</span>=<span class="str">"/assets/index-j1k2l3.css"</span>&gt;</code></pre>
+
+<p>这意味着当浏览器解析 <code>index.html</code> 时，会立即开始并行下载这些模块，而不是等到 JS 执行到 <code>import</code> 语句时才开始。对于首屏加载，这可以节省数百毫秒。</p>
+
+<h3>配置 modulePreload</h3>
+
+<p>你可以通过 <code>build.modulePreload</code> 来控制预加载行为：</p>
+
+<pre><code><span class="cmt">// vite.config.ts</span>
+<span class="kw">export default</span> <span class="fn">defineConfig</span>({
+  <span class="prop">build</span>: {
+    <span class="prop">modulePreload</span>: {
+      <span class="cmt">// 只预加载入口 chunk 的直接依赖（默认行为）</span>
+      <span class="prop">resolveDependencies</span>: <span class="kw">false</span>,
+
+      <span class="cmt">// 或者：递归预加载所有依赖（更激进，适合小型项目）</span>
+      <span class="cmt">// resolveDependencies: 'all',</span>
+    }
+  }
+})</code></pre>
+
+<div class="callout-deep">
+  <p><strong>resolveDependencies 的选择：</strong>设为 <code>false</code>（默认），只预加载入口 chunk 直接引用的模块，预加载数量少，适合大型项目。设为 <code>'all'</code>，会递归预加载所有间接依赖，预加载更全面，但会产生大量 HTTP 请求。对于中小型项目（总 chunk 数小于 20 个），<code>'all'</code> 是更好的选择。</p>
+</div>
+
+<h3>CSS 的代码分割</h3>
+
+<p>Vite 会自动为每个 JS chunk 提取对应的 CSS。如果你的商品详情页 chunk 有专属的样式，这些 CSS 只会在用户导航到详情页时才加载——不需要额外配置。</p>
+
+<p>但要注意一个陷阱：如果你在组件的 <code>&lt;style&gt;</code> 中使用了 <code>@import</code> 引入全局样式文件，这份全局样式可能会被重复打入多个 chunk。解决方案是把全局样式放在入口文件中引入，而不是分散在各个组件里。</p>
+
+<h2>四、构建分析：给仓库"盘点"</h2>
+
+<p>优化的前提是"看见"。你需要清楚地知道每个 chunk 里装了什么，才能做出正确的优化决策。</p>
+
+<h3>rollup-plugin-visualizer</h3>
+
+<p>这是最流行的构建分析工具。它会生成一个交互式的"树状图"或"矩形图"，直观展示每个模块在产物中的体积占比：</p>
+
+<pre><code><span class="cmt">// 安装</span>
+npm install -D rollup-plugin-visualizer
+
+<span class="cmt">// vite.config.ts</span>
+<span class="kw">import</span> { visualizer } <span class="kw">from</span> <span class="str">'rollup-plugin-visualizer'</span>
+
+<span class="kw">export default</span> <span class="fn">defineConfig</span>({
+  <span class="prop">plugins</span>: [
+    <span class="fn">visualizer</span>({
+      <span class="prop">filename</span>: <span class="str">'dist/stats.html'</span>,  <span class="cmt">// 输出分析报告</span>
+      <span class="prop">title</span>: <span class="str">'Bundle Analysis'</span>,
+      <span class="prop">open</span>: <span class="kw">true</span>,                    <span class="cmt">// 构建后自动打开</span>
+    })
+  ]
+})</code></pre>
+
+<div class="sidenote">运行 <code>vite build</code> 后，浏览器会自动打开 <code>stats.html</code>。你会看到一张彩色的矩形图——面积越大的矩形代表体积越大的模块。找到那些"大块头"，就是优化的起点。</div>
+
+<p>visualizer 支持三种可视化模式：<code>treemap</code>（树状图，看整体占比）、<code>sunburst</code>（旭日图，看层级关系）、<code>network</code>（网络图，看模块依赖关系）。推荐从 <code>treemap</code> 开始——它最直观。</p>
+
+<h3>分析实战：电商项目的典型发现</h3>
+
+<p>对一个中型电商项目做构建分析，你通常会发现这些"大头"：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>模块</th>
+      <th>原始大小</th>
+      <th>Gzip 后</th>
+      <th>优化建议</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>echarts</td>
+      <td>~1MB</td>
+      <td>~300KB</td>
+      <td>按需导入，只引入用到的图表类型</td>
+    </tr>
+    <tr>
+      <td>ant-design-vue</td>
+      <td>~800KB</td>
+      <td>~200KB</td>
+      <td>确保按需导入，避免 Barrel 文件</td>
+    </tr>
+    <tr>
+      <td>moment.js</td>
+      <td>~300KB</td>
+      <td>~70KB</td>
+      <td>替换为 dayjs（~7KB）</td>
+    </tr>
+    <tr>
+      <td>lodash</td>
+      <td>~500KB</td>
+      <td>~100KB</td>
+      <td>换用 lodash-es + 具名导入</td>
+    </tr>
+    <tr>
+      <td>core-js</td>
+      <td>~200KB</td>
+      <td>~50KB</td>
+      <td>精确配置 targets，减少不必要的 polyfill</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="callout-analogy">
+  <p>构建分析就像用 X 光检查行李。你一眼就能看到箱子里最大的东西是什么——然后决定：这个真的需要带吗？有没有更小的替代品？能不能到了目的地再买？</p>
+</div>
+
+<h2>五、开发体验优化：让日常开发更顺畅</h2>
+
+<p>生产构建优化是"面向用户"的，开发体验优化是"面向自己"的。你在开发时等待冷启动、HMR 更新的每一秒，都是可以通过配置来缩短的。</p>
+
+<h3>server.warmup：预热常用模块</h3>
+
+<p>开发服务器启动后，第一次访问页面时会有一个"冷启动"延迟——Vite 需要按需转换你导入的每个模块。如果入口文件依赖很多模块，第一次加载可能要等好几秒。</p>
+
+<p><code>server.warmup</code> 让你在启动时就预转换一批常用模块：</p>
+
+<pre><code><span class="cmt">// vite.config.ts</span>
+<span class="kw">export default</span> <span class="fn">defineConfig</span>({
+  <span class="prop">server</span>: {
+    <span class="prop">warmup</span>: {
+      <span class="prop">clientFiles</span>: [
+        <span class="str">'./src/main.ts'</span>,              <span class="cmt">// 入口文件</span>
+        <span class="str">'./src/router/index.ts'</span>,      <span class="cmt">// 路由（及其引用的页面组件）</span>
+        <span class="str">'./src/stores/index.ts'</span>,      <span class="cmt">// 状态管理</span>
+      ],
+      <span class="prop">ssrFiles</span>: [
+        <span class="str">'./src/entry-server.ts'</span>,
+      ]
+    }
+  }
+})</code></pre>
+
+<div class="callout-warn">
+  <p>不要把所有文件都加到 warmup 里！warmup 会拖慢服务器启动速度。只预热你"打开浏览器后最先访问"的那几个模块就够了——通常是入口、路由和首页组件。</p>
+</div>
+
+<h3>optimizeDeps：控制依赖预构建</h3>
+
+<p>在 L2 中我们学过依赖预构建——Vite 会把 <code>node_modules</code> 中的 CJS/UMD 模块转换成 ESM 格式，并合并到缓存中。默认情况下 Vite 会自动检测需要预构建的依赖，但有时候你需要手动干预：</p>
+
+<pre><code><span class="cmt">// vite.config.ts</span>
+<span class="kw">export default</span> <span class="fn">defineConfig</span>({
+  <span class="prop">optimizeDeps</span>: {
+    <span class="cmt">// 强制预构建指定依赖（解决"页面加载时闪烁"问题）</span>
+    <span class="prop">include</span>: [
+      <span class="str">'axios'</span>,
+      <span class="str">'dayjs'</span>,
+      <span class="str">'lodash-es'</span>,
+    ],
+
+    <span class="cmt">// 排除某个依赖，让 Vite 不预构建它</span>
+    <span class="cmt">// （适用于你自己做了 ESM 化的库）</span>
+    <span class="prop">exclude</span>: [
+      <span class="str">'@my-org/ui-lib'</span>,
+    ],
+  }
+})</code></pre>
+
+<p>预构建的缓存存储在 <code>node_modules/.vite/deps</code> 中。只有当 <code>package.json</code> 的依赖发生变化、或者文件修改时间改变时，Vite 才会重新预构建。这就是为什么 Vite 的二次冷启动特别快——缓存命中了。</p>
+
+<div class="callout-info">
+  <p><strong>什么时候需要 optimizeDeps.include？</strong>当你看到控制台出现 "Pre-bundling xxx..." 的消息，并且页面加载时有明显的延迟，说明这个依赖没有在启动时被预构建。把它加到 <code>include</code> 中，Vite 会在启动时就处理它，而不是等浏览器请求时才处理。</p>
+</div>
+
+<h2>六、性能诊断清单</h2>
+
+<p>最后，我们把前面所有的知识整合成一份可操作的诊断清单。当你的项目遇到构建性能问题时，按这个清单逐项检查：</p>
+
+<div class="mermaid">
+flowchart TD
+  subgraph cold ["冷启动诊断"]
+    direction TB
+    C1["运行 vite --profile\n生成性能分析报告"] --> C2["检查 node_modules\n依赖是否过多"]
+    C2 --> C3["配置 server.warmup\n预热入口模块"]
+    C3 --> C4["配置 optimizeDeps.include\n预构建高频依赖"]
+  end
+
+  subgraph hmr ["HMR 诊断"]
+    direction TB
+    H1["运行 vite --debug plugin-transform"] --> H2["检查 HMR 更新\n涉及的模块数量"]
+    H2 --> H3["检查是否有模块\n触发了级联更新"]
+    H3 --> H4["优化：缩小 HMR 边界\n使用 import.meta.hot.accept"]
+  end
+
+  subgraph build ["生产构建诊断"]
+    direction TB
+    B1["运行 vite build\n记录构建时间"] --> B2["用 visualizer\n分析产物组成"]
+    B2 --> B3["检查 Tree-shaking\n是否正常工作"]
+    B3 --> B4["优化分包策略\nadvancedChunks"]
+    B4 --> B5["检查产物体积\n目标 小于 200KB gzip"]
+  end
+
+  style cold fill:#eff6ff,stroke:#3b82f6,color:#2d2a26
+  style hmr fill:#fefce8,stroke:#a16207,color:#2d2a26
+  style build fill:#f0fdf4,stroke:#16a34a,color:#2d2a26
+</div>
+
+<h3>冷启动优化</h3>
+
+<p>冷启动是指从运行 <code>vite</code> 命令到页面可以交互的时间。诊断冷启动性能，使用 <code>vite --profile</code> 生成 Node.js 的性能分析报告（会输出一个 <code>.json</code> 文件，可以用 Chrome DevTools 的 Performance 面板打开）。</p>
+
+<p>常见的冷启动瓶颈和解决方案：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>瓶颈</th>
+      <th>症状</th>
+      <th>解决方案</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>依赖过多</td>
+      <td>启动时大量 "Pre-bundling" 日志</td>
+      <td>optimizeDeps.include 预构建高频依赖</td>
+    </tr>
+    <tr>
+      <td>入口模块链过长</td>
+      <td>首次页面加载慢</td>
+      <td>server.warmup 预热</td>
+    </tr>
+    <tr>
+      <td>插件 transform 慢</td>
+      <td>每个模块转换耗时高</td>
+      <td>检查插件配置，减少不必要的 transform</td>
+    </tr>
+    <tr>
+      <td>TypeScript 类型检查</td>
+      <td>构建时间随项目增长</td>
+      <td>Vite 不做类型检查，用 vue-tsc / tsc 单独跑</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3>HMR 优化</h3>
+
+<p>HMR 应该在 50ms 内完成。如果你感知到了明显的 HMR 延迟，通常是因为一个模块的修改触发了大量级联更新。</p>
+
+<pre><code><span class="cmt">// 反面案例：修改 store 导致所有使用它的组件都重新加载</span>
+<span class="cmt">// stores/user.ts 被 200 个组件引用</span>
+<span class="cmt">// 修改 stores/user.ts → 200 个组件全部 HMR 更新</span>
+
+<span class="cmt">// 优化方案：缩小模块依赖范围</span>
+<span class="cmt">// 把大 store 拆分成多个小 store</span>
+<span class="cmt">// stores/user-profile.ts — 只有 Profile 组件引用</span>
+<span class="cmt">// stores/user-auth.ts — 只有 AuthGuard 组件引用</span>
+<span class="cmt">// 修改 user-profile.ts → 只有 1 个组件 HMR 更新</span></code></pre>
+
+<p>你也可以用 <code>vite --debug plugin-transform</code> 来查看每个模块的 transform 耗时，找出拖慢 HMR 的"慢插件"。</p>
+
+<h3>生产构建优化</h3>
+
+<p>生产构建的优化我们已经在前面的章节中详细讲过了。这里补充几个 Vite 8 特有的性能特性：</p>
+
+<p><strong>Rolldown 模块级持久缓存。</strong>Rolldown 会将每个模块的解析和转换结果缓存到磁盘。只有被修改的模块需要重新处理，未修改的模块直接使用缓存。这对于大型项目的增量构建非常关键——第二次构建可能只需要第一次的 20% 时间。</p>
+
+<p><strong>Oxc 转换引擎。</strong>Vite 8 用 Oxc（Rust 编写）替代了 esbuild 做代码转换。Oxc 不仅更快，还和 Rolldown 共享 AST，避免了重复解析的开销。构建时的 <code>minify</code> 默认使用 <code>'oxc'</code>，比 esbuild 的压缩更快且产物更小。</p>
+
+<div class="callout-warn">
+  <p><strong>CI 环境的缓存策略：</strong>在 CI/CD 中，每次构建都是"冷启动"。务必缓存 <code>node_modules/.vite</code> 目录（Rolldown 的模块缓存）和 <code>node_modules/.vite/deps</code>（依赖预构建缓存）。这可以把 CI 构建时间减少 30-50%。</p>
+</div>
+
+<div class="section-divider">· · ·</div>
+
+<h2>优化速查表</h2>
+
+<p>把这一课的所有优化手段汇总，方便你随时查阅：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>优化方向</th>
+      <th>配置 / 工具</th>
+      <th>效果</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>分包</td>
+      <td><code>build.advancedChunks.groups</code></td>
+      <td>按路径正则拆分 chunk，控制初始包大小</td>
+    </tr>
+    <tr>
+      <td>分包</td>
+      <td>动态 <code>import()</code></td>
+      <td>路由级按需加载</td>
+    </tr>
+    <tr>
+      <td>Tree-shaking</td>
+      <td><code>sideEffects</code> 字段</td>
+      <td>标记有副作用的模块，让其余模块可被摇树</td>
+    </tr>
+    <tr>
+      <td>Tree-shaking</td>
+      <td>ESM 具名导入</td>
+      <td>替代 CJS 导入和默认导出对象</td>
+    </tr>
+    <tr>
+      <td>预加载</td>
+      <td><code>build.modulePreload</code></td>
+      <td>自动为入口依赖生成 modulepreload 链接</td>
+    </tr>
+    <tr>
+      <td>构建分析</td>
+      <td><code>rollup-plugin-visualizer</code></td>
+      <td>可视化产物组成，定位体积瓶颈</td>
+    </tr>
+    <tr>
+      <td>冷启动</td>
+      <td><code>server.warmup</code></td>
+      <td>预转换入口模块，减少首次加载延迟</td>
+    </tr>
+    <tr>
+      <td>冷启动</td>
+      <td><code>optimizeDeps.include</code></td>
+      <td>提前预构建高频依赖</td>
+    </tr>
+    <tr>
+      <td>压缩</td>
+      <td><code>build.minify: 'oxc'</code></td>
+      <td>Vite 8 默认 oxc 压缩，比 esbuild 更快</td>
+    </tr>
+    <tr>
+      <td>CI 缓存</td>
+      <td>缓存 <code>node_modules/.vite</code></td>
+      <td>增量构建，减少 CI 构建时间 30-50%</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2>互动测验</h2>
+
+<div class="quiz" id="quiz1">
+  <h3>测验 1：构建优化核心概念</h3>
+
+  <div class="quiz-question">
+    <p>Q1. Vite 8 中，推荐使用什么 API 来精细控制分包策略？</p>
+    <ul class="quiz-options" data-correct="2">
+      <li data-index="0" data-explanation="manualChunks 是旧 API，在 Vite 8 中已被 advancedChunks 取代。虽然还能用，但不再是推荐方式。">build.rollupOptions.output.manualChunks</li>
+      <li data-index="1" data-explanation="dynamic import 是分包的基础手段，但不是精细控制分包的 API。它只能按动态导入语句拆分，无法控制合并策略。">动态 import()</li>
+      <li data-index="2" data-explanation="正确！advancedChunks 是 Vite 8 新增的分包 API，支持正则匹配模块路径、minSize/maxSize 控制 chunk 大小、minModules 设置最少模块数。它取代了旧的 manualChunks。">build.advancedChunks.groups</li>
+      <li data-index="3" data-explanation="build.modulePreload 控制的是预加载策略，不是分包策略。">build.modulePreload</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question">
+    <p>Q2. 以下哪种情况会导致 Tree-shaking 失效？</p>
+    <ul class="quiz-options" data-correct="1">
+      <li data-index="0" data-explanation="具名导出是 Tree-shaking 最理想的场景。Rolldown 可以精确分析每个具名导出是否被引用。">使用 export const 导出多个常量</li>
+      <li data-index="1" data-explanation="正确！通过 index.ts 的 export * 聚合导出（Barrel 文件），Rolldown 必须加载所有子模块才能确定最终导出，导致所有子模块都被打入产物。">使用 Barrel 文件（index.ts）聚合导出所有子模块</li>
+      <li data-index="2" data-explanation="sideEffects: false 是帮助 Tree-shaking 的配置，不会导致失效。它告诉 Rolldown 所有模块都没有副作用，可以安全删除未引用的模块。">在 package.json 中设置 sideEffects: false</li>
+      <li data-index="3" data-explanation="动态 import 不影响 Tree-shaking。它只是告诉 Rolldown 把这个模块拆成独立 chunk，模块内部的 Tree-shaking 仍然正常工作。">使用动态 import() 按需加载</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question">
+    <p>Q3. server.warmup 的作用是什么？</p>
+    <ul class="quiz-options" data-correct="0">
+      <li data-index="0" data-explanation="正确！server.warmup 在服务器启动时就预转换指定的模块文件，这样当浏览器第一次请求这些模块时，可以直接返回缓存结果，减少首次加载延迟。">在开发服务器启动时预转换指定的模块，减少首次页面加载延迟</li>
+      <li data-index="1" data-explanation="预热文件和生产构建无关。生产构建是按需处理所有入口可达的模块，不受 server.warmup 影响。">让生产构建更快</li>
+      <li data-index="2" data-explanation="依赖预构建是 optimizeDeps 的工作，不是 server.warmup 的功能。warmup 处理的是项目源码文件。">预构建 node_modules 中的依赖</li>
+      <li data-index="3" data-explanation="HMR 更新范围由模块依赖图决定，warmup 不影响 HMR 的行为。">缩小 HMR 更新范围</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question">
+    <p>Q4. 在 CI 环境中，应该缓存哪个目录来加速 Vite 构建？</p>
+    <ul class="quiz-options" data-correct="3">
+      <li data-index="0" data-explanation="dist 是构建输出目录，缓存它没有意义——每次构建都需要重新生成。">dist/</li>
+      <li data-index="1" data-explanation="缓存整个 node_modules 虽然可以加速依赖安装，但不会加速 Vite 的构建过程。">node_modules/</li>
+      <li data-index="2" data-explanation=".vite 是 Vite 在构建时生成的临时目录，不在 src 下。">src/.vite/</li>
+      <li data-index="3" data-explanation="正确！node_modules/.vite 目录包含 Rolldown 的模块级持久缓存和依赖预构建缓存。缓存这个目录可以让 CI 的二次构建跳过未修改模块的处理，减少 30-50% 的构建时间。">node_modules/.vite/</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+</div>
+
+<h2>本课小结</h2>
+
+<p>这一课我们走了一遍完整的构建优化流程。核心知识点：</p>
+
+<ul style="margin-bottom: var(--space-lg); padding-left: var(--space-lg);">
+  <li><strong>分包策略</strong>：动态 <code>import()</code> 做路由级分割，<code>advancedChunks</code> 做精细的 vendor 分包。目标：初始包小于 200KB gzip</li>
+  <li><strong>Tree-shaking 失效</strong>：四大杀手——CJS 导入、默认导出对象、模块副作用、Barrel 文件。用构建分析工具定位问题</li>
+  <li><strong>预加载</strong>：<code>modulepreload</code> 让浏览器提前下载模块。Vite 自动生成，可通过 <code>build.modulePreload</code> 配置</li>
+  <li><strong>构建分析</strong>：<code>rollup-plugin-visualizer</code> 是优化的起点——先"看见"问题，才能解决问题</li>
+  <li><strong>开发体验</strong>：<code>server.warmup</code> 预热入口模块，<code>optimizeDeps.include</code> 预构建高频依赖</li>
+  <li><strong>性能诊断</strong>：冷启动用 <code>--profile</code>，HMR 用 <code>--debug plugin-transform</code>，CI 缓存 <code>node_modules/.vite</code></li>
+</ul>
+
+<div class="callout-tip">
+  <p>优化的二八原则：80% 的收益来自 20% 的优化。对你的项目做一次构建分析，找到体积最大的 3 个模块，解决它们——这一步通常就能把初始包减少一半。不要追求极致的分包粒度，够用就好。</p>
+</div>
+
+<div class="lesson-footer">
+  <p>推荐阅读：<a href="https://vite.dev/guide/build.html" target="_blank">Vite 官方文档 - Build Optimizations</a></p>
+  <p>延伸阅读：<a href="https://www.npmjs.com/package/rollup-plugin-visualizer" target="_blank">rollup-plugin-visualizer</a>（构建分析工具）</p>
+  <p>上一课：<a href="0004-plugin-system.html">L4 - 插件系统深入</a></p>
+  <p>下一课：<a href="0006-advanced-topics.html">L6 - 高级主题与生态</a></p>
+  <p style="margin-top: var(--space-md); color: #999; font-size: 0.82rem;">有任何疑问？随时向你的 AI 助教提问。</p>
+</div>
+
+<script>
+document.querySelectorAll('.quiz-options').forEach(function(options) {
+  var correctIndex = options.getAttribute('data-correct');
+  var feedback = options.parentElement.querySelector('.quiz-feedback');
+  options.querySelectorAll('li').forEach(function(li) {
+    li.addEventListener('click', function() {
+      options.querySelectorAll('li').forEach(function(item) {
+        item.classList.remove('correct', 'wrong');
+      });
+      var selectedIndex = li.getAttribute('data-index');
+      var explanation = li.getAttribute('data-explanation');
+      if (selectedIndex === correctIndex) {
+        li.classList.add('correct');
+        feedback.className = 'quiz-feedback show correct-fb';
+        feedback.textContent = explanation;
+      } else {
+        li.classList.add('wrong');
+        feedback.className = 'quiz-feedback show wrong-fb';
+        feedback.textContent = explanation;
+        options.querySelector('[data-index="' + correctIndex + '"]').classList.add('correct');
+      }
+    });
+  });
+});
+</script>
+
+</body>
+</html>

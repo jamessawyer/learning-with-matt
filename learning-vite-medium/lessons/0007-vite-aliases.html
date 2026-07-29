@@ -1,0 +1,524 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>L7 - 插件源码剖析：vite-aliases</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <script>mermaid.initialize({startOnLoad:true, theme:'neutral'});</script>
+</head>
+<body>
+
+<h1>插件源码剖析：vite-aliases</h1>
+
+<div class="lesson-meta">
+  <span>L7 · 插件专题</span>
+  <span>约 30 分钟</span>
+  <span><a href="../ROADMAP.md">返回路线图</a></span>
+</div>
+
+<div class="progress-bar">
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step active"></div>
+</div>
+
+<div class="epigraph">
+  "Good plugins are invisible — they just make things work."
+  <cite>— 优秀插件的设计哲学</cite>
+</div>
+
+<p>从这一课开始，我们进入插件专题。L1-L6 建立了 Vite 的完整知识体系，现在是时候把理论落地——打开真实插件的源码，看看生产级 Vite 插件到底是怎么写的。</p>
+
+<p>我们选择的第一个对象是 <strong>vite-aliases</strong>：一个"小而美"的插件，它能自动扫描项目目录结构、生成路径别名、并同步写入 tsconfig.json。代码量不大（核心不到 500 行），但五脏俱全——配置注入、文件系统扫描、文件监听、TypeScript 集成，每一个都是 Vite 插件的经典模式。</p>
+
+<div class="callout-analogy">
+  <p>如果 Vite 的 resolve.alias 是一本通讯录，手动配置就是你一条条手写的。vite-aliases 是一个"自动导入联系人"功能——扫一遍你的手机，按名字建好索引，新朋友存进来它也会自动更新。</p>
+</div>
+
+<h2>一、插件定位与设计哲学</h2>
+
+<h3>它解决什么问题？</h3>
+
+<p>中型项目中，路径别名是刚需。没有别名时，深层导入是这样的：</p>
+
+<pre><code><span class="cmt">// 没有别名——层级地狱</span>
+<span class="kw">import</span> { Button } <span class="kw">from</span> <span class="str">'../../../components/Button'</span>
+<span class="kw">import</span> { useAuth } <span class="kw">from</span> <span class="str">'../../../../stores/auth'</span></code></pre>
+
+<p>手动配置别名需要同时维护两个文件：</p>
+
+<pre><code><span class="cmt">// vite.config.ts</span>
+<span class="kw">export default</span> <span class="fn">defineConfig</span>({
+  <span class="prop">resolve</span>: {
+    <span class="prop">alias</span>: {
+      <span class="str">'@components'</span>: <span class="fn">path.resolve</span>(__dirname, <span class="str">'src/components'</span>),
+      <span class="str">'@stores'</span>: <span class="fn">path.resolve</span>(__dirname, <span class="str">'src/stores'</span>),
+      <span class="cmt">// 每次新建目录都要手动加...</span>
+    }
+  }
+})
+
+<span class="cmt">// tsconfig.json —— 还得再写一遍</span>
+{
+  <span class="str">"compilerOptions"</span>: {
+    <span class="str">"paths"</span>: {
+      <span class="str">"@components/*"</span>: [<span class="str">"./src/components/*"</span>],
+      <span class="str">"@stores/*"</span>: [<span class="str">"./src/stores/*"</span>]
+    }
+  }
+}</code></pre>
+
+<p>两个文件，同一件事写两遍——这是典型的"双写问题"。vite-aliases 的价值就是<strong>消除双写</strong>：扫描一次目录，同时喂给 Vite 和 TypeScript。</p>
+
+<h3>源码结构一览</h3>
+
+<table>
+  <thead><tr><th>文件</th><th>职责</th><th>行数</th></tr></thead>
+  <tbody>
+    <tr><td><code>src/index.ts</code></td><td>插件入口，导出 <code>ViteAliases()</code></td><td>~30</td></tr>
+    <tr><td><code>src/generator.ts</code></td><td>核心 Generator 类——别名生成/删除/监听</td><td>~200</td></tr>
+    <tr><td><code>src/types.ts</code></td><td>TypeScript 接口定义</td><td>~40</td></tr>
+    <tr><td><code>src/constants.ts</code></td><td>默认配置、IDE 配置模板</td><td>~30</td></tr>
+    <tr><td><code>src/utils.ts</code></td><td>工具函数 + 日志 + JSON 读写</td><td>~80</td></tr>
+    <tr><td><code>src/fs/glob.ts</code></td><td>fast-glob 目录扫描</td><td>~20</td></tr>
+    <tr><td><code>src/fs/config.ts</code></td><td>tsconfig/jsconfig 读写</td><td>~60</td></tr>
+    <tr><td><code>src/fs/log.ts</code></td><td>可选的别名日志文件</td><td>~20</td></tr>
+  </tbody>
+</table>
+
+<div class="sidenote">整个插件不到 500 行核心代码，依赖只有 5 个：chokidar、fast-glob、comment-json、consola、local-pkg。这是一个典型的"做一件事，做好它"的 Unix 哲学插件。</div>
+
+<h2>二、唯一的 Hook：config</h2>
+
+<p>vite-aliases 的插件定义可能是你见过的最简洁的：</p>
+
+<pre><code><span class="cmt">// src/index.ts — 完整插件入口</span>
+<span class="kw">export function</span> <span class="fn">ViteAliases</span>(options: Partial&lt;Options&gt; = {}): <span class="typ">Plugin</span> {
+  <span class="kw">let</span> gen: <span class="typ">Generator</span>;
+
+  <span class="kw">return</span> {
+    <span class="prop">name</span>: <span class="str">'vite-aliases'</span>,
+    <span class="prop">enforce</span>: <span class="str">'pre'</span>,
+
+    <span class="fn">config</span>(config, { command }) {
+      gen = <span class="kw">new</span> <span class="fn">Generator</span>(command, options);
+      gen.<span class="fn">init</span>();
+
+      config.resolve = {
+        <span class="prop">alias</span>: config.resolve?.alias
+          ? [...<span class="fn">toArray</span>(config.resolve.alias), ...gen.aliases]
+          : gen.aliases,
+      };
+    },
+  };
+}</code></pre>
+
+<p>这段代码藏着三个关键设计决策：</p>
+
+<h3>决策一：为什么用 <code>config</code> 而不是 <code>configResolved</code>？</h3>
+
+<p>回忆 L4 的 Hook 生命周期：<code>config</code> 在配置<strong>合并前</strong>触发，可以返回一个对象让 Vite 做深度合并；<code>configResolved</code> 在配置<strong>合并后</strong>触发，只能读不能改。</p>
+
+<p>vite-aliases 需要往 <code>resolve.alias</code> 里注入数据，所以必须用 <code>config</code>——这是唯一能在配置最终确定前修改它的 Hook。</p>
+
+<h3>决策二：为什么用 <code>enforce: 'pre'</code>？</h3>
+
+<p><code>enforce: 'pre'</code> 让这个插件的 <code>config</code> Hook 在普通插件之前执行。如果其他插件也修改 <code>resolve.alias</code>，vite-aliases 先注入，后面的插件可以在此基础上追加——而不是覆盖。</p>
+
+<h3>决策三：合并而非覆盖</h3>
+
+<p>注意三元表达式：如果用户已经有 <code>resolve.alias</code>，插件用扩展运算符合并（<code>[...existing, ...generated]</code>）而不是替换。这保证了手动配置的别名不会被自动生成的覆盖。</p>
+
+<div class="callout-tip">
+  <p>这个模式值得在所有需要注入配置的插件中复用：<code>config</code> Hook + <code>enforce: 'pre'</code> + 合并策略。记住，你的插件不是唯一的插件——永远给别人的配置留位置。</p>
+</div>
+
+<h2>三、Generator 类：核心引擎</h2>
+
+<p>插件入口只是一个壳，真正的逻辑全在 <code>Generator</code> 类里。我们按执行顺序拆解它。</p>
+
+<h3>3.1 构造函数：初始化三件套</h3>
+
+<pre><code><span class="cmt">// generator.ts — 构造函数</span>
+<span class="kw">constructor</span>(<span class="kw">public readonly</span> servermode: <span class="typ">string</span>, options?: Partial&lt;Options&gt;) {
+  <span class="cmt">// 1. 合并用户配置与默认值</span>
+  <span class="kw">this</span>.options = Object.<span class="fn">assign</span>({}, config, options);
+
+  <span class="cmt">// 2. 计算目标目录的绝对路径</span>
+  <span class="kw">this</span>.fullPath = <span class="fn">normalizePath</span>(<span class="fn">resolve</span>(<span class="kw">this</span>.options.root, <span class="kw">this</span>.options.dir));
+
+  <span class="cmt">// 3. 检测是否安装了 TypeScript</span>
+  <span class="kw">this</span>.<span class="fn">detectTypescript</span>();
+
+  <span class="cmt">// 4. 仅在开发模式下启动文件监听</span>
+  <span class="kw">if</span> (servermode === <span class="str">'serve'</span>) {
+    <span class="kw">this</span>.<span class="fn">observe</span>();
+  }
+}</code></pre>
+
+<p>这里有一个重要的分支：<code>command</code> 参数来自 Vite 的 <code>config</code> Hook 第二个参数，值为 <code>'serve'</code>（开发）或 <code>'build'</code>（构建）。插件只在开发模式启动 chokidar 监听——构建时扫描一次就够了，不需要持续监听。</p>
+
+<h3>3.2 三个并行数据结构</h3>
+
+<p>Generator 同时维护三个数据结构，这是理解整个插件的关键：</p>
+
+<div class="mermaid">
+flowchart LR
+  subgraph aliases ["aliases[]（给 Vite）"]
+    direction TB
+    A1["{ find: '~components', replacement: '/src/components' }"]
+    A2["{ find: '~stores', replacement: '/src/stores' }"]
+  end
+
+  subgraph paths ["paths{}（给 tsconfig）"]
+    direction TB
+    P1["'~components/*': ['./src/components/*']"]
+    P2["'~stores/*': ['./src/stores/*']"]
+  end
+
+  subgraph dirs ["directories Set（去重用）"]
+    direction TB
+    D1["'/project/src/components'"]
+    D2["'/project/src/stores'"]
+  end
+
+  SCAN["fast-glob 扫描"] --> aliases
+  SCAN --> paths
+  SCAN --> dirs
+</div>
+
+<p>为什么需要三份？因为它们服务于不同的消费者：</p>
+
+<ul style="margin-bottom: var(--space-lg); padding-left: var(--space-lg);">
+  <li><strong>aliases[]</strong>：直接注入 Vite 的 <code>resolve.alias</code>，格式是 <code>{ find, replacement }</code> 对象数组</li>
+  <li><strong>paths{}</strong>：写入 tsconfig.json 的 <code>compilerOptions.paths</code>，格式是通配符映射</li>
+  <li><strong>directories Set</strong>：内部去重，防止同一个目录被添加两次</li>
+</ul>
+
+<p>每次添加或删除别名时，三个结构必须同步更新——漏掉任何一个都会导致 Vite 解析和 IDE 提示不一致。</p>
+
+<h3>3.3 init()：一次性初始化</h3>
+
+<pre><code><span class="cmt">// generator.ts — init()</span>
+<span class="kw">async</span> <span class="fn">init</span>() {
+  <span class="kw">if</span> (<span class="kw">this</span>.searched) <span class="kw">return</span>;  <span class="cmt">// 防重入锁</span>
+
+  <span class="kw">await</span> <span class="fn">getDirectories</span>(<span class="kw">this</span>);  <span class="cmt">// fast-glob 扫描目录</span>
+
+  <span class="kw">if</span> (<span class="kw">this</span>.options.createGlobalAlias) {
+    <span class="kw">this</span>.<span class="fn">addAlias</span>(<span class="kw">this</span>.fullPath);  <span class="cmt">// 创建根别名 ~ → /src</span>
+  }
+
+  <span class="fn">writeLog</span>(<span class="kw">this</span>);      <span class="cmt">// 可选：写别名日志文件</span>
+  <span class="fn">writeConfig</span>(<span class="kw">this</span>);   <span class="cmt">// 可选：写 tsconfig/jsconfig</span>
+
+  <span class="kw">this</span>.searched = <span class="kw">true</span>;  <span class="cmt">// 标记已完成</span>
+}</code></pre>
+
+<p><code>searched</code> 布尔值是一个防重入锁。Vite 在某些场景下可能多次触发配置解析，这个锁确保扫描只执行一次。</p>
+
+<h2>四、目录扫描：fast-glob</h2>
+
+<p>扫描逻辑在 <code>src/fs/glob.ts</code> 中，只有 20 行但很精妙：</p>
+
+<pre><code><span class="cmt">// fs/glob.ts</span>
+<span class="kw">export async function</span> <span class="fn">getDirectories</span>(gen: <span class="typ">Generator</span>) {
+  <span class="kw">const</span> { dir, root, deep, depth } = gen.options;
+
+  <span class="kw">const</span> directories = <span class="kw">await</span> fg.<span class="fn">sync</span>(
+    deep ? <span class="str">`${dir}/**/*`</span> : <span class="str">`${dir}/*`</span>,
+    {
+      <span class="prop">ignore</span>: [<span class="str">'node_modules'</span>],
+      <span class="prop">onlyDirectories</span>: <span class="kw">true</span>,
+      <span class="prop">cwd</span>: root,
+      <span class="prop">deep</span>: depth,
+      <span class="prop">absolute</span>: <span class="kw">true</span>,
+    }
+  );
+
+  gen.<span class="fn">addAlias</span>(directories);
+}</code></pre>
+
+<p>关键配置项的含义：<code>onlyDirectories: true</code> 只返回目录不返回文件；<code>absolute: true</code> 返回绝对路径（Vite 的 <code>resolve.alias</code> 需要绝对路径）；<code>deep</code> 控制是否递归，<code>depth</code> 控制递归深度（默认 1 层）。</p>
+
+<p>glob 模式根据 <code>deep</code> 选项动态切换：浅扫描用 <code>src/*</code>（只匹配直接子目录），深扫描用 <code>src/**/*</code>（递归匹配所有层级）。</p>
+
+<h2>五、别名生成算法</h2>
+
+<p><code>addAlias()</code> 是整个插件最核心的方法。它要把一个绝对路径变成一个有意义的别名键：</p>
+
+<pre><code><span class="cmt">// generator.ts — addAlias() 简化版</span>
+<span class="fn">addAlias</span>(path: <span class="typ">string</span> | <span class="typ">string</span>[]) {
+  <span class="fn">toArray</span>(path).<span class="fn">forEach</span>((p) => {
+    <span class="kw">const</span> correctedPath = <span class="fn">normalizePath</span>(p);
+
+    <span class="cmt">// 1. 提取相对路径中的文件夹名</span>
+    <span class="kw">const</span> folders = <span class="fn">split</span>(
+      correctedPath.<span class="fn">replace</span>(<span class="kw">this</span>.fullPath, <span class="kw">this</span>.options.dir),
+      <span class="str">'/'</span>
+    ).<span class="fn">filter</span>(Boolean);
+
+    <span class="kw">const</span> lastDir = folders.<span class="fn">slice</span>(-<span class="num">1</span>)[<span class="num">0</span>];
+
+    <span class="cmt">// 2. 拼接别名键 = 前缀 + 最后一级目录名</span>
+    <span class="kw">let</span> key = <span class="str">`${this.options.prefix}${lastDir}`</span>;
+    <span class="cmt">// 例如：~components, ~stores, ~utils</span>
+
+    <span class="cmt">// 3. 处理重复名称</span>
+    <span class="kw">if</span> (<span class="kw">this</span>.aliases.<span class="fn">some</span>(a => a.find === key)) {
+      <span class="kw">if</span> (<span class="kw">this</span>.options.adjustDuplicates && <span class="kw">this</span>.options.depth > <span class="num">1</span>) {
+        <span class="cmt">// 用完整路径生成 camelCase 名称</span>
+        <span class="kw">const</span> name = folders.<span class="fn">join</span>(<span class="str">'-'</span>);
+        key = <span class="str">`${this.options.prefix}${toCamelCase(name)}`</span>;
+        <span class="cmt">// 例如：~pagesComponents（而非第二个 ~components）</span>
+      }
+    }
+
+    <span class="cmt">// 4. 同步写入三个数据结构</span>
+    <span class="kw">this</span>.directories.<span class="fn">add</span>(p);
+    <span class="kw">this</span>.aliases.<span class="fn">push</span>({ <span class="prop">find</span>: key, <span class="prop">replacement</span>: p });
+    <span class="kw">this</span>.paths[<span class="str">`${key}/*`</span>] = [<span class="str">`${configPath}/*`</span>];
+  });
+}</code></pre>
+
+<div class="mermaid">
+flowchart TD
+  INPUT["输入：绝对路径<br/>/project/src/components"] --> EXTRACT["提取最后一级目录名<br/>components"]
+  EXTRACT --> KEY["拼接别名键<br/>~components"]
+  KEY --> DUP{"重复？"}
+  DUP -->|"是 + adjustDuplicates"| CAMEL["camelCase 全路径<br/>~srcComponents"]
+  DUP -->|"否"| PUSH["写入三个数据结构"]
+  CAMEL --> PUSH
+  PUSH --> VITE["aliases[] → Vite resolve.alias"]
+  PUSH --> TS["paths{} → tsconfig paths"]
+  PUSH --> SET["directories Set → 去重"]
+</div>
+
+<h3>重复名称处理：一个容易被忽略的边界情况</h3>
+
+<p>考虑这种目录结构：</p>
+
+<pre><code>src/
+├── components/         <span class="cmt">→ ~components</span>
+├── pages/
+│   ├── components/     <span class="cmt">→ 也叫 ~components？冲突！</span>
+│   └── utils/          <span class="cmt">→ ~utils</span>
+└── utils/              <span class="cmt">→ 也叫 ~utils？冲突！</span></code></pre>
+
+<p>当 <code>adjustDuplicates: true</code> 且 <code>depth > 1</code> 时，插件会把完整路径转成 camelCase：<code>src/components</code> → <code>~srcComponents</code>，<code>pages/components</code> → <code>~pagesComponents</code>。这是一个看似微小但很实用的设计——真实项目中同名目录非常常见。</p>
+
+<h2>六、文件监听：chokidar</h2>
+
+<p>开发模式下，插件通过 chokidar 监听目录变化：</p>
+
+<pre><code><span class="cmt">// generator.ts — observe()</span>
+<span class="fn">observe</span>() {
+  <span class="kw">const</span> watcher = chokidar.<span class="fn">watch</span>(<span class="kw">this</span>.fullPath, {
+    <span class="prop">ignoreInitial</span>: <span class="kw">true</span>,   <span class="cmt">// 已有目录不触发事件</span>
+    <span class="prop">depth</span>: <span class="kw">this</span>.options.depth
+  });
+
+  watcher
+    .<span class="fn">on</span>(<span class="str">'addDir'</span>, (path) => {
+      <span class="kw">this</span>.<span class="fn">addAlias</span>(path);
+      <span class="fn">writeConfig</span>(<span class="kw">this</span>, <span class="str">'add'</span>);
+    })
+    .<span class="fn">on</span>(<span class="str">'unlinkDir'</span>, (path) => {
+      <span class="kw">this</span>.<span class="fn">removeAlias</span>(path);
+      <span class="fn">writeConfig</span>(<span class="kw">this</span>, <span class="str">'remove'</span>);
+    });
+}</code></pre>
+
+<p><code>ignoreInitial: true</code> 很关键——初始化时 <code>init()</code> 已经扫描过所有目录了，如果设为 false，chokidar 会为每个已有目录触发 <code>addDir</code> 事件，导致重复添加。</p>
+
+<div class="callout-pitfall">
+  <p>这里有一个架构层面的限制：chokidar 检测到新目录后，会更新内部状态和 tsconfig.json，但<strong>不会</strong>重新注入 Vite 的 <code>resolve.alias</code>。因为 <code>config</code> Hook 只在启动时执行一次。所以新建目录的别名需要重启开发服务器才能在 Vite 中生效——但 IDE 的自动补全会立即更新（因为 tsconfig 是实时写入的）。</p>
+</div>
+
+<h2>七、TypeScript 集成：comment-json 的精妙之处</h2>
+
+<p>写 tsconfig.json 看似简单，实际上暗藏玄机。tsconfig.json 不是标准 JSON——它允许注释和尾逗号。如果用 <code>JSON.parse()</code> 读取，会直接报错。</p>
+
+<p>vite-aliases 使用 <code>comment-json</code> 库来解决这个问题：</p>
+
+<pre><code><span class="cmt">// fs/config.ts — 读写 tsconfig</span>
+<span class="kw">async function</span> <span class="fn">writeConfig</span>(gen, process = <span class="str">'default'</span>) {
+  <span class="kw">const</span> name = dts ? <span class="str">'tsconfig'</span> : <span class="str">'jsconfig'</span>;
+  <span class="kw">const</span> file = <span class="fn">normalizePath</span>(<span class="str">`${root}/${name}.json`</span>);
+
+  <span class="cmt">// 并行读取：检测缩进风格 + 解析 JSON（保留注释）</span>
+  <span class="kw">let</span> [indentation, json] = <span class="kw">await</span> Promise.<span class="fn">all</span>([
+    <span class="fn">interpretFileIndentation</span>(file),
+    <span class="fn">readJSON</span>(file),  <span class="cmt">// 使用 comment-json 的 parse()</span>
+  ]);
+
+  <span class="cmt">// 合并或覆盖 paths</span>
+  json.compilerOptions.paths = ovrConfig
+    ? gen.paths
+    : { ...paths, ...gen.paths };
+
+  <span class="cmt">// 写回时保留原始缩进风格</span>
+  <span class="kw">await</span> <span class="fn">writeJSON</span>(file, json, process, indentation);
+}</code></pre>
+
+<p>两个值得学习的细节：</p>
+
+<ul style="margin-bottom: var(--space-lg); padding-left: var(--space-lg);">
+  <li><strong>缩进检测</strong>：<code>interpretFileIndentation()</code> 读取现有文件的第二行，分析前导空白来判断项目用的是 Tab 还是空格（以及几个空格），写回时保持一致。这避免了插件把用户的 tsconfig 重新格式化。</li>
+  <li><strong>注释保留</strong>：<code>comment-json</code> 的 <code>parse()</code> 和 <code>stringify()</code> 会把注释存储为特殊属性，序列化时原样输出。用户写的 <code>// 这里是路径配置</code> 不会丢失。</li>
+</ul>
+
+<h2>八、完整数据流</h2>
+
+<p>把所有组件串起来，看一遍完整的数据流：</p>
+
+<div class="mermaid">
+flowchart TD
+  subgraph startup ["启动阶段（config Hook）"]
+    direction TB
+    U["用户调用 ViteAliases(options)"] --> C["Vite 触发 config Hook"]
+    C --> G["new Generator(command, options)"]
+    G --> MERGE["合并默认配置"]
+    MERGE --> DETECT["检测 TypeScript"]
+    DETECT --> INIT["gen.init()"]
+    INIT --> SCAN["fast-glob 扫描目录"]
+    SCAN --> ADD["addAlias() 生成别名"]
+    ADD --> WRITE["writeConfig() 写入 tsconfig"]
+    WRITE --> INJECT["注入 resolve.alias 到 Vite"]
+  end
+
+  subgraph runtime ["运行阶段（chokidar）"]
+    direction TB
+    WATCH["chokidar 监听 src/"]
+    WATCH -->|"新建目录"| ADD2["addAlias() + writeConfig()"]
+    WATCH -->|"删除目录"| REMOVE["removeAlias() + writeConfig()"]
+  end
+
+  startup --> runtime
+</div>
+
+<h2>九、配置选项速查</h2>
+
+<table>
+  <thead><tr><th>选项</th><th>默认值</th><th>作用</th></tr></thead>
+  <tbody>
+    <tr><td><code>dir</code></td><td><code>'src'</code></td><td>扫描的目标目录</td></tr>
+    <tr><td><code>prefix</code></td><td><code>'~'</code></td><td>别名前缀（<code>~</code> 生成 <code>~components</code>）</td></tr>
+    <tr><td><code>deep</code></td><td><code>true</code></td><td>是否递归扫描子目录</td></tr>
+    <tr><td><code>depth</code></td><td><code>1</code></td><td>最大递归深度</td></tr>
+    <tr><td><code>createGlobalAlias</code></td><td><code>true</code></td><td>创建根别名（<code>~</code> → <code>src/</code>）</td></tr>
+    <tr><td><code>adjustDuplicates</code></td><td><code>false</code></td><td>自动 camelCase 处理重复目录名</td></tr>
+    <tr><td><code>useConfig</code></td><td><code>true</code></td><td>是否写入 tsconfig/jsconfig</td></tr>
+    <tr><td><code>ovrConfig</code></td><td><code>false</code></td><td>覆盖（而非合并）已有 paths</td></tr>
+    <tr><td><code>useIndexes</code></td><td><code>false</code></td><td>tsconfig 用直接路径还是通配符 <code>/*</code></td></tr>
+    <tr><td><code>silent</code></td><td><code>true</code></td><td>静默模式</td></tr>
+  </tbody>
+</table>
+
+<h2>十、设计启示</h2>
+
+<p>vite-aliases 虽然小巧，但它展示了几个值得复用的插件设计模式：</p>
+
+<p><strong>模式一：单 Hook 注入。</strong>只使用 <code>config</code> Hook 在配置合并前注入数据，这是最轻量的插件形态。如果你的插件只需要修改配置（不需要转换代码、不需要监听请求），这就是正确的选择。</p>
+
+<p><strong>模式二：多消费者同步。</strong>同一个数据源（目录结构）要喂给多个消费者（Vite 解析器 + TypeScript 编译器），必须维护多个数据结构并保持同步。这个模式在 auto-import、unplugin-icons 等插件中也会出现。</p>
+
+<p><strong>模式三：优雅降级。</strong>TypeScript 检测是自动的——如果项目没装 TS，就写 jsconfig.json；装了就用 comment-json 保留注释。不要求用户手动配置 <code>dts: true/false</code>。</p>
+
+<div class="callout-deep">
+  <p>这个插件的局限性也值得记住：运行时新增的目录别名需要重启才能生效。如果你需要真正的"热别名"，需要改用 <code>configureServer</code> Hook 在运行时修改 Vite 的模块解析——但这就复杂得多了。</p>
+</div>
+
+<div class="section-divider">· · ·</div>
+
+<h2>知识检测</h2>
+
+<div class="quiz">
+  <h3>Q1：vite-aliases 为什么选择 <code>config</code> Hook 而不是 <code>configResolved</code>？</h3>
+  <div class="quiz-question">
+    <ul class="quiz-options">
+      <li data-correct="true" data-explanation="config Hook 在配置合并前触发，可以返回部分配置让 Vite 深度合并。configResolved 时配置已锁定，只能读不能改。">config Hook 可以在配置最终确定前注入修改，configResolved 只能读取</li>
+      <li data-explanation="config Hook 的执行顺序由 enforce 决定，'pre' 让它更早执行，但这不是选择 config 的根本原因。">config Hook 的执行频率更高</li>
+      <li data-explanation="configResolved 完全可以修改配置——这个说法本身就是错的。">configResolved 支持异步操作而 config 不支持</li>
+      <li data-explanation="两个 Hook 都能拿到 command 参数，这不是选择依据。">config Hook 可以访问 command 参数而 configResolved 不能</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+</div>
+
+<div class="quiz">
+  <h3>Q2：Generator 维护了三个并行数据结构。如果新增一个目录别名时只更新了 aliases[] 而忘了更新 paths{}，会发生什么？</h3>
+  <div class="quiz-question">
+    <ul class="quiz-options">
+      <li data-explanation="Vite 构建会失败太严重了——aliases[] 已更新，Vite 解析没问题。">Vite 构建直接报错</li>
+      <li data-correct="true" data-explanation="Vite 的 resolve.alias 来自 aliases[]，所以开发时导入正常。但 tsconfig 的 paths 来自 paths{}，IDE 无法识别这个别名，会报红色波浪线。这就是'双写不一致'的典型症状。">开发服务器正常工作，但 IDE（VS Code）显示导入路径错误</li>
+      <li data-explanation="chokidar 监听文件系统事件，不关心内部数据结构。">chokidar 会检测到不一致并自动修复</li>
+      <li data-explanation="TypeScript 编译器检查的是 tsconfig.json（paths{}），不是 Vite 的 resolve.alias。">TypeScript 编译报错但 Vite 正常</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+</div>
+
+<div class="quiz">
+  <h3>Q3：vite-aliases 使用 <code>comment-json</code> 库而不是原生 <code>JSON.parse</code> 来读写 tsconfig.json，原因是什么？</h3>
+  <div class="quiz-question">
+    <ul class="quiz-options">
+      <li data-explanation="tsconfig.json 的性能瓶颈不在解析——文件很小，comment-json 也不会更快。">comment-json 的解析速度比原生 JSON.parse 更快</li>
+      <li data-correct="true" data-explanation="tsconfig.json 通常包含 // 注释和尾逗号，这些都不是标准 JSON 语法。JSON.parse 会直接抛错。comment-json 能保留注释并正确处理尾逗号。">tsconfig.json 中通常包含注释和尾逗号，原生 JSON.parse 会报错</li>
+      <li data-explanation="JSON.parse 完全支持 UTF-8 中文路径，这不是问题所在。">comment-json 能更好地处理中文路径</li>
+      <li data-explanation="comment-json 不支持 JSON Schema 验证——它只是一个 JSON 解析库。">comment-json 支持 JSON Schema 验证</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+</div>
+
+<div class="quiz">
+  <h3>Q4：开发模式下，chokidar 检测到新建目录后，以下哪个描述最准确？</h3>
+  <div class="quiz-question">
+    <ul class="quiz-options">
+      <li data-explanation="如前所述，config Hook 只在启动时执行一次，新别名不会自动注入 Vite 的 resolve.alias。">新别名立即在 Vite 和 IDE 中都生效</li>
+      <li data-explanation="tsconfig 是实时写入的，所以 IDE 补全会更新——这个描述恰好说反了。">Vite 立即识别新别名，但 IDE 需要重启</li>
+      <li data-correct="true" data-explanation="chokidar 更新内部状态 + 写入 tsconfig（IDE 立即感知），但 Vite 的 resolve.alias 需要重启才能更新。这是 config Hook 单次执行的架构限制。">tsconfig 立即更新（IDE 补全生效），但 Vite 需要重启才能识别新别名</li>
+      <li data-explanation="chokidar 确实会触发事件，但插件只更新内部状态和 tsconfig，不会重启 Vite。">chokidar 会自动重启开发服务器来应用新别名</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+</div>
+
+<div class="lesson-footer">
+  <p>推荐阅读：<a href="https://github.com/Subwaytime/vite-aliases" target="_blank">vite-aliases GitHub 仓库</a></p>
+  <p>延伸阅读：<a href="https://www.npmjs.com/package/comment-json" target="_blank">comment-json</a>（支持注释的 JSON 解析库）</p>
+  <p>上一课：<a href="0006-advanced-topics.html">L6 - 高级主题与生态</a></p>
+  <p>下一课：<a href="0008-auto-import.html">L8 - 插件源码剖析：unplugin-auto-import</a></p>
+  <p style="margin-top: var(--space-md); color: #999; font-size: 0.82rem;">有任何疑问？随时向你的 AI 助教提问。</p>
+</div>
+
+<script>
+document.querySelectorAll('.quiz-options').forEach(function(options) {
+  options.querySelectorAll('li').forEach(function(option) {
+    option.addEventListener('click', function() {
+      var feedback = this.closest('.quiz-question').querySelector('.quiz-feedback');
+      var isCorrect = this.hasAttribute('data-correct');
+      var explanation = this.getAttribute('data-explanation');
+
+      options.querySelectorAll('li').forEach(function(li) {
+        li.classList.remove('correct', 'wrong');
+        li.style.pointerEvents = 'none';
+      });
+
+      this.classList.add(isCorrect ? 'correct' : 'wrong');
+      feedback.textContent = explanation;
+      feedback.className = 'quiz-feedback show ' + (isCorrect ? 'correct-fb' : 'wrong-fb');
+    });
+  });
+});
+</script>
+
+</body>
+</html>

@@ -1,0 +1,574 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>L2 - 开发服务器与 ESM 模块系统</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <script>mermaid.initialize({startOnLoad:true, theme:'neutral'});</script>
+</head>
+<body>
+
+<h1>开发服务器与 ESM 模块系统</h1>
+
+<div class="lesson-meta">
+  <span>L2 · 核心机制</span>
+  <span>约 25 分钟</span>
+  <span><a href="../ROADMAP.md">返回路线图</a></span>
+</div>
+
+<div class="progress-bar">
+  <div class="progress-step done"></div>
+  <div class="progress-step active"></div>
+  <div class="progress-step"></div>
+  <div class="progress-step"></div>
+  <div class="progress-step"></div>
+  <div class="progress-step"></div>
+</div>
+
+<div class="epigraph">
+  "The magic of Vite is not magic — it's just ES modules used correctly."
+  <cite>— 尤雨溪</cite>
+</div>
+
+<p>上一课我们建立了 Vite 的核心心智模型：开发时按需加载，生产时打包。这一课我们深入开发模式，搞清楚 Vite Dev Server 到底是怎么工作的。理解这些机制后，你就能解释为什么冷启动是毫秒级、为什么 HMR 那么快、以及为什么有时候热更新会"失效"变成整页刷新。</p>
+
+<p>本课有四个核心主题：原生 ESM 加载、依赖预构建、模块图、HMR 热更新。它们环环相扣，构成了 Vite 开发体验的基石。</p>
+
+<h2>原生 ESM：一切的起点</h2>
+
+<p>Vite 开发模式的根基是浏览器原生 ES Module。在深入 Vite 的实现之前，我们需要先理解浏览器加载 ESM 的规则——因为 Vite 的所有设计决策，都是在适配或利用这些规则。</p>
+
+<h3>浏览器的 ESM 加载规则</h3>
+
+<p>当浏览器遇到 <code>&lt;script type="module"&gt;</code> 时，它会按照 ESM 规范来加载和执行代码。这个过程有几个关键约束：</p>
+
+<pre><code><span class="cmt">// index.html</span>
+<span class="kw">&lt;script type="module" src="/src/main.tsx"&gt;&lt;/script&gt;</span>
+
+<span class="cmt">// src/main.tsx — 你的入口文件</span>
+<span class="kw">import</span> { <span class="fn">createRoot</span> } <span class="kw">from</span> <span class="str">'react-dom/client'</span>    <span class="cmt">// ① bare import</span>
+<span class="kw">import</span> { <span class="fn">App</span> } <span class="kw">from</span> <span class="str">'./App.tsx'</span>                   <span class="cmt">// ② 相对路径</span>
+<span class="kw">import</span> <span class="fn">lodash</span> <span class="kw">from</span> <span class="str">'lodash'</span>                       <span class="cmt">// ③ bare import</span></code></pre>
+
+<p>浏览器处理这些 import 时，有三条硬性规则：</p>
+
+<p><strong>规则一：路径必须是完整URL。</strong>浏览器不会像 Node.js 那样帮你解析 <code>'lodash'</code> 这种 bare import。它只认相对路径（<code>./</code>、<code>../</code>）和绝对路径（<code>/</code>、<code>https://</code>）。所以 <code>import 'lodash'</code> 在浏览器里会直接报错。</p>
+
+<p><strong>规则二：文件必须返回正确的 MIME type。</strong>模块脚本的响应头必须是 <code>Content-Type: application/javascript</code>。如果服务器返回了 <code>text/plain</code>，浏览器会拒绝执行。</p>
+
+<p><strong>规则三：ESM 是按需、深度优先加载的。</strong>浏览器解析到一个 <code>import</code> 语句后，会发起一个新的 HTTP 请求去获取那个模块。拿到模块后，如果那个模块还有自己的 <code>import</code>，继续请求……直到整棵依赖树都加载完毕。</p>
+
+<div class="callout-analogy">
+  <p>把浏览器想象成一个严格按规矩办事的快递员。你说"送到 lodash"，他不认识——你必须给他完整的地址（URL）。你说"送到 ./App.tsx"，他认识，因为这是相对地址。而且他不会一次把所有包裹都送来，而是一个一个送，送完一个看单子上还有没有下一个。</p>
+</div>
+
+<h3>Vite 如何解决这些问题</h3>
+
+<p>你的源码里有 <code>import 'react-dom/client'</code> 这样的 bare import，浏览器不认。Vite 的 Dev Server 做的事情就是：<strong>拦截请求，改写路径，转换代码，返回浏览器能执行的 ESM</strong>。</p>
+
+<div class="mermaid">
+sequenceDiagram
+  participant B as 浏览器
+  participant S as Vite Dev Server
+  participant F as 文件系统
+  participant C as 预构建缓存
+
+  B->>S: GET /src/main.tsx
+  S->>F: 读取 main.tsx
+  Note over S: 解析 import 语句
+  S->>S: 改写 bare import
+  Note over S: react-dom/client → /@id/react-dom_client.js
+  S->>S: 转换 TSX → JS
+  S-->>B: 返回转换后的 ESM
+
+  B->>S: GET /@id/react-dom_client.js
+  S->>C: 查找预构建缓存
+  C-->>S: 命中缓存
+  S-->>B: 返回预构建的 ESM bundle
+
+  B->>S: GET /src/App.tsx
+  S->>F: 读取 App.tsx
+  S->>S: 转换 TSX → JS
+  S-->>B: 返回转换后的 ESM
+</div>
+
+<p>注意看这个流程中的关键步骤。Vite 对 bare import 做了路径改写：<code>'react-dom/client'</code> 被改写成了 <code>'/@id/react-dom_client.js'</code>。这个特殊的路径前缀 <code>/@id/</code> 告诉 Dev Server："这是一个 node_modules 里的依赖，去预构建缓存里找。"</p>
+
+<div class="sidenote">
+  Vite 内部有一个 <code>optimizedDeps</code> 的 ID 映射表。当你看到 DevTools 网络面板里出现 <code>/@id/</code> 或 <code>/node_modules/.vite/deps/</code> 开头的请求，那就是预构建的依赖在被加载。
+</div>
+
+<h2>依赖预构建：为什么需要两步</h2>
+
+<p>依赖预构建（Dependency Pre-bundling）是 Vite 开发模式中最重要的基础设施之一。它解决两个核心问题：格式兼容和请求数量。</p>
+
+<h3>问题一：格式不兼容</h3>
+
+<p>npm 上的包可能是 CommonJS（<code>require/module.exports</code>）、UMD 或 ESM 格式。浏览器只认 ESM。Vite 需要把所有非 ESM 的依赖转换成 ESM。</p>
+
+<h3>问题二：请求数量爆炸</h3>
+
+<p>有些库的内部模块非常多。比如 <code>lodash-es</code> 有几百个小文件，如果浏览器逐个请求，光是 HTTP 开销就要好几秒。预构建把这些小文件合并成一个文件，把几百个请求压缩成一个。</p>
+
+<div class="mermaid">
+flowchart LR
+  subgraph before ["预构建前"]
+    direction TB
+    L1["lodash-es/add.js"]
+    L2["lodash-es/sub.js"]
+    L3["lodash-es/map.js"]
+    L4["... 还有 300+ 文件"]
+  end
+
+  subgraph after ["预构建后"]
+    direction TB
+    R1["lodash.js\n一个合并的 ESM 文件"]
+  end
+
+  before -->|"Rolldown 合并\n+ CJS 转 ESM"| after
+
+  style before fill:#fef2f2,stroke:#b91c1c,color:#2d2a26
+  style after fill:#f0fdf4,stroke:#16a34a,color:#2d2a26
+</div>
+
+<h3>预构建的完整流程</h3>
+
+<p>Vite 启动时，预构建会自动触发。整个过程分三步：</p>
+
+<p><strong>第一步：依赖扫描。</strong>Vite 扫描你的源码，找出所有 bare import（即从 <code>node_modules</code> 导入的包）。这些 import 就是预构建的入口点。扫描本身很快——Vite 只做 import 语句的正则匹配，不做完整的 AST 解析。</p>
+
+<p><strong>第二步：构建。</strong>用 Rolldown（Vite 8）或 esbuild（Vite 6/7）把扫描到的依赖打包成 ESM 文件。这个过程同时完成 CJS → ESM 的转换和 Tree-shaking（只保留你实际用到的导出）。</p>
+
+<p><strong>第三步：缓存。</strong>构建产物写入 <code>node_modules/.vite/deps/</code> 目录。下次启动时，Vite 会检查缓存是否仍然有效——它对比 <code>package.json</code> 的依赖、lockfile 的哈希、以及 Vite 相关配置。如果都没变，直接跳过预构建。</p>
+
+<pre><code><span class="cmt">// node_modules/.vite/deps/ 目录结构</span>
+<span class="dir">node_modules/.vite/deps/</span>
+  <span class="file">_metadata.json</span>          <span class="cmt"># 缓存元信息（lockfile 哈希、配置哈希等）</span>
+  <span class="file">chunk-ABC123.js</span>         <span class="cmt"># 共享 chunk（多个依赖的公共代码）</span>
+  <span class="file">react.js</span>                <span class="cmt"># react 的预构建产物</span>
+  <span class="file">react.js.map</span>            <span class="cmt"># source map</span>
+  <span class="file">react-dom.js</span>            <span class="cmt"># react-dom 的预构建产物</span>
+  <span class="file">react-dom.js.map</span>
+  <span class="file">lodash.js</span>               <span class="cmt"># lodash-es 合并后的产物</span></code></pre>
+
+<div class="callout-deep">
+  <p>预构建的"智能 import 分析"值得一提。对于 CommonJS 模块，Vite 不是简单地做 <code>module.exports → export default</code> 的转换。它会静态分析 <code>module.exports</code> 上的属性，尽可能生成具名导出（named exports）。这就是为什么你可以 <code>import { useState } from 'react'</code> 而不是只能 <code>import React from 'react'</code>——即使 React 的 npm 包是 CJS 格式。</p>
+</div>
+
+<h3>optimizeDeps 配置</h3>
+
+<p>大多数时候，Vite 的自动扫描够用了。但有两种场景需要你手动干预：</p>
+
+<pre><code><span class="cmt">// vite.config.ts</span>
+<span class="kw">export default</span> <span class="fn">defineConfig</span>({
+  <span class="prop">optimizeDeps</span>: {
+    <span class="cmt">// 场景 1：动态 import 的依赖，扫描器发现不了</span>
+    <span class="prop">include</span>: [
+      <span class="str">'lodash-es'</span>,            <span class="cmt">// 强制预构建</span>
+      <span class="str">'@some-lib/compat'</span>,     <span class="cmt">// 强制预构建</span>
+    ],
+
+    <span class="cmt">// 场景 2：某些包太大或有特殊构建需求</span>
+    <span class="prop">exclude</span>: [
+      <span class="str">'@some/heavy-lib'</span>,      <span class="cmt">// 排除预构建，让浏览器直接加载</span>
+    ],
+  }
+})</code></pre>
+
+<div class="callout-pitfall">
+  <p>开发时如果遇到"新加的依赖不生效"或"import 报错说找不到模块"，大概率是预构建缓存过期了。解决方法很简单：删除 <code>node_modules/.vite</code> 目录，重启 dev server。或者用 <code>vite --force</code> 强制重新预构建。</p>
+</div>
+
+<h2>Module Graph：Vite 的依赖地图</h2>
+
+<p>当 Dev Server 处理请求时，它不只是简单地读文件、返回内容。它同时在构建和维护一张<strong>模块图</strong>（Module Graph）——一张记录所有模块及其依赖关系的有向图。</p>
+
+<p>这张图是 Vite 所有智能行为的基础：HMR 靠它找到更新边界，缓存失效靠它定位受影响的模块，依赖分析靠它追踪引用链。</p>
+
+<div class="mermaid">
+flowchart TB
+  subgraph MG ["Module Graph 示例"]
+    direction TB
+    M1["index.html"] --> M2["main.tsx"]
+    M2 --> M3["App.tsx"]
+    M2 --> M4["react-dom"]
+    M3 --> M5["Header.tsx"]
+    M3 --> M6["ProductList.tsx"]
+    M3 --> M7["react"]
+    M5 --> M8["Logo.tsx"]
+    M6 --> M9["ProductCard.tsx"]
+    M6 --> M10["api.ts"]
+    M10 --> M11["axios"]
+  end
+
+  style MG fill:#f5f3ff,stroke:#7c3aed,color:#2d2a26
+</div>
+
+<p>每个模块在图中是一个节点（<code>ModuleNode</code>），记录了以下关键信息：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>属性</th>
+      <th>含义</th>
+      <th>用途</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>id</code></td>
+      <td>模块的唯一标识（通常是文件路径）</td>
+      <td>定位模块</td>
+    </tr>
+    <tr>
+      <td><code>file</code></td>
+      <td>文件的绝对路径</td>
+      <td>文件系统操作</td>
+    </tr>
+    <tr>
+      <td><code>importers</code></td>
+      <td>谁 import 了这个模块（父节点）</td>
+      <td>HMR 向上传播</td>
+    </tr>
+    <tr>
+      <td><code>importedModules</code></td>
+      <td>这个模块 import 了谁（子节点）</td>
+      <td>依赖追踪</td>
+    </tr>
+    <tr>
+      <td><code>transformResult</code></td>
+      <td>转换后的代码缓存</td>
+      <td>避免重复转换</td>
+    </tr>
+    <tr>
+      <td><code>isSelfAccepting</code></td>
+      <td>是否调用了 <code>import.meta.hot.accept()</code></td>
+      <td>HMR 边界判定</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="callout-analogy">
+  <p>Module Graph 就像 React 的组件树——每个组件知道它的 children（importedModules）和 parent（importers）。当某个组件状态变了，React 从那个组件开始向上找需要重渲染的边界。Vite 的 HMR 做的是类似的事情：从变更的模块开始，沿着 importers 向上找 HMR 边界。</p>
+</div>
+
+<h3>EnvironmentModuleGraph：多环境隔离</h3>
+
+<p>Vite 8 引入了 Environment API，允许同一个 Dev Server 同时服务多个运行环境（浏览器、SSR、自定义环境）。每个环境维护自己独立的模块图——这就是 <code>EnvironmentModuleGraph</code>。</p>
+
+<p>为什么需要隔离？因为同一个文件在不同环境中可能需要不同的转换。比如一个 <code>.ts</code> 文件，在客户端环境中要注入 HMR 客户端代码，在 SSR 环境中则不需要。独立的模块图确保每个环境的转换结果互不干扰。</p>
+
+<div class="mermaid">
+flowchart LR
+  subgraph client ["Client 环境"]
+    direction TB
+    CM1["App.tsx\n+ HMR client"]
+    CM2["react.js"]
+  end
+
+  subgraph ssr ["SSR 环境"]
+    direction TB
+    SM1["App.tsx\n无 HMR"]
+    SM2["react.js\nSSR 版本"]
+  end
+
+  DS["Dev Server"] --> client
+  DS --> ssr
+
+  style client fill:#eef2ff,stroke:#4338ca,color:#2d2a26
+  style ssr fill:#f5f3ff,stroke:#7c3aed,color:#2d2a26
+  style DS fill:#fefce8,stroke:#a16207,color:#2d2a26
+</div>
+
+<h2>HMR 热更新：精确替换的艺术</h2>
+
+<p>HMR 是 Vite 开发体验中最让人"回不去"的功能。改一行代码，页面毫秒级更新——而且不丢状态。这背后的机制比你想象的优雅。</p>
+
+<h3>HMR 的完整链路</h3>
+
+<p>从你按下 Ctrl+S 到页面更新，经历了以下步骤：</p>
+
+<div class="mermaid">
+sequenceDiagram
+  participant You as 你
+  participant FS as 文件系统
+  participant S as Dev Server
+  participant MG as Module Graph
+  participant WS as WebSocket
+  participant B as 浏览器
+
+  You->>FS: 保存文件
+  FS->>S: chokidar 检测到文件变更
+  S->>MG: 使该模块缓存失效
+  S->>MG: 查找 HMR 边界
+  alt 找到边界
+    S->>WS: 发送 update 事件
+    WS->>B: 通知客户端
+    B->>S: GET /src/App.tsx?t=1234
+    S->>FS: 重新读取并转换
+    S-->>B: 返回新代码
+    B->>B: 执行 HMR 回调
+  else 没找到边界
+    S->>WS: 发送 full-reload 事件
+    WS->>B: 整页刷新
+  end
+</div>
+
+<p>这里面最关键的步骤是<strong>查找 HMR 边界</strong>。Vite 拿到变更的模块后，需要回答一个问题：这个模块的更新，由谁来"接受"？</p>
+
+<h3>HMR 边界算法</h3>
+
+<p>HMR 边界（HMR Boundary）就是调用了 <code>import.meta.hot.accept()</code> 的模块。Vite 从变更的模块出发，沿着 <code>importers</code>（谁引用了我）向上遍历，直到找到一个 self-accepting 的模块。</p>
+
+<div class="mermaid">
+flowchart TB
+  subgraph graph ["Module Graph"]
+    direction BT
+    A["main.tsx"] --> B["App.tsx\nself-accepting"]
+    B --> C["Header.tsx"]
+    B --> D["ProductList.tsx"]
+    D --> E["ProductCard.tsx\nself-accepting"]
+    D --> F["useProducts.ts"]
+  end
+
+  style A fill:#f8f6f0,stroke:#d8d4cc,color:#2d2a26
+  style B fill:#dcfce7,stroke:#16a34a,color:#2d2a26
+  style C fill:#fefce8,stroke:#a16207,color:#2d2a26
+  style D fill:#dcfce7,stroke:#16a34a,color:#2d2a26
+  style E fill:#dcfce7,stroke:#16a34a,color:#2d2a26
+  style F fill:#fef2f2,stroke:#b91c1c,color:#2d2a26
+</div>
+
+<p>来看几个场景：</p>
+
+<p><strong>场景 1：ProductCard.tsx 改了。</strong>它是 self-accepting 的（绿色），自己接受更新。HMR 到此为止，只替换这一个模块。Header 和 App 完全不受影响。</p>
+
+<p><strong>场景 2：useProducts.ts 改了。</strong>它不是 self-accepting 的（红色）。Vite 沿 importers 向上找，找到 ProductList.tsx——它是 self-accepting 的。所以 ProductList 会收到更新通知，执行它的 accept 回调。</p>
+
+<p><strong>场景 3：App.tsx 改了。</strong>它是 self-accepting 的，自己接受更新。但注意，App 的 importers 是 main.tsx。如果 App 在 accept 回调中调用了 <code>hot.invalidate()</code>，更新会继续向上传播到 main.tsx。如果 main.tsx 也不接受，就触发整页刷新。</p>
+
+<div class="callout-analogy">
+  <p>HMR 边界算法就像 React 的错误边界（Error Boundary）——错误从出事的组件开始向上冒泡，直到被最近的 Error Boundary 捕获。HMR 也是类似的：更新从变更的文件开始向上冒泡，直到被最近的 <code>hot.accept()</code> 捕获。如果没人接住，就整页刷新（相当于 Error Boundary 也没接住，整个 app 崩溃重启）。</p>
+</div>
+
+<h3>import.meta.hot API</h3>
+
+<p>理解了边界算法后，我们来看看你实际可以用的 API：</p>
+
+<pre><code><span class="cmt">// ProductCard.tsx — 一个典型的 self-accepting 模块</span>
+<span class="kw">import</span> { <span class="fn">ProductCard</span> } <span class="kw">from</span> <span class="str">'./ProductCard'</span>
+
+<span class="cmt">// 基础用法：接受自身更新</span>
+<span class="kw">if</span> (<span class="kw">import</span>.<span class="prop">meta</span>.<span class="prop">hot</span>) {
+  <span class="kw">import</span>.<span class="prop">meta</span>.<span class="prop">hot</span>.<span class="fn">accept</span>((<span class="fn">newModule</span>) => {
+    <span class="cmt">// newModule 是更新后的模块</span>
+    <span class="cmt">// 这里可以做自定义的更新逻辑</span>
+    <span class="fn">rerender</span>(<span class="fn">newModule</span>.<span class="fn">ProductCard</span>)
+  })
+}
+
+<span class="cmt">// 接受特定依赖的更新</span>
+<span class="kw">import</span>.<span class="prop">meta</span>.<span class="prop">hot</span>.<span class="fn">accept</span>(<span class="str">'./useProducts.ts'</span>, (<span class="fn">newModule</span>) => {
+  <span class="cmt">// useProducts.ts 变了，用新模块重新初始化</span>
+})
+
+<span class="cmt">// 清理副作用（更新前调用）</span>
+<span class="kw">import</span>.<span class="prop">meta</span>.<span class="prop">hot</span>.<span class="fn">dispose</span>((<span class="fn">data</span>) => {
+  <span class="cmt">// 保存需要传递给新模块的状态</span>
+  <span class="fn">data</span>.<span class="prop">scrollPosition</span> = <span class="fn">window</span>.<span class="prop">scrollY</span>
+})
+
+<span class="cmt">// 模块被完全删除时调用</span>
+<span class="kw">import</span>.<span class="prop">meta</span>.<span class="prop">hot</span>.<span class="fn">prune</span>(() => {
+  <span class="cmt">// 清理该模块留下的副作用（如 DOM 节点、样式等）</span>
+})
+
+<span class="cmt">// 运行时发现无法处理更新，向上传播</span>
+<span class="kw">import</span>.<span class="prop">meta</span>.<span class="prop">hot</span>.<span class="fn">invalidate</span>()</code></pre>
+
+<table>
+  <thead>
+    <tr>
+      <th>API</th>
+      <th>作用</th>
+      <th>触发时机</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>hot.accept()</code></td>
+      <td>声明自己为 HMR 边界，接受更新</td>
+      <td>自身或指定依赖变更时</td>
+    </tr>
+    <tr>
+      <td><code>hot.dispose()</code></td>
+      <td>注册清理回调，传递状态给新版本</td>
+      <td>模块即将被替换前</td>
+    </tr>
+    <tr>
+      <td><code>hot.prune()</code></td>
+      <td>注册清理回调，模块被完全移除时</td>
+      <td>模块从页面中消失时</td>
+    </tr>
+    <tr>
+      <td><code>hot.invalidate()</code></td>
+      <td>放弃自己处理，向上传播给 importer</td>
+      <td>运行时发现无法处理更新</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="callout-warn">
+  <p>所有 <code>import.meta.hot</code> 的使用必须包裹在 <code>if (import.meta.hot)</code> 条件中。这样在生产构建时，这段代码会被 Tree-shaking 移除。如果不加条件判断，生产环境会因为 <code>import.meta.hot</code> 为 <code>undefined</code> 而报错。</p>
+</div>
+
+<h2>中间件管线：请求的完整旅程</h2>
+
+<p>最后，我们把所有组件串起来，看看一个请求从浏览器发出到收到响应的完整旅程。Vite Dev Server 基于 Connect（一个轻量级的中间件框架），请求会依次经过多个中间件。</p>
+
+<div class="mermaid">
+flowchart TB
+  B["浏览器请求\nGET /src/App.tsx"] --> M1["1. 计时中间件\n记录请求耗时"]
+  M1 --> M2["2. CORS 中间件\n处理跨域"]
+  M2 --> M3["3. SPA Fallback\nhistoryApiFallback"]
+  M3 --> M4["4. transformMiddleware\n核心转换引擎"]
+  M4 --> M5["5. 公共目录\npublic 文件夹"]
+  M5 --> M6["6. 静态文件\nclient 资源"]
+
+  subgraph transform ["transformMiddleware 内部"]
+    direction TB
+    T1["解析 URL\n提取路径和查询参数"] --> T2["查询 Module Graph\n检查缓存"]
+    T2 -->|"缓存命中"| T3["返回缓存结果"]
+    T2 -->|"缓存未命中"| T4["transformRequest\n读取文件"]
+    T4 --> T5["Plugin Container\n执行插件 transform 链"]
+    T5 --> T6["注入 HMR 客户端代码"]
+    T6 --> T7["更新 Module Graph\n存入缓存"]
+    T7 --> T3
+  end
+
+  M4 -.-> transform
+
+  style B fill:#fefce8,stroke:#a16207,color:#2d2a26
+  style M4 fill:#eef2ff,stroke:#4338ca,color:#3730a3
+  style transform fill:#f5f3ff,stroke:#7c3aed,color:#2d2a26
+</div>
+
+<p>其中 <code>transformMiddleware</code> 是绝对的核心。它做了几件关键的事：</p>
+
+<p><strong>URL 解析。</strong>Vite 会给请求 URL 加上特殊前缀和时间戳。比如 <code>/src/App.tsx?t=1234567</code> 中的 <code>t</code> 参数是时间戳，用于强制浏览器绕过缓存获取最新代码。还有 <code>/@id/</code> 前缀表示预构建依赖，<code>/@fs/</code> 前缀表示绝对路径访问。</p>
+
+<p><strong>缓存查询。</strong>每个模块转换后，结果会存入 Module Graph 的 <code>transformResult</code> 中。下次请求同一个模块时，如果文件没变（缓存未失效），直接返回缓存结果，跳过整个转换流程。</p>
+
+<p><strong>插件转换。</strong>如果缓存未命中，Dev Server 调用 <code>transformRequest()</code>，它会依次执行所有插件的 <code>load</code> 和 <code>transform</code> Hook。这就是你在 <code>vite.config.ts</code> 中配置的插件发挥作用的地方。</p>
+
+<p><strong>HMR 注入。</strong>对于 JavaScript 模块，Vite 会在转换后的代码末尾注入 HMR 客户端代码。这段代码建立了 WebSocket 连接，监听更新事件，并在收到更新时执行 <code>accept</code> 回调。</p>
+
+<div class="callout-deep">
+  <p><code>server.warmup</code> 的作用现在就很清楚了。Dev Server 启动后，模块图是空的——只有第一个请求到达时，对应的模块才会被转换和缓存。如果某个核心模块（如 <code>App.tsx</code>）很大，第一次请求的转换可能要几百毫秒。<code>server.warmup</code> 让你在启动时就预热这些文件，这样用户第一次访问时就不会感受到延迟。</p>
+</div>
+
+<div class="section-divider">· · ·</div>
+
+<h2>互动测验</h2>
+
+<div class="quiz" id="quiz2">
+  <h3>测验 2：开发服务器机制</h3>
+
+  <div class="quiz-question">
+    <p>Q1. 当你在源码中写 <code>import { useState } from 'react'</code>，Vite 开发模式下浏览器实际请求的 URL 是什么？</p>
+    <ul class="quiz-options" data-correct="2">
+      <li data-index="0" data-explanation="浏览器不认识 bare import，会直接报错。Vite 必须改写路径。">/node_modules/react/index.js</li>
+      <li data-index="1" data-explanation">Vite 不使用 /@npm/ 前缀，这是其他工具（如 Snowpack）的做法。">/@npm/react</li>
+      <li data-index="2" data-explanation="正确！Vite 把 bare import 改写为 /@id/ 前缀的路径，指向预构建缓存中的 ESM 文件。">/@id/react.js 或 /node_modules/.vite/deps/react.js</li>
+      <li data-index="3" data-explanation="Vite 不会把依赖内联到源码中，而是通过预构建缓存提供独立的 ESM 文件。">直接返回 react 的原始源码</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question">
+    <p>Q2. 你修改了 <code>utils.ts</code>，但页面触发了整页刷新而不是 HMR 更新。最可能的原因是什么？</p>
+    <ul class="quiz-options" data-correct="1">
+      <li data-index="0" data-explanation="Vite 的 HMR 不依赖 webpack，预构建缓存和 HMR 是两个独立的机制。">预构建缓存失效了</li>
+      <li data-index="1" data-explanation="正确！如果 utils.ts 没有被任何 self-accepting 的模块引用，更新会一直向上传播到根模块，没人接受就触发整页刷新。">utils.ts 的 import chain 上没有 HMR 边界</li>
+      <li data-index="2" data-explanation">.ts 文件完全支持 HMR，Vite 会将其转换为 JS 后正常处理。">TypeScript 文件不支持 HMR</li>
+      <li data-index="3" data-explanation">HMR 边界是通过 import.meta.hot.accept() 声明的，不是自动检测的。">utils.ts 导出了 default 而不是 named export</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question">
+    <p>Q3. Vite 的依赖预构建缓存存储在 <code>node_modules/.vite/deps/</code> 中。以下哪种操作不会导致缓存失效？</p>
+    <ul class="quiz-options" data-correct="3">
+      <li data-index="0" data-explanation="修改依赖会改变 lockfile 哈希，缓存会失效并重新预构建。">在 package.json 中添加新依赖</li>
+      <li data-index="1" data-explanation="pnpm install 可能更新 lockfile，导致缓存失效。">运行 pnpm install</li>
+      <li data-index="2" data-explanation">optimizeDeps 是预构建的配置，修改它会使缓存失效。">修改 optimizeDeps.include 配置</li>
+      <li data-index="3" data-explanation="正确！修改源码文件不影响依赖预构建缓存。预构建只关注 node_modules 中的依赖，不关注你的源码。">修改 src/App.tsx 的代码</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question">
+    <p>Q4. 关于 Vite 的 Module Graph，以下哪个说法是正确的？</p>
+    <ul class="quiz-options" data-correct="1">
+      <li data-index="0" data-explanation="Vite 8 使用 EnvironmentModuleGraph，每个环境有独立的模块图。">所有环境共享同一个模块图</li>
+      <li data-index="1" data-explanation="正确！每个模块节点记录了 importers（谁引用了我）和 importedModules（我引用了谁），形成双向链接。">每个模块节点记录了 importers 和 importedModules</li>
+      <li data-index="2" data-explanation">模块图在 Dev Server 启动时是空的，随着请求逐步构建。">启动时就预扫描所有文件构建完整的图</li>
+      <li data-index="3" data-explanation="transformResult 缓存的是转换后的代码，当文件变更时会被清除。">模块变更时 transformResult 不会被清除</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+</div>
+
+<h2>本课小结</h2>
+
+<p>这一课我们深入了 Vite 开发模式的四个核心机制：</p>
+
+<ul style="margin-bottom: var(--space-lg); padding-left: var(--space-lg);">
+  <li><strong>原生 ESM</strong>：Vite 利用浏览器原生 <code>import/export</code>，通过路径改写和按需转换，让浏览器直接加载源码模块</li>
+  <li><strong>依赖预构建</strong>：用 Rolldown 把 node_modules 中的依赖合并成少量 ESM 文件，解决格式兼容和请求数量问题，缓存在 <code>node_modules/.vite/deps/</code></li>
+  <li><strong>Module Graph</strong>：Dev Server 在处理请求时逐步构建模块依赖图，每个节点记录 importers 和 importedModules，是 HMR 和缓存的基础</li>
+  <li><strong>HMR</strong>：从变更模块沿 importers 向上查找 <code>hot.accept()</code> 边界，找到就精确替换，找不到就整页刷新</li>
+</ul>
+
+<div class="callout-tip">
+  <p>这一课的概念比较密集。最核心的心智模型是：<strong>Dev Server 就是一个按需编译的 ESM 服务器</strong>，它的模块图是增量构建的，HMR 是在模块图上做边界查找。记住这三点，其他细节可以后面慢慢补。</p>
+</div>
+
+<div class="lesson-footer">
+  <p>推荐阅读：<a href="https://vite.dev/guide/dep-pre-bundling.html" target="_blank">Vite 官方文档 - Dependency Pre-Bundling</a></p>
+  <p>延伸阅读：<a href="https://vite.dev/guide/api-hmr.html" target="_blank">Vite 官方文档 - HMR API</a></p>
+  <p>上一课：<a href="0001-vite-panorama.html">L1 - Vite 全景图与核心架构</a></p>
+  <p>下一课：<a href="0003-production-build-rolldown.html">L3 - 生产构建与 Rolldown 引擎</a>（即将推出）</p>
+  <p style="margin-top: var(--space-md); color: #999; font-size: 0.82rem;">对 HMR 边界算法有疑问？或者想深入了解某个中间件的实现？随时问你的 AI 助教。</p>
+</div>
+
+<script>
+document.querySelectorAll('.quiz-options').forEach(function(options) {
+  var correctIndex = options.getAttribute('data-correct');
+  var feedback = options.parentElement.querySelector('.quiz-feedback');
+  options.querySelectorAll('li').forEach(function(li) {
+    li.addEventListener('click', function() {
+      options.querySelectorAll('li').forEach(function(item) {
+        item.classList.remove('correct', 'wrong');
+      });
+      var selectedIndex = li.getAttribute('data-index');
+      var explanation = li.getAttribute('data-explanation');
+      if (selectedIndex === correctIndex) {
+        li.classList.add('correct');
+        feedback.className = 'quiz-feedback show correct-fb';
+        feedback.textContent = explanation;
+      } else {
+        li.classList.add('wrong');
+        feedback.className = 'quiz-feedback show wrong-fb';
+        feedback.textContent = explanation;
+        options.querySelector('[data-index="' + correctIndex + '"]').classList.add('correct');
+      }
+    });
+  });
+});
+</script>
+
+</body>
+</html>

@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>L8 - 插件源码剖析：unplugin-auto-import</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <script>mermaid.initialize({startOnLoad:true, theme:'neutral'});</script>
+</head>
+<body>
+
+<h1>插件源码剖析：unplugin-auto-import</h1>
+
+<div class="lesson-meta">
+  <span>L8 · 插件专题</span>
+  <span>约 35 分钟</span>
+  <span><a href="../ROADMAP.md">返回路线图</a></span>
+</div>
+
+<div class="progress-bar">
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step active"></div>
+</div>
+
+<div class="epigraph">
+  "The best import is the one you don't have to write."
+  <cite>— Anthony Fu 的"零配置"哲学</cite>
+</div>
+
+<p>如果说 vite-aliases 是一个"小而美"的单一职责插件，那 unplugin-auto-import 就是一个<strong>生态级</strong>的复杂系统。它是 Unplugin 宇宙中最受欢迎的插件之一，被数百万项目使用——每当你看到一段 Vue 代码里 <code>ref()</code> 没有 import 却能直接运行，背后大概率就是它在工作。</p>
+
+<p>这一课我们要拆解三个层次：<strong>Unplugin 的跨构建工具适配</strong>、<strong>auto-import 的标识符检测与注入机制</strong>、以及 <strong>TypeScript 声明文件的自动生成</strong>。</p>
+
+<div class="callout-analogy">
+  <p>auto-import 就像一个"智能管家"。你刚搬进新家（新建一个 .vue 文件），管家已经把你常用的东西（ref、computed、watch）摆好了。你不需要说"把 ref 放这里"——它根据你的习惯（preset）自动完成。而 Unplugin 是这个管家的"多平台适配层"——同一套管家逻辑，能服务 Vite 公寓、webpack 大厦、Rollup 小屋。</p>
+</div>
+
+<h2>一、架构全景：三层分离</h2>
+
+<p>unplugin-auto-import 的源码架构有一个清晰的分层，理解这个分层是理解整个插件的关键：</p>
+
+<div class="mermaid">
+flowchart TB
+  subgraph plugin ["插件层（unplugin-auto-import）"]
+    direction LR
+    CONFIG["配置解析<br/>presets + imports + resolvers"]
+    DTS["DTS 生成<br/>.auto-imports.d.ts"]
+  end
+
+  subgraph unimport ["引擎层（unimport）"]
+    direction LR
+    SCAN["标识符扫描<br/>正则 + AST 分析"]
+    INJECT["import 注入<br/>代码转换"]
+    CACHE["模块缓存<br/>避免重复扫描"]
+  end
+
+  subgraph unplugin ["适配层（unplugin）"]
+    direction LR
+    VITE["Vite 适配器"]
+    ROLLUP["Rollup 适配器"]
+    WEBPACK["webpack 适配器"]
+    ESBUILD["esbuild 适配器"]
+  end
+
+  plugin --> unimport
+  unplugin --> plugin
+</div>
+
+<p>这个三层架构的核心思想是<strong>关注点分离</strong>：</p>
+
+<ul style="margin-bottom: var(--space-lg); padding-left: var(--space-lg);">
+  <li><strong>引擎层</strong>（unimport）负责"怎么做"——扫描代码、检测标识符、注入 import 语句</li>
+  <li><strong>插件层</strong>负责"做什么"——配置管理、preset 解析、DTS 生成</li>
+  <strong>适配层</strong>（unplugin）负责"在哪里做"——把同一套逻辑适配到不同的构建工具</li>
+</ul>
+
+<div class="sidenote">unimport 是一个独立的包，不依赖任何构建工具。这意味着它可以在 Vite、webpack、甚至 CLI 工具中使用。auto-import 只是它在 Vite 生态中的"前端"。</div>
+
+<h2>二、Unplugin：一次编写，处处运行</h2>
+
+<h3>为什么需要 Unplugin？</h3>
+
+<p>回忆 L4 讲的插件系统——Vite 插件和 Rollup 插件的 Hook 已经很相似了，但和 webpack 插件相比差异巨大。webpack 用 <code>compiler.hooks</code> 和 <code>compilation.hooks</code>，有自己的 <code>NormalModuleFactory</code> 和 <code>Loader</code> 体系。如果 auto-import 要同时支持 Vite 和 webpack，传统做法是写两套插件。</p>
+
+<p>Unplugin 的解法是定义一个<strong>通用插件接口</strong>，然后为每个构建工具写一个适配器，把通用 Hook 翻译成特定 Hook：</p>
+
+<pre><code><span class="cmt">// auto-import 的插件定义 — 通用接口</span>
+<span class="kw">export const</span> unplugin = <span class="fn">createUnplugin</span>((options: Options) => {
+  <span class="kw">return</span> {
+    <span class="prop">name</span>: <span class="str">'unplugin-auto-import'</span>,
+    <span class="prop">enforce</span>: <span class="str">'pre'</span>,
+
+    <span class="cmt">// 通用 Hook — 各适配器翻译成对应的构建工具 Hook</span>
+    <span class="fn">buildStart</span>() { <span class="cmt">/* Vite: buildStart | webpack: compilation */</span> },
+    <span class="fn">transform</span>(code, id) { <span class="cmt">/* Vite: transform | webpack: loader */</span> },
+    <span class="fn">buildEnd</span>() { <span class="cmt">/* Vite: buildEnd | webpack: afterEmit */</span> },
+  };
+});
+
+<span class="cmt">// 导出各平台的适配器</span>
+<span class="kw">export const</span> VitePlugin = unplugin.vite;     <span class="cmt">// → vite auto import()</span>
+<span class="kw">export const</span> RollupPlugin = unplugin.rollup; <span class="cmt">// → rollup auto import()</span>
+<span class="kw">export const</span> WebpackPlugin = unplugin.webpack; <span class="cmt">// → AutoImportPlugin</span>
+<span class="kw">export const</span> EsbuildPlugin = unplugin.esbuild; <span class="cmt">// → esbuild auto import()</span></code></pre>
+
+<h3>适配器内部做了什么？</h3>
+
+<p>以 Vite 适配器为例，它把通用接口翻译成 Vite 插件：</p>
+
+<table>
+  <thead><tr><th>通用 Hook</th><th>Vite 翻译</th><th>webpack 翻译</th></tr></thead>
+  <tbody>
+    <tr><td><code>buildStart</code></td><td><code>buildStart</code>（Rollup 兼容）</td><td><code>compiler.hooks.compilation</code></td></tr>
+    <tr><td><code>transform(code, id)</code></td><td><code>transform(code, id)</code>（Rollup 兼容）</td><td>自定义 Loader</td></tr>
+    <tr><td><code>buildEnd</code></td><td><code>buildEnd</code>（Rollup 兼容）</td><td><code>compiler.hooks.afterEmit</code></td></tr>
+    <tr><td><code>enforce: 'pre'</code></td><td><code>enforce: 'pre'</code>（Vite 原生支持）</td><td>插件排序（<code>plugin.before</code>）</td></tr>
+  </tbody>
+</table>
+
+<p>webpack 的 <code>transform</code> 翻译最复杂——webpack 没有直接的"代码转换"Hook，所以 Unplugin 为它生成了一个虚拟的 <strong>Loader</strong>，在 Loader 中调用 <code>transform</code> 函数。这就是为什么 webpack 适配器比 Vite 的复杂得多。</p>
+
+<div class="callout-tip">
+  <p>Unplugin 的设计思路和 Java 的 JDBC 很像——定义一套标准接口，各数据库（构建工具）各自实现驱动。这样应用代码（插件）就不需要关心底层差异。</p>
+</div>
+
+<h2>三、核心引擎：unimport</h2>
+
+<p>auto-import 最核心的问题是：<strong>怎么知道哪些标识符需要自动导入？</strong></p>
+
+<p>考虑这段 Vue 代码：</p>
+
+<pre><code><span class="cmt">&lt;!-- App.vue -- 没有 import，但 ref 和 computed 能用</span></span>
+&lt;<span class="kw">script</span> setup&gt;
+<span class="kw">const</span> count = <span class="fn">ref</span>(<span class="num">0</span>)
+<span class="kw">const</span> doubled = <span class="fn">computed</span>(() => count.value * <span class="num">2</span>)
+&lt;/<span class="kw">script</span>&gt;</code></pre>
+
+<p>引擎需要完成三个步骤：</p>
+
+<h3>步骤一：建立"已知 API"清单</h3>
+
+<p>通过 <code>imports</code> 配置和 <code>presets</code>，引擎构建一个 Map，记录所有可以自动导入的 API：</p>
+
+<pre><code><span class="cmt">// 配置解析后的内部数据结构</span>
+<span class="cmt">// Map&lt;API名称, { from: 包名, name?: 导出名 }&gt;</span>
+
+<span class="kw">const</span> presets = <span class="kw">new</span> <span class="typ">Map</span>([
+  [<span class="str">'ref'</span>,        { <span class="prop">from</span>: <span class="str">'vue'</span> }],
+  [<span class="str">'reactive'</span>,   { <span class="prop">from</span>: <span class="str">'vue'</span> }],
+  [<span class="str">'computed'</span>,   { <span class="prop">from</span>: <span class="str">'vue'</span> }],
+  [<span class="str">'watch'</span>,      { <span class="prop">from</span>: <span class="str">'vue'</span> }],
+  [<span class="str">'onMounted'</span>,  { <span class="prop">from</span>: <span class="str">'vue'</span> }],
+  <span class="cmt">// ... Vue 的所有 Composition API</span>
+  [<span class="str">'useFetch'</span>,   { <span class="prop">from</span>: <span class="str">'@vueuse/core'</span> }],
+  <span class="cmt">// ... 用户自定义的 imports</span>
+]);</code></pre>
+
+<p>Vue preset 的数据结构本质上就是一个<strong>API 名称 → 包名</strong>的映射表。每个 preset 只是一个返回这个 Map 的函数。</p>
+
+<h3>步骤二：扫描代码中的未解析标识符</h3>
+
+<p>这是最棘手的部分。引擎需要找出代码中"被使用但没有 import"的标识符。unimport 的策略是<strong>正则扫描 + 上下文过滤</strong>：</p>
+
+<pre><code><span class="cmt">// unimport 的扫描逻辑（简化版）</span>
+<span class="kw">function</span> <span class="fn">detectImports</span>(code: <span class="typ">string</span>, knownAPIs: <span class="typ">Map</span>) {
+  <span class="kw">const</span> detected = [];
+
+  <span class="kw">for</span> (<span class="kw">const</span> [name, meta] <span class="kw">of</span> knownAPIs) {
+    <span class="cmt">// 1. 正则检查：代码中是否出现了这个标识符</span>
+    <span class="kw">const</span> regex = <span class="kw">new</span> <span class="typ">RegExp</span>(<span class="str">`\\b${name}\\b`</span>);
+    <span class="kw">if</span> (!regex.<span class="fn">test</span>(code)) <span class="kw">continue</span>;
+
+    <span class="cmt">// 2. 排除检查：是否已经被手动 import 了？</span>
+    <span class="kw">const</span> importRegex = <span class="kw">new</span> <span class="typ">RegExp</span>(
+      <span class="str">`import\\\\s+.*\\\\b${name}\\\\b.*from`</span>
+    );
+    <span class="kw">if</span> (importRegex.<span class="fn">test</span>(code)) <span class="kw">continue</span>;
+
+    <span class="cmt">// 3. 排除检查：是否在注释或字符串中？</span>
+    <span class="cmt">// （实际实现中会更精细地处理）</span>
+
+    detected.<span class="fn">push</span>({ name, ...meta });
+  }
+
+  <span class="kw">return</span> detected;
+}</code></pre>
+
+<p>这个策略的 80/20 在于：大多数情况下，正则匹配就够用了。只有在极端边界情况（比如 API 名称出现在模板字符串中）才需要完整的 AST 解析。</p>
+
+<h3>步骤三：注入 import 语句</h3>
+
+<p>检测到需要自动导入的标识符后，引擎在文件头部注入 import 语句：</p>
+
+<pre><code><span class="cmt">// 转换前</span>
+<span class="kw">const</span> count = <span class="fn">ref</span>(<span class="num">0</span>)
+<span class="kw">const</span> doubled = <span class="fn">computed</span>(() => count.value * <span class="num">2</span>)
+
+<span class="cmt">// 转换后（引擎自动注入前两行）</span>
+<span class="kw">import</span> { ref, computed } <span class="kw">from</span> <span class="str">'vue'</span>
+<span class="kw">const</span> count = <span class="fn">ref</span>(<span class="num">0</span>)
+<span class="kw">const</span> doubled = <span class="fn">computed</span>(() => count.value * <span class="num">2</span>)</code></pre>
+
+<p>注入逻辑会做<strong>合并优化</strong>：如果多个 API 来自同一个包（比如 <code>ref</code> 和 <code>computed</code> 都来自 <code>vue</code>），它们会被合并成一条 import 语句，而不是生成两条。</p>
+
+<h2>四、Hook 管道：transform 是核心</h2>
+
+<p>整个插件在 Vite 中只使用一个关键 Hook——<code>transform</code>。这是 Rollup 兼容的通用 Hook，在模块被加载后、返回给 Vite 前触发：</p>
+
+<div class="mermaid">
+sequenceDiagram
+  participant Vite
+  participant Plugin as auto-import
+  participant Engine as unimport
+  participant Cache as 模块缓存
+
+  Vite->>Plugin: transform(code, id)
+  Plugin->>Cache: 检查是否已处理
+  alt 已缓存
+    Cache-->>Plugin: 返回缓存结果
+  else 未缓存
+    Plugin->>Engine: detectImports(code)
+    Engine-->>Plugin: [{name: "ref", from: "vue"}, ...]
+    Plugin->>Engine: injectImports(code, detected)
+    Engine-->>Plugin: 转换后的代码
+    Plugin->>Cache: 缓存结果
+  end
+  Plugin-->>Vite: { code: 转换后代码, map: sourcemap }
+</div>
+
+<p>几个关键细节：</p>
+
+<ul style="margin-bottom: var(--space-lg); padding-left: var(--space-lg);">
+  <li><strong>过滤逻辑</strong>：不是所有文件都需要扫描。插件会排除 <code>node_modules</code>、非 JS/TS/Vue 文件。通过 <code>include</code> 和 <code>exclude</code> 配置控制。</li>
+  <li><strong>缓存策略</strong>：unimport 内部维护一个 <code>Set</code> 记录已处理的模块 ID。同一个模块不会重复扫描——这在 HMR 场景下很重要，因为一个文件可能被 transform 多次。</li>
+  <li><strong>Sourcemap</strong>：注入 import 后需要生成 sourcemap，确保调试时行号映射正确。unimport 使用 <code>magic-string</code> 库来处理——它能在修改代码的同时自动维护 sourcemap。</li>
+</ul>
+
+<h2>五、Preset 系统：声明式 API 映射</h2>
+
+<p>Preset 是 auto-import 最优雅的设计之一。每个 preset 就是一个返回 API 列表的函数：</p>
+
+<pre><code><span class="cmt">// Vue preset 的数据结构（简化）</span>
+<span class="kw">export default</span> () => [
+  { <span class="prop">name</span>: <span class="str">'ref'</span>,        <span class="prop">as</span>: <span class="str">'ref'</span>,        <span class="prop">from</span>: <span class="str">'vue'</span> },
+  { <span class="prop">name</span>: <span class="str">'reactive'</span>,   <span class="prop">as</span>: <span class="str">'reactive'</span>,   <span class="prop">from</span>: <span class="str">'vue'</span> },
+  { <span class="prop">name</span>: <span class="str">'computed'</span>,   <span class="prop">as</span>: <span class="str">'computed'</span>,   <span class="prop">from</span>: <span class="str">'vue'</span> },
+  { <span class="prop">name</span>: <span class="str">'watch'</span>,      <span class="prop">as</span>: <span class="str">'watch'</span>,      <span class="prop">from</span>: <span class="str">'vue'</span> },
+  { <span class="prop">name</span>: <span class="str">'watchEffect'</span>,<span class="prop">as</span>: <span class="str">'watchEffect'</span>,<span class="prop">from</span>: <span class="str">'vue'</span> },
+  <span class="cmt">// ... 约 50+ 个 Composition API</span>
+]
+
+<span class="cmt">// 使用 preset</span>
+<span class="fn">AutoImport</span>({
+  <span class="prop">imports</span>: [
+    <span class="str">'vue'</span>,            <span class="cmt">// → 内置 Vue preset</span>
+    <span class="str">'@vueuse/core'</span>,   <span class="cmt">// → 内置 VueUse preset</span>
+    { <span class="str">'lodash'</span>: [<span class="str">'debounce'</span>, <span class="str">'throttle'</span>] },  <span class="cmt">// → 自定义</span>
+  ]
+})</code></pre>
+
+<p><code>name</code> 和 <code>as</code> 的分离支持<strong>重命名导入</strong>：如果两个包导出了同名的 API，可以用 <code>as</code> 区分。不过更常见的场景是 <code>name === as</code>。</p>
+
+<h3>Resolver：自定义解析器</h3>
+
+<p>Preset 是静态的声明，Resolver 是动态的查询。当你需要按条件决定"这个标识符从哪个包导入"时，就需要 Resolver：</p>
+
+<pre><code><span class="cmt">// Resolver 接口</span>
+<span class="kw">interface</span> <span class="typ">Resolver</span> {
+  <span class="fn">resolve</span>(name: <span class="typ">string</span>): <span class="typ">ImportInfo</span> | <span class="kw">null</span> | <span class="typ">undefined</span>
+}
+
+<span class="cmt">// 示例：Element Plus 组件自动导入</span>
+<span class="kw">const</span> ElementPlusResolver = () => ({
+  <span class="fn">resolve</span>(name: <span class="typ">string</span>) {
+    <span class="kw">if</span> (name.<span class="fn">startsWith</span>(<span class="str">'El'</span>)) {
+      <span class="kw">return</span> { <span class="prop">name</span>, <span class="prop">from</span>: <span class="str">'element-plus'</span> }
+    }
+    <span class="cmt">// 返回 null/undefined 表示"我不认识这个标识符"</span>
+  }
+})</code></pre>
+
+<p>执行顺序是：<strong>先查 Preset（静态表）→ 再查 Resolver（动态查询）</strong>。Preset 是 O(1) 的 Map 查找，Resolver 是按需调用的函数。大多数场景只用 Preset 就够了。</p>
+
+<h2>六、DTS 生成：让 TypeScript 不报错</h2>
+
+<p>自动注入 import 解决了运行问题，但 TypeScript 编译器不知道这些全局可用的 API——它会在编辑器里画满红色波浪线。解决方案是自动生成一个 <code>.auto-imports.d.ts</code> 声明文件：</p>
+
+<pre><code><span class="cmt">// .auto-imports.d.ts — 自动生成，不要手动编辑</span>
+<span class="cmt">/* eslint-disable */</span>
+<span class="cmt">/* prettier-ignore */</span>
+<span class="cmt">// @ts-nocheck</span>
+<span class="cmt">// Generated by unplugin-auto-import</span>
+
+<span class="kw">declare global</span> {
+  <span class="kw">const</span> ref: <span class="kw">typeof</span> <span class="fn">import</span>(<span class="str">'vue'</span>)[<span class="str">'ref'</span>]
+  <span class="kw">const</span> reactive: <span class="kw">typeof</span> <span class="fn">import</span>(<span class="str">'vue'</span>)[<span class="str">'reactive'</span>]
+  <span class="kw">const</span> computed: <span class="kw">typeof</span> <span class="fn">import</span>(<span class="str">'vue'</span>)[<span class="str">'computed'</span>]
+  <span class="kw">const</span> watch: <span class="kw">typeof</span> <span class="fn">import</span>(<span class="str">'vue'</span>)[<span class="str">'watch'</span>]
+  <span class="cmt">// ...</span>
+}
+
+<span class="kw">export</span> {}</code></pre>
+
+<p>这个文件使用了 TypeScript 的 <code>declare global</code> + <code>typeof import()</code> 语法——它不会真的导入模块（那是运行时的行为），只是告诉 TypeScript："这些名字在全局作用域可用，类型从对应的包里取。"</p>
+
+<h3>DTS 生成的触发时机</h3>
+
+<div class="mermaid">
+flowchart TD
+  START["插件初始化"] --> COLLECT["收集所有已知 API<br/>（presets + imports + resolvers）"]
+  COLLECT --> GEN["生成 .auto-imports.d.ts"]
+  GEN --> TS["tsconfig.json 自动包含<br/>（通过 include 或 files）"]
+
+  subgraph runtime ["运行时更新"]
+    direction TB
+    NEW["检测到新的自动导入 API"] --> REGEN["重新生成 DTS"]
+    REGEN --> DIFF{"内容有变化？"}
+    DIFF -->|"是"| WRITE["写入文件"]
+    DIFF -->|"否"| SKIP["跳过（避免不必要的文件变更）"]
+  end
+
+  COLLECT --> runtime
+</div>
+
+<p>注意那个"内容有变化？"的判断——插件会比较新生成的 DTS 内容和磁盘上的旧版本，只在有差异时才写入。这避免了不必要的文件变更触发其他工具（如 IDE、文件监听器）的连锁反应。</p>
+
+<div class="callout-warn">
+  <p>DTS 文件需要被 tsconfig.json 包含才能生效。大多数脚手架（如 create-vue、Nuxt）已经自动处理了这一点。但如果你是手动配置的项目，需要确保 <code>tsconfig.json</code> 的 <code>include</code> 覆盖了 <code>.auto-imports.d.ts</code> 的位置（通常在项目根目录或 <code>src/</code> 下）。</p>
+</div>
+
+<h2>七、<code>dirs</code> 选项：目录扫描式导入</h2>
+
+<p>除了按 API 名称匹配，auto-import 还支持按<strong>目录</strong>扫描——把指定目录下的所有导出函数都注册为可自动导入：</p>
+
+<pre><code><span class="fn">AutoImport</span>({
+  <span class="prop">dirs</span>: [
+    <span class="str">'./composables'</span>,      <span class="cmt">// 扫描这个目录下的所有 .ts 文件</span>
+    <span class="str">'./utils'</span>,            <span class="cmt">// 这个目录也是</span>
+  ],
+})
+
+<span class="cmt">// 假设 composables/useAuth.ts 导出了 useAuth</span>
+<span class="cmt">// 那么在组件中可以直接使用 useAuth()，无需 import</span></code></pre>
+
+<p>内部实现是：在 <code>buildStart</code> Hook 中扫描指定目录，读取每个文件的导出，把它们加入"已知 API"清单。这和 vite-aliases 的目录扫描有异曲同工之处——但目的不同，vite-aliases 生成路径别名，auto-import 生成 import 注入。</p>
+
+<h2>八、完整数据流</h2>
+
+<p>把所有组件串起来：</p>
+
+<div class="mermaid">
+flowchart TD
+  subgraph init ["初始化阶段"]
+    direction TB
+    USER["用户配置 presets + imports + dirs"] --> MERGE["合并所有已知 API"]
+    MERGE --> DTS["生成 .auto-imports.d.ts"]
+    MERGE --> READY["引擎就绪"]
+  end
+
+  subgraph transform ["transform 阶段（每个模块）"]
+    direction TB
+    CODE["模块代码进入"] --> FILTER{"需要处理？<br/>（include/exclude 过滤）"}
+    FILTER -->|"否"| PASS["直接返回原代码"]
+    FILTER -->|"是"| SCAN["扫描未解析标识符"]
+    SCAN --> FOUND{"找到匹配的 API？"}
+    FOUND -->|"否"| PASS
+    FOUND -->|"是"| INJECT["注入 import 语句"]
+    INJECT --> MAP["生成 sourcemap"]
+    MAP --> RETURN["返回转换后代码"]
+  end
+
+  subgraph watch ["文件变更时"]
+    direction TB
+    CHANGE["composables/ 下新增文件"] --> RESCAN["重新扫描 dirs"]
+    RESCAN --> UPDATE["更新已知 API 清单"]
+    UPDATE --> REDTS["重新生成 DTS"]
+  end
+
+  init --> transform
+  init --> watch
+</div>
+
+<h2>九、性能考量</h2>
+
+<p>auto-import 在每个模块的 <code>transform</code> 阶段都要做正则扫描，这会不会成为性能瓶颈？</p>
+
+<p>实际上，unimport 做了几个优化：</p>
+
+<ul style="margin-bottom: var(--space-lg); padding-left: var(--space-lg);">
+  <li><strong>快速跳过</strong>：先检查文件大小，空文件或极小文件直接跳过</li>
+  <li><strong>模块缓存</strong>：同一个模块 ID 不会重复扫描（HMR 时直接返回缓存结果）</li>
+  <li><strong>正则优化</strong>：所有已知 API 名称合并成一个大正则表达式（用 <code>|</code> 连接），一次 <code>test()</code> 就能判断"这个文件是否有任何需要导入的 API"</li>
+  <li><strong>按需注入</strong>：只有大正则命中后，才逐个检查具体是哪些 API 需要注入</li>
+</ul>
+
+<div class="callout-deep">
+  <p>那个"大正则"的优化是经典的 Bloom Filter 思路：先用一个廉价的粗筛快速排除大部分不需要的文件，只有粗筛命中时才做精细检查。这在大型项目中效果显著——大多数文件（CSS、图片、JSON）会在第一步就被排除。</p>
+</div>
+
+<h2>十、设计启示</h2>
+
+<p>unplugin-auto-import 展示了三个值得学习的设计模式：</p>
+
+<p><strong>模式一：引擎与适配器分离。</strong>把核心逻辑（标识符检测 + import 注入）封装成独立的 <code>unimport</code> 包，插件本身只是一个薄薄的适配层。这让引擎可以独立测试、独立版本管理、被其他插件复用。</p>
+
+<p><strong>模式二：声明式 + 命令式混合。</strong>Preset 是声明式的（静态数据表），Resolver 是命令式的（动态函数）。大多数用户只需要声明式的 preset，高级用户可以用 resolver 实现复杂逻辑。这种分层降低了入门门槛，同时保留了扩展性。</p>
+
+<p><strong>模式三：DTS 作为"类型桥梁"。</strong>运行时的代码转换（注入 import）和编译时的类型声明（DTS 文件）是两个独立的问题。auto-import 同时解决两者——没有 DTS，TypeScript 会报错；没有运行时注入，代码运行时会报 ReferenceError。</p>
+
+<div class="section-divider">· · ·</div>
+
+<h2>知识检测</h2>
+
+<div class="quiz">
+  <h3>Q1：unplugin-auto-import 使用 Unplugin 的主要目的是什么？</h3>
+  <div class="quiz-question">
+    <ul class="quiz-options">
+      <li data-explanation="Unplugin 确实能提升开发效率，但核心目的是跨平台复用，不是提速。">让插件的运行速度更快</li>
+      <li data-correct="true" data-explanation="Unplugin 定义通用插件接口，为每个构建工具（Vite/webpack/Rollup/esbuild）写适配器。插件开发者只需写一套逻辑，就能在所有构建工具中工作。">让同一套插件逻辑能在 Vite、webpack、Rollup 等多个构建工具中运行</li>
+      <li data-explanation="Unplugin 不负责 Hook 翻译的性能优化——它负责的是 Hook 的跨平台映射。">自动优化 transform Hook 的执行顺序</li>
+      <li data-explanation="Unplugin 解决的是跨构建工具兼容问题，不是跨框架问题。Vue/React 的适配是 @vitejs/plugin-vue 和 @vitejs/plugin-react 的工作。">让 Vue 和 React 项目都能使用同一个插件</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+</div>
+
+<div class="quiz">
+  <h3>Q2：unimport 引擎检测"需要自动导入的标识符"时，采用的主要策略是什么？</h3>
+  <div class="quiz-question">
+    <ul class="quiz-options">
+      <li data-explanation="完整的 AST 解析太昂贵了——auto-import 选择了更轻量的正则策略，只在必要时才用 AST。">完整的 AST 解析 + 作用域分析</li>
+      <li data-correct="true" data-explanation="先用合并后的大正则快速判断文件是否包含任何已知 API（粗筛），命中后再逐个检查具体 API（精筛）。这种两层策略在性能和准确性之间取得了平衡。">正则表达式快速匹配 + 排除已手动导入的标识符</li>
+      <li data-explanation="Vite 的 Module Graph 记录的是模块依赖关系，不是标识符级别的使用信息。">依赖 Vite 的 Module Graph 分析未解析引用</li>
+      <li data-explanation="auto-import 不依赖 TypeScript 编译器——它是纯 JavaScript 层面的工具，DTS 只是给 TypeScript 用的。">让 TypeScript 编译器报告缺失的导入</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+</div>
+
+<div class="quiz">
+  <h3>Q3：<code>.auto-imports.d.ts</code> 文件的作用是什么？</h3>
+  <div class="quiz-question">
+    <ul class="quiz-options">
+      <li data-explanation="DTS 是声明文件，不包含可执行代码。运行时注入是 transform Hook 的工作。">在运行时自动注入 import 语句</li>
+      <li data-correct="true" data-explanation="DTS 文件使用 declare global + typeof import() 语法，告诉 TypeScript 编译器这些 API 在全局可用。它只影响编译时检查（IDE 提示、类型检查），不影响运行时行为。">告诉 TypeScript 编译器哪些 API 在全局作用域可用，消除 IDE 红色波浪线</li>
+      <li data-explanation="DTS 不生成 vite.config.ts 的类型——那是 Vite 自身的 Env 类型。">为 vite.config.ts 提供类型提示</li>
+      <li data-explanation="DTS 不优化构建性能——它是纯类型层面的工具。">替代 Vite 的依赖预构建</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+</div>
+
+<div class="quiz">
+  <h3>Q4：在 auto-import 的配置中，Preset 和 Resolver 的区别是什么？</h3>
+  <div class="quiz-question">
+    <ul class="quiz-options">
+      <li data-explanation="Preset 和 Resolver 不是分别用于开发和生产的——它们在同一阶段工作，只是匹配方式不同。">Preset 用于开发模式，Resolver 用于生产构建</li>
+      <li data-correct="true" data-explanation="Preset 是静态的 API 名称→包名映射表（O(1) 查找），Resolver 是动态的函数（按需调用）。先查 Preset，未命中再查 Resolver。大多数用户只用 Preset 就够了。">Preset 是声明式的静态映射表，Resolver 是命令式的动态查询函数</li>
+      <li data-explanation="这个说法恰好反了——Preset 覆盖常用框架 API（Vue/React），Resolver 用于第三方库。">Preset 用于第三方库，Resolver 用于框架内置 API</li>
+      <li data-explanation="Preset 和 Resolver 不涉及 TypeScript 和 JavaScript 的区分——它们是运行时的导入解析策略。">Preset 用于 TypeScript 项目，Resolver 用于 JavaScript 项目</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+</div>
+
+<div class="lesson-footer">
+  <p>推荐阅读：<a href="https://github.com/unplugin/unplugin-auto-import" target="_blank">unplugin-auto-import GitHub 仓库</a></p>
+  <p>延伸阅读：<a href="https://github.com/unplugin/unimport" target="_blank">unimport</a>（底层引擎） · <a href="https://github.com/unplugin/unplugin" target="_blank">unplugin</a>（跨构建工具框架）</p>
+  <p>上一课：<a href="0007-vite-aliases.html">L7 - 插件源码剖析：vite-aliases</a></p>
+  <p>下一课：<a href="0009-unplugin-icons.html">L9 - 插件源码剖析：unplugin-icons</a></p>
+  <p style="margin-top: var(--space-md); color: #999; font-size: 0.82rem;">有任何疑问？随时向你的 AI 助教提问。</p>
+</div>
+
+<script>
+document.querySelectorAll('.quiz-options').forEach(function(options) {
+  options.querySelectorAll('li').forEach(function(option) {
+    option.addEventListener('click', function() {
+      var feedback = this.closest('.quiz-question').querySelector('.quiz-feedback');
+      var isCorrect = this.hasAttribute('data-correct');
+      var explanation = this.getAttribute('data-explanation');
+
+      options.querySelectorAll('li').forEach(function(li) {
+        li.classList.remove('correct', 'wrong');
+        li.style.pointerEvents = 'none';
+      });
+
+      this.classList.add(isCorrect ? 'correct' : 'wrong');
+      feedback.textContent = explanation;
+      feedback.className = 'quiz-feedback show ' + (isCorrect ? 'correct-fb' : 'wrong-fb');
+    });
+  });
+});
+</script>
+
+</body>
+</html>

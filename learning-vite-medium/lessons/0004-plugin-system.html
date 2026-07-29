@@ -1,0 +1,833 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>L4 - 插件系统深入</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <script>mermaid.initialize({startOnLoad:true, theme:'neutral'});</script>
+</head>
+<body>
+
+<h1>插件系统深入</h1>
+
+<div class="lesson-meta">
+  <span>L4 · 核心课</span>
+  <span>约 30 分钟</span>
+  <span><a href="../ROADMAP.md">返回路线图</a></span>
+</div>
+
+<div class="progress-bar">
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step active"></div>
+  <div class="progress-step"></div>
+  <div class="progress-step"></div>
+</div>
+
+<div class="epigraph">
+  "A build tool without plugins is just a file reader. Plugins make it a platform."
+  <cite>— Vite 插件设计哲学</cite>
+</div>
+
+<p>前三课我们搞清楚了 Vite 的架构全貌、开发服务器的 ESM 机制、以及生产构建的 Rolldown 引擎。但所有这些能力的背后，有一个共同的扩展机制在支撑——<strong>插件系统</strong>。</p>
+
+<p>Vite 本身是一个"最小化核心"：它只提供了模块解析、代码转换、HMR 这些基础能力。你在项目中用到的 React/Vue 支持、CSS Modules、环境变量注入、PWA、自动导入——全都是插件提供的。</p>
+
+<p>这一课，我们要从"用插件的人"变成"写插件的人"。学完之后，你应该能独立编写一个包含 <code>resolveId</code>、<code>transform</code>、<code>configureServer</code> 的完整插件。</p>
+
+<h2>插件的本质：一个对象 + 一组 Hook</h2>
+
+<p>Vite 插件的本质非常简单——一个 JavaScript 对象，里面放了一组函数。每个函数对应构建流程中的一个"钩子"（Hook），在特定时机被调用。</p>
+
+<pre><code><span class="cmt">// 一个最小的 Vite 插件长这样</span>
+<span class="kw">function</span> <span class="fn">myPlugin</span>() {
+  <span class="kw">return</span> {
+    <span class="prop">name</span>: <span class="str">'my-plugin'</span>,      <span class="cmt">// 必须：插件名称</span>
+    <span class="fn">transform</span>(code, id) {     <span class="cmt">// 可选：Hook 函数</span>
+      <span class="kw">return</span> code.<span class="fn">replace</span>(<span class="str">/foo/</span>, <span class="str">'bar'</span>)
+    }
+  }
+}</code></pre>
+
+<p>就这么简单。<code>name</code> 是唯一的必填字段，其余的 Hook 函数都是可选的。你只需要"挂"你关心的 Hook，其他的 Vite 会替你处理。</p>
+
+<div class="callout-analogy">
+  <p>把 Vite 的构建流程想象成一条流水线。流水线上有很多"工位"，每个工位负责一道工序。插件就是"工人"——每个工人站在自己负责的工位旁边，等零件（模块）传过来的时候，做自己的那道工序，然后把零件放回流水线。有些工人只在开发时上班（<code>apply: 'serve'</code>），有些只在生产构建时上班（<code>apply: 'build'</code>）。</p>
+</div>
+
+<h2>Hook 生命周期全景图</h2>
+
+<p>理解插件系统的关键是理解 Hook 的执行顺序。Vite 的 Hook 分为两大类：<strong>通用 Hook</strong>（兼容 Rollup 插件生态）和 <strong>Vite 专属 Hook</strong>（Vite 自己扩展的）。</p>
+
+<div class="mermaid">
+flowchart TB
+  subgraph config ["阶段一：配置解析"]
+    direction LR
+    H1["config\n修改原始配置"]
+    H2["configResolved\n获取最终配置"]
+    H1 --> H2
+  end
+
+  subgraph startup ["阶段二：启动"]
+    direction LR
+    H3["options\n修改输入选项"]
+    H4["buildStart\n构建开始"]
+    H5["configureServer\n添加中间件"]
+    H3 --> H4
+    H4 --> H5
+  end
+
+  subgraph module ["阶段三：模块处理（每个模块）"]
+    direction LR
+    H6["resolveId\n解析模块路径"]
+    H7["load\n加载模块内容"]
+    H8["transform\n转换模块代码"]
+    H6 --> H7
+    H7 --> H8
+  end
+
+  subgraph output ["阶段四：产物输出（仅构建）"]
+    direction LR
+    H9["renderChunk\n转换输出块"]
+    H10["generateBundle\n修改产物"]
+    H11["writeBundle\n写入磁盘后"]
+    H9 --> H10
+    H10 --> H11
+  end
+
+  subgraph teardown ["阶段五：收尾"]
+    direction LR
+    H12["buildEnd\n构建结束"]
+    H13["closeBundle\n清理资源"]
+    H12 --> H13
+  end
+
+  config --> startup
+  startup --> module
+  module --> output
+  output --> teardown
+
+  style config fill:#eef2ff,stroke:#4338ca,color:#2d2a26
+  style startup fill:#f5f3ff,stroke:#7c3aed,color:#2d2a26
+  style module fill:#fefce8,stroke:#a16207,color:#2d2a26
+  style output fill:#f0fdf4,stroke:#16a34a,color:#2d2a26
+  style teardown fill:#fef2f2,stroke:#b91c1c,color:#2d2a26
+</div>
+
+<p>这张图是这一课的"地图"。后面所有的内容，都是在这张图上展开的。</p>
+
+<div class="sidenote">
+  注意：开发模式下，"阶段四：产物输出"的 Hook 不会执行。开发模式只跑阶段一到三，因为开发模式不打包——模块是按需加载的，不需要生成最终产物。
+</div>
+
+<h3>通用 Hook vs Vite 专属 Hook</h3>
+
+<table>
+  <thead>
+    <tr>
+      <th>Hook</th>
+      <th>来源</th>
+      <th>运行时机</th>
+      <th>典型用途</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>resolveId</code></td>
+      <td>Rollup 通用</td>
+      <td>模块解析</td>
+      <td>自定义模块路径解析（虚拟模块、别名）</td>
+    </tr>
+    <tr>
+      <td><code>load</code></td>
+      <td>Rollup 通用</td>
+      <td>模块加载</td>
+      <td>自定义模块内容加载（YAML、GraphQL）</td>
+    </tr>
+    <tr>
+      <td><code>transform</code></td>
+      <td>Rollup 通用</td>
+      <td>模块转换</td>
+      <td>代码转换（JSX、TypeScript、自动导入）</td>
+    </tr>
+    <tr>
+      <td><code>config</code></td>
+      <td>Vite 专属</td>
+      <td>配置解析前</td>
+      <td>动态修改 Vite 配置</td>
+    </tr>
+    <tr>
+      <td><code>configureServer</code></td>
+      <td>Vite 专属</td>
+      <td>开发服务器启动</td>
+      <td>添加自定义中间件（Mock API）</td>
+    </tr>
+    <tr>
+      <td><code>transformIndexHtml</code></td>
+      <td>Vite 专属</td>
+      <td>HTML 处理</td>
+      <td>修改 index.html（注入脚本、标签）</td>
+    </tr>
+    <tr>
+      <td><code>handleHotUpdate</code></td>
+      <td>Vite 专属</td>
+      <td>文件变化时</td>
+      <td>自定义 HMR 行为</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2>模块处理三剑客：resolveId → load → transform</h2>
+
+<p>这三个 Hook 是插件系统中最常用的，它们构成了每个模块的"处理管线"。理解它们，就理解了 Vite 如何处理每一个模块。</p>
+
+<div class="mermaid">
+flowchart LR
+  subgraph pipeline ["模块处理管线"]
+    direction LR
+    R["resolveId\n'这个模块在哪？'"]
+    L["load\n'把模块内容读出来'"]
+    T["transform\n'把模块代码转换好'"]
+    R -->|"返回模块 ID"| L
+    L -->|"返回源代码"| T
+    T -->|"返回转换后代码"| OUT["进入 Module Graph"]
+  end
+
+  style pipeline fill:#fefce8,stroke:#a16207,color:#2d2a26
+</div>
+
+<h3>resolveId：模块路径解析</h3>
+
+<p>当代码中出现 <code>import xxx from 'some-module'</code> 时，Vite 需要知道 <code>'some-module'</code> 到底对应哪个文件。<code>resolveId</code> 就是干这个的。</p>
+
+<pre><code><span class="cmt">// resolveId 的工作方式</span>
+{
+  <span class="prop">name</span>: <span class="str">'my-resolver'</span>,
+
+  <span class="cmt">// source: 导入路径（如 'virtual:config' 或 '@/utils/foo'）</span>
+  <span class="cmt">// importer: 发起导入的模块路径（如 '/src/App.jsx'）</span>
+  <span class="fn">resolveId</span>(source, importer) {
+    <span class="cmt">// 处理虚拟模块</span>
+    <span class="kw">if</span> (source === <span class="str">'virtual:config'</span>) {
+      <span class="kw">return</span> <span class="str">'\0virtual:config'</span>  <span class="cmt">// \0 前缀标记为虚拟模块</span>
+    }
+
+    <span class="cmt">// 处理自定义别名（如 @ → /src）</span>
+    <span class="kw">if</span> (source.<span class="fn">startsWith</span>(<span class="str">'@/'</span>)) {
+      <span class="kw">return</span> path.<span class="fn">resolve</span>(__dirname, <span class="str">'src'</span>, source.<span class="fn">slice</span>(<span class="num">2</span>))
+    }
+
+    <span class="cmt">// 返回 null 表示"我不处理，交给下一个插件"</span>
+    <span class="kw">return</span> <span class="kw">null</span>
+  }
+}</code></pre>
+
+<div class="callout-deep">
+  <p><strong>为什么虚拟模块的 ID 要用 <code>\0</code> 前缀？</strong>这是一个约定俗成的惯例。<code>\0</code> 是空字符（null character），它不会出现在任何真实的文件路径中。用 <code>\0</code> 开头可以防止其他插件（或 Vite 自身的文件加载逻辑）把这个 ID 当作真实文件路径去处理。在浏览器中，<code>\0</code> 会被 URL 编码为 <code>%00</code>。</p>
+</div>
+
+<h3>load：加载模块内容</h3>
+
+<p><code>resolveId</code> 确定了模块的 ID 后，<code>load</code> 负责提供模块的实际内容。默认情况下，Vite 会直接从文件系统读取。但你可以用 <code>load</code> Hook 拦截这个过程，返回自定义的内容。</p>
+
+<pre><code><span class="cmt">// load 的典型用法：加载虚拟模块 + 自定义文件格式</span>
+{
+  <span class="prop">name</span>: <span class="str">'my-loader'</span>,
+
+  <span class="fn">load</span>(id) {
+    <span class="cmt">// 虚拟模块：返回生成的代码</span>
+    <span class="kw">if</span> (id === <span class="str">'\0virtual:config'</span>) {
+      <span class="kw">return</span> <span class="str">`export default {
+        apiUrl: "https://api.example.com",
+        version: "1.0.0"
+      }`</span>
+    }
+
+    <span class="cmt">// 自定义文件格式：把 YAML 转成 JS 模块</span>
+    <span class="kw">if</span> (id.<span class="fn">endsWith</span>(<span class="str">'.yaml'</span>)) {
+      <span class="kw">const</span> yaml = fs.<span class="fn">readFileSync</span>(id, <span class="str">'utf-8'</span>)
+      <span class="kw">const</span> parsed = YAML.<span class="fn">parse</span>(yaml)
+      <span class="kw">return</span> {
+        <span class="prop">code</span>: <span class="str">`export default <span class="op">${</span>JSON.stringify(parsed)<span class="op">}</span>`</span>,
+        <span class="prop">moduleType</span>: <span class="str">'js'</span>   <span class="cmt">// Vite 8 必须声明模块类型</span>
+      }
+    }
+
+    <span class="cmt">// 返回 null 表示"用默认方式加载"</span>
+    <span class="kw">return</span> <span class="kw">null</span>
+  }
+}</code></pre>
+
+<div class="callout-pitfall">
+  <p>Vite 8 的一个破坏性变更：当 <code>load</code> 或 <code>transform</code> 返回非 JS 文件的内容但作为 JS 模块使用时，<strong>必须</strong>设置 <code>moduleType: 'js'</code>。在旧版本中这是可选的，Vite 8 把它变成了强制要求。忘记设置会导致构建报错。</p>
+</div>
+
+<h3>transform：代码转换</h3>
+
+<p><code>transform</code> 是出场率最高的 Hook。它接收模块的源代码，返回转换后的代码。绝大多数插件的核心逻辑都在 <code>transform</code> 里。</p>
+
+<pre><code><span class="cmt">// transform 的典型用法</span>
+{
+  <span class="prop">name</span>: <span class="str">'auto-import-plugin'</span>,
+
+  <span class="fn">transform</span>(code, id) {
+    <span class="cmt">// 只处理 .vue 和 .jsx 文件</span>
+    <span class="kw">if</span> (!id.<span class="fn">match</span>(<span class="str">/\.(vue|jsx|tsx)$/</span>)) {
+      <span class="kw">return</span> <span class="kw">null</span>
+    }
+
+    <span class="cmt">// 自动注入 React import</span>
+    <span class="kw">if</span> (id.<span class="fn">endsWith</span>(<span class="str">'.jsx'</span>) && !code.<span class="fn">includes</span>(<span class="str">"from 'react'"</span>)) {
+      <span class="kw">const</span> transformed = <span class="str">`import React from 'react'\n`</span> + code
+      <span class="kw">return</span> {
+        <span class="prop">code</span>: transformed,
+        <span class="prop">map</span>: <span class="kw">null</span>   <span class="cmt">// 生产插件应该返回正确的 sourcemap</span>
+      }
+    }
+
+    <span class="kw">return</span> <span class="kw">null</span>
+  }
+}</code></pre>
+
+<div class="callout-analogy">
+  <p>这三个 Hook 的关系就像快递物流：<code>resolveId</code> 是"查地址"——确定包裹要送到哪里；<code>load</code> 是"取包裹"——把包裹从仓库里拿出来；<code>transform</code> 是"拆包加工"——打开包裹，对里面的东西做处理。每个模块都要经过这三步才能进入 Module Graph。</p>
+</div>
+
+<h2>enforce 与 apply：控制执行顺序</h2>
+
+<p>当项目中有几十个插件时，执行顺序就变得至关重要。Vite 用两个属性来控制：<code>enforce</code> 控制顺序，<code>apply</code> 控制时机。</p>
+
+<h3>enforce：执行顺序</h3>
+
+<p>Vite 把所有插件按 <code>enforce</code> 分成三组，按固定顺序执行：</p>
+
+<div class="mermaid">
+flowchart TB
+  subgraph order ["插件执行顺序"]
+    direction TB
+    P1["enforce: 'pre'\n先执行 — 别名解析、类型检查"]
+    P2["无 enforce（默认）\n中间执行 — 业务插件、虚拟模块"]
+    P3["enforce: 'post'\n后执行 — 压缩、分析、注入"]
+    P1 --> P2
+    P2 --> P3
+  end
+
+  subgraph detail ["同一组内的顺序"]
+    direction LR
+    D1["plugins 数组中\n排在前面的先执行"]
+  end
+
+  style order fill:#eef2ff,stroke:#4338ca,color:#2d2a26
+  style detail fill:#f0fdf4,stroke:#16a34a,color:#2d2a26
+</div>
+
+<p>完整的执行顺序是：</p>
+
+<pre><code><span class="cmt">// 实际执行顺序</span>
+<span class="num">1.</span> 别名解析（Vite 内置）
+<span class="num">2.</span> 用户插件 <span class="kw">enforce: 'pre'</span>    ← 最先
+<span class="num">3.</span> Vite 核心插件
+<span class="num">4.</span> 用户插件 无 enforce           ← 中间
+<span class="num">5.</span> Vite 构建插件
+<span class="num">6.</span> 用户插件 <span class="kw">enforce: 'post'</span>   ← 最后
+<span class="num">7.</span> Vite 后置构建插件</code></pre>
+
+<p>来看一个具体例子：</p>
+
+<pre><code><span class="cmt">// vite.config.ts</span>
+<span class="kw">export default</span> <span class="fn">defineConfig</span>({
+  <span class="prop">plugins</span>: [
+    <span class="fn">pluginA</span>(),                     <span class="cmt">// 默认组</span>
+    <span class="fn">pluginB</span>({ <span class="prop">enforce</span>: <span class="str">'pre'</span> }),   <span class="cmt">// pre 组</span>
+    <span class="fn">pluginC</span>({ <span class="prop">enforce</span>: <span class="str">'post'</span> }),  <span class="cmt">// post 组</span>
+    <span class="fn">pluginD</span>(),                     <span class="cmt">// 默认组</span>
+    <span class="fn">pluginE</span>({ <span class="prop">enforce</span>: <span class="str">'pre'</span> }),   <span class="cmt">// pre 组</span>
+  ]
+})
+
+<span class="cmt">// 实际执行顺序：</span>
+<span class="cmt">// 1. pluginB (pre) — 在 plugins 数组中排第 2</span>
+<span class="cmt">// 2. pluginE (pre) — 在 plugins 数组中排第 5</span>
+<span class="cmt">// 3. [Vite 核心插件]</span>
+<span class="cmt">// 4. pluginA (default) — 在 plugins 数组中排第 1</span>
+<span class="cmt">// 5. pluginD (default) — 在 plugins 数组中排第 4</span>
+<span class="cmt">// 6. [Vite 构建插件]</span>
+<span class="cmt">// 7. pluginC (post)</span></code></pre>
+
+<h3>apply：执行时机</h3>
+
+<p><code>apply</code> 控制插件在什么时候"上班"：</p>
+
+<pre><code>{
+  <span class="prop">name</span>: <span class="str">'mock-api'</span>,
+  <span class="prop">apply</span>: <span class="str">'serve'</span>,     <span class="cmt">// 只在开发服务器时运行</span>
+  <span class="cmt">// ...</span>
+}
+
+{
+  <span class="prop">name</span>: <span class="str">'banner'</span>,
+  <span class="prop">apply</span>: <span class="str">'build'</span>,     <span class="cmt">// 只在生产构建时运行</span>
+  <span class="cmt">// ...</span>
+}
+
+{
+  <span class="prop">name</span>: <span class="str">'conditional'</span>,
+  <span class="cmt">// 函数形式：更精细的控制</span>
+  <span class="fn">apply</span>(command, { mode }) {
+    <span class="kw">return</span> command === <span class="str">'serve'</span> && mode === <span class="str">'development'</span>
+  }
+}</code></pre>
+
+<div class="callout-tip">
+  <p>记住一个经验法则：<strong>影响代码内容的插件用 <code>enforce</code> 控制顺序，影响运行环境的插件用 <code>apply</code> 控制时机。</strong>比如自动导入插件需要确保在其他转换之前执行（<code>enforce: 'pre'</code>），而 Mock API 插件只在开发时需要（<code>apply: 'serve'</code>）。</p>
+</div>
+
+<h2>实战一：虚拟模块插件</h2>
+
+<p>虚拟模块是 Vite 插件中最经典、最实用的模式之一。它的核心思想是：<strong>让代码可以 <code>import</code> 一个不存在的文件</strong>，这个"文件"的内容由插件在构建时动态生成。</p>
+
+<p>为什么要这样做？因为有些信息只在构建时才知道（比如环境变量、版本号、构建时间），但我们想在客户端代码中通过 <code>import</code> 来访问它们。</p>
+
+<pre><code><span class="cmt">// vite-plugin-virtual-config.ts</span>
+<span class="cmt">// 场景：把构建时的配置注入到客户端代码中</span>
+
+<span class="kw">import</span> { <span class="fn">defineConfig</span> } <span class="kw">from</span> <span class="str">'vite'</span>
+<span class="kw">import</span> <span class="kw">type</span> { Plugin } <span class="kw">from</span> <span class="str">'vite'</span>
+
+<span class="kw">function</span> <span class="fn">virtualConfigPlugin</span>(): Plugin {
+  <span class="kw">const</span> VIRTUAL_ID = <span class="str">'virtual:app-config'</span>
+  <span class="kw">const</span> RESOLVED_ID = <span class="str">'\0'</span> + VIRTUAL_ID
+
+  <span class="kw">return</span> {
+    <span class="prop">name</span>: <span class="str">'virtual-config'</span>,
+
+    <span class="cmt">// 第一步：告诉 Vite "virtual:app-config" 这个模块存在</span>
+    <span class="fn">resolveId</span>(id) {
+      <span class="kw">if</span> (id === VIRTUAL_ID) {
+        <span class="kw">return</span> RESOLVED_ID
+      }
+    },
+
+    <span class="cmt">// 第二步：提供模块的实际内容</span>
+    <span class="fn">load</span>(id) {
+      <span class="kw">if</span> (id === RESOLVED_ID) {
+        <span class="kw">const</span> config = {
+          <span class="prop">apiUrl</span>: process.env.<span class="prop">VITE_API_URL</span> || <span class="str">'http://localhost:3000'</span>,
+          <span class="prop">appVersion</span>: process.env.<span class="prop">npm_package_version</span> || <span class="str">'0.0.0'</span>,
+          <span class="prop">buildTime</span>: <span class="kw">new</span> <span class="fn">Date</span>().<span class="fn">toISOString</span>(),
+          <span class="prop">features</span>: {
+            <span class="prop">enableNewCheckout</span>: process.env.<span class="prop">VITE_NEW_CHECKOUT</span> === <span class="str">'true'</span>,
+          }
+        }
+        <span class="kw">return</span> <span class="str">`export default <span class="op">${</span>JSON.stringify(config)<span class="op">}</span>`</span>
+      }
+    },
+
+    <span class="cmt">// 第三步：.env 文件变化时触发 HMR</span>
+    <span class="fn">handleHotUpdate</span>({ file, server }) {
+      <span class="kw">if</span> (file.<span class="fn">includes</span>(<span class="str">'.env'</span>)) {
+        server.ws.<span class="fn">send</span>({ <span class="prop">type</span>: <span class="str">'full-reload'</span> })
+      }
+    }
+  }
+}</code></pre>
+
+<p>然后在业务代码中，你可以像导入普通模块一样使用它：</p>
+
+<pre><code><span class="cmt">// src/api/client.ts</span>
+<span class="kw">import</span> config <span class="kw">from</span> <span class="str">'virtual:app-config'</span>
+
+<span class="kw">const</span> client = axios.<span class="fn">create</span>({
+  <span class="prop">baseURL</span>: config.apiUrl,
+  <span class="prop">headers</span>: {
+    <span class="str">'X-App-Version'</span>: config.appVersion,
+  }
+})</code></pre>
+
+<div class="callout-analogy">
+  <p>虚拟模块就像餐厅的"今日特餐"——菜单上写着这个名字（<code>import config from 'virtual:app-config'</code>），但厨房里并没有这道菜的固定食材。每天开业前（构建时），厨师根据当天的食材（环境变量）现场制作（动态生成代码）。</p>
+</div>
+
+<h2>实战二：Dev Server 中间件插件</h2>
+
+<p>开发时，我们经常需要 Mock API。与其启动一个独立的 Mock 服务器，不如直接在 Vite 的 dev server 里加一个中间件：</p>
+
+<pre><code><span class="cmt">// vite-plugin-mock-api.ts</span>
+<span class="cmt">// 场景：在开发服务器中模拟电商 API</span>
+
+<span class="kw">function</span> <span class="fn">mockApiPlugin</span>(): Plugin {
+  <span class="kw">return</span> {
+    <span class="prop">name</span>: <span class="str">'mock-api'</span>,
+    <span class="prop">apply</span>: <span class="str">'serve'</span>,   <span class="cmt">// 只在开发时生效</span>
+
+    <span class="fn">configureServer</span>(server) {
+      <span class="cmt">// 模拟商品列表 API</span>
+      server.middlewares.<span class="fn">use</span>(<span class="str">'/api/products'</span>, (req, res) => {
+        <span class="kw">const</span> products = [
+          { <span class="prop">id</span>: <span class="num">1</span>, <span class="prop">name</span>: <span class="str">'MacBook Pro'</span>, <span class="prop">price</span>: <span class="num">14999</span> },
+          { <span class="prop">id</span>: <span class="num">2</span>, <span class="prop">name</span>: <span class="str">'AirPods Pro'</span>, <span class="prop">price</span>: <span class="num">1899</span> },
+          { <span class="prop">id</span>: <span class="num">3</span>, <span class="prop">name</span>: <span class="str">'iPad Air'</span>, <span class="prop">price</span>: <span class="num">4799</span> },
+        ]
+
+        res.<span class="fn">setHeader</span>(<span class="str">'Content-Type'</span>, <span class="str">'application/json'</span>)
+        res.<span class="fn">setHeader</span>(<span class="str">'Access-Control-Allow-Origin'</span>, <span class="str">'*'</span>)
+        res.<span class="fn">end</span>(JSON.<span class="fn">stringify</span>(products))
+      })
+
+      <span class="cmt">// 返回函数 → 中间件在 Vite 内部中间件之后执行</span>
+      <span class="cmt">// 适合做 SPA fallback</span>
+      <span class="kw">return</span> () => {
+        server.middlewares.<span class="fn">use</span>((req, res, next) => {
+          <span class="kw">if</span> (req.url.<span class="fn">startsWith</span>(<span class="str">'/api/'</span>)) {
+            res.statusCode = <span class="num">404</span>
+            res.<span class="fn">end</span>(JSON.<span class="fn">stringify</span>({ <span class="prop">error</span>: <span class="str">'API not found'</span> }))
+            <span class="kw">return</span>
+          }
+          <span class="fn">next</span>()
+        })
+      }
+    }
+  }
+}</code></pre>
+
+<div class="callout-deep">
+  <p><code>configureServer</code> 有一个微妙的行为：<strong>直接添加的中间件</strong>在 Vite 内部中间件之前执行（可以拦截请求）；<strong>返回函数中添加的中间件</strong>在内部中间件之后执行（适合做 fallback）。这个设计让你可以灵活选择中间件的位置。</p>
+</div>
+
+<h2>实战三：transformIndexHtml 注入脚本</h2>
+
+<p>有时候你需要在 <code>index.html</code> 中动态注入一些内容——比如分析脚本、性能监控 SDK、或者特定环境的配置。</p>
+
+<pre><code><span class="cmt">// vite-plugin-inject-scripts.ts</span>
+<span class="kw">function</span> <span class="fn">injectAnalyticsPlugin</span>(trackerId: <span class="typ">string</span>): Plugin {
+  <span class="kw">return</span> {
+    <span class="prop">name</span>: <span class="str">'inject-analytics'</span>,
+    <span class="prop">apply</span>: <span class="str">'build'</span>,
+
+    <span class="fn">transformIndexHtml</span>(html) {
+      <span class="kw">return</span> html.<span class="fn">replace</span>(
+        <span class="str">'&lt;/head&gt;'</span>,
+        <span class="str">`  &lt;script async src="https://analytics.example.com/track.js"
+            data-tracker-id="<span class="op">${</span>trackerId<span class="op">}</span>"&gt;&lt;/script&gt;
+&lt;/head&gt;`</span>
+      )
+    }
+  }
+}</code></pre>
+
+<p>也可以用更结构化的方式——返回标签描述符数组：</p>
+
+<pre><code><span class="fn">transformIndexHtml</span>() {
+  <span class="kw">return</span> [
+    {
+      <span class="prop">tag</span>: <span class="str">'script'</span>,
+      <span class="prop">attrs</span>: { <span class="prop">src</span>: <span class="str">'https://analytics.example.com/track.js'</span>, <span class="prop">async</span>: <span class="str">''</span> },
+      <span class="prop">injectTo</span>: <span class="str">'head'</span>,       <span class="cmt">// 注入到 &lt;head&gt; 末尾</span>
+    },
+    {
+      <span class="prop">tag</span>: <span class="str">'meta'</span>,
+      <span class="prop">attrs</span>: { <span class="prop">name</span>: <span class="str">'build-time'</span>, <span class="prop">content</span>: <span class="kw">new</span> <span class="fn">Date</span>().<span class="fn">toISOString</span>() },
+      <span class="prop">injectTo</span>: <span class="str">'head-prepend'</span>, <span class="cmt">// 注入到 &lt;head&gt; 开头</span>
+    }
+  ]
+}</code></pre>
+
+<h2>插件调试：vite-plugin-inspect</h2>
+
+<p>写插件最头疼的问题是："我的代码到底有没有被执行？执行后的结果是什么？"</p>
+
+<p><code>vite-plugin-inspect</code> 是解决这个问题的利器。它提供了一个可视化界面，让你看到每个模块经过每个插件转换前后的代码：</p>
+
+<pre><code><span class="cmt">// vite.config.ts</span>
+<span class="kw">import</span> Inspect <span class="kw">from</span> <span class="str">'vite-plugin-inspect'</span>
+
+<span class="kw">export default</span> <span class="fn">defineConfig</span>({
+  <span class="prop">plugins</span>: [
+    <span class="fn">Inspect</span>({
+      <span class="prop">build</span>: <span class="kw">true</span>,    <span class="cmt">// 同时检查构建模式</span>
+    })
+  ]
+})
+
+<span class="cmt">// 然后访问 http://localhost:5173/__inspect/</span>
+<span class="cmt">// 可以看到每个模块的完整转换链</span></code></pre>
+
+<div class="mermaid">
+flowchart LR
+  subgraph inspect ["vite-plugin-inspect 工作原理"]
+    direction TB
+    SRC["原始模块代码"]
+    P1["Plugin A\ntransform"]
+    P2["Plugin B\ntransform"]
+    P3["Plugin C\ntransform"]
+    OUT["最终代码"]
+
+    SRC --> P1
+    P1 -->|"记录转换前后"| P2
+    P2 -->|"记录转换前后"| P3
+    P3 -->|"记录转换前后"| OUT
+  end
+
+  subgraph ui ["Inspect UI"]
+    direction TB
+    UI1["模块列表"]
+    UI2["转换链对比\nBefore → After"]
+    UI3["性能指标\n每个插件耗时"]
+  end
+
+  inspect -.->|"提供数据"| ui
+
+  style inspect fill:#eef2ff,stroke:#4338ca,color:#2d2a26
+  style ui fill:#f0fdf4,stroke:#16a34a,color:#2d2a26
+</div>
+
+<p>除了 <code>vite-plugin-inspect</code>，还有几个实用的调试技巧：</p>
+
+<p><strong>条件日志。</strong>在插件中添加一个 <code>debug</code> 开关，通过环境变量控制：</p>
+
+<pre><code><span class="kw">function</span> <span class="fn">myPlugin</span>() {
+  <span class="kw">const</span> debug = process.env.<span class="prop">DEBUG_PLUGIN</span> === <span class="str">'true'</span>
+
+  <span class="kw">return</span> {
+    <span class="prop">name</span>: <span class="str">'my-plugin'</span>,
+    <span class="fn">transform</span>(code, id) {
+      <span class="kw">if</span> (debug) {
+        console.<span class="fn">log</span>(<span class="str">`[my-plugin] transforming: <span class="op">${</span>id<span class="op">}</span>`</span>)
+      }
+      <span class="cmt">// ...</span>
+    }
+  }
+}</code></pre>
+
+<p><strong>单元测试。</strong>用 Vitest 直接测试插件的 <code>transform</code> 函数：</p>
+
+<pre><code><span class="cmt">// my-plugin.test.ts</span>
+<span class="kw">import</span> { <span class="fn">describe</span>, <span class="fn">it</span>, <span class="fn">expect</span> } <span class="kw">from</span> <span class="str">'vitest'</span>
+<span class="kw">import</span> { myPlugin } <span class="kw">from</span> <span class="str">'./my-plugin'</span>
+
+<span class="fn">describe</span>(<span class="str">'my-plugin'</span>, () => {
+  <span class="fn">it</span>(<span class="str">'should auto-import React'</span>, <span class="kw">async</span> () => {
+    <span class="kw">const</span> plugin = <span class="fn">myPlugin</span>()
+    <span class="kw">const</span> input = <span class="str">`const el = &lt;div&gt;Hello&lt;/div&gt;`</span>
+    <span class="kw">const</span> result = <span class="kw">await</span> plugin.<span class="fn">transform</span>(input, <span class="str">'test.jsx'</span>)
+    <span class="fn">expect</span>(result.code).<span class="fn">toContain</span>(<span class="str">"import React from 'react'"</span>)
+  })
+})</code></pre>
+
+<div class="section-divider">· · ·</div>
+
+<h2>Hook 速查表</h2>
+
+<p>把这一课提到的所有 Hook 按执行阶段汇总，方便你随时查阅：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>阶段</th>
+      <th>Hook</th>
+      <th>Dev</th>
+      <th>Build</th>
+      <th>用途</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>配置</td>
+      <td><code>config</code></td>
+      <td>Yes</td>
+      <td>Yes</td>
+      <td>修改原始配置</td>
+    </tr>
+    <tr>
+      <td>配置</td>
+      <td><code>configResolved</code></td>
+      <td>Yes</td>
+      <td>Yes</td>
+      <td>读取最终配置（只读）</td>
+    </tr>
+    <tr>
+      <td>启动</td>
+      <td><code>buildStart</code></td>
+      <td>Yes</td>
+      <td>Yes</td>
+      <td>初始化资源</td>
+    </tr>
+    <tr>
+      <td>启动</td>
+      <td><code>configureServer</code></td>
+      <td>Yes</td>
+      <td>No</td>
+      <td>添加 dev 中间件</td>
+    </tr>
+    <tr>
+      <td>模块</td>
+      <td><code>resolveId</code></td>
+      <td>Yes</td>
+      <td>Yes</td>
+      <td>解析模块路径</td>
+    </tr>
+    <tr>
+      <td>模块</td>
+      <td><code>load</code></td>
+      <td>Yes</td>
+      <td>Yes</td>
+      <td>加载模块内容</td>
+    </tr>
+    <tr>
+      <td>模块</td>
+      <td><code>transform</code></td>
+      <td>Yes</td>
+      <td>Yes</td>
+      <td>转换模块代码</td>
+    </tr>
+    <tr>
+      <td>HMR</td>
+      <td><code>handleHotUpdate</code></td>
+      <td>Yes</td>
+      <td>No</td>
+      <td>自定义 HMR 行为</td>
+    </tr>
+    <tr>
+      <td>产物</td>
+      <td><code>renderChunk</code></td>
+      <td>No</td>
+      <td>Yes</td>
+      <td>转换输出 chunk</td>
+    </tr>
+    <tr>
+      <td>产物</td>
+      <td><code>generateBundle</code></td>
+      <td>No</td>
+      <td>Yes</td>
+      <td>修改产物对象</td>
+    </tr>
+    <tr>
+      <td>产物</td>
+      <td><code>writeBundle</code></td>
+      <td>No</td>
+      <td>Yes</td>
+      <td>写入磁盘后处理</td>
+    </tr>
+    <tr>
+      <td>收尾</td>
+      <td><code>buildEnd</code></td>
+      <td>Yes</td>
+      <td>Yes</td>
+      <td>构建结束回调</td>
+    </tr>
+    <tr>
+      <td>收尾</td>
+      <td><code>closeBundle</code></td>
+      <td>Yes</td>
+      <td>Yes</td>
+      <td>清理资源</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2>互动测验</h2>
+
+<div class="quiz" id="quiz1">
+  <h3>测验 1：插件系统核心概念</h3>
+
+  <div class="quiz-question">
+    <p>Q1. 虚拟模块的 resolved ID 为什么要用 <code>\0</code> 前缀？</p>
+    <ul class="quiz-options" data-correct="1">
+      <li data-index="0" data-explanation="Vite 并不要求虚拟模块 ID 以 \0 开头，这只是一个约定俗成的惯例，不是强制要求。">这是 Vite 的强制要求，不加 \0 会报错</li>
+      <li data-index="1" data-explanation="正确！\0 是空字符（null character），它不会出现在任何真实的文件路径中。用 \0 开头可以防止其他插件或 Vite 的文件加载逻辑把这个 ID 误认为真实文件路径。">防止其他插件和 Vite 内部逻辑把虚拟 ID 当作真实文件路径处理</li>
+      <li data-index="2" data-explanation="\0 前缀和 Tree-shaking 无关。Tree-shaking 依赖的是 import/export 的静态分析。">\0 帮助 Tree-shaking 识别虚拟模块</li>
+      <li data-index="3" data-explanation="\0 前缀不影响模块加载速度，它的作用是语义上的区分，不是性能优化。">提高模块解析速度</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question">
+    <p>Q2. 你写了一个插件需要在其他所有插件之前执行 transform，应该怎么做？</p>
+    <ul class="quiz-options" data-correct="2">
+      <li data-index="0" data-explanation="把插件放在数组第一个只影响同组内的顺序。如果其他插件有 enforce: 'pre'，它们还是会先执行。">把插件放在 plugins 数组的第一个位置</li>
+      <li data-index="1" data-explanation="apply: 'serve' 控制的是运行时机（只在开发时运行），不是执行顺序。">设置 apply: 'serve'</li>
+      <li data-index="2" data-explanation="正确！enforce: 'pre' 让插件进入"先执行"组，在这个组内再按数组顺序排列。如果你的插件需要在所有用户插件之前执行，enforce: 'pre' 是正确的选择。">设置 enforce: 'pre'</li>
+      <li data-index="3" data-explanation="enforce: 'post' 会让插件最后执行，和你的需求正好相反。">设置 enforce: 'post'</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question">
+    <p>Q3. <code>configureServer</code> 直接添加的中间件和返回函数中添加的中间件，有什么区别？</p>
+    <ul class="quiz-options" data-correct="0">
+      <li data-index="0" data-explanation="正确！直接添加的中间件在 Vite 内部中间件（如 transformMiddleware）之前执行，可以拦截请求。返回函数中添加的中间件在内部中间件之后执行，适合做 fallback（如 SPA 路由兜底）。">直接添加的先于 Vite 内部中间件执行，返回函数的后于内部中间件执行</li>
+      <li data-index="1" data-explanation="两者都在开发服务器中运行，区别在于执行顺序，不是运行环境。">直接添加的只在开发时运行，返回函数的在预览时也运行</li>
+      <li data-index="2" data-explanation="两者都接收相同的 server 对象，功能上没有差异。">直接添加的不能访问 server.ws，返回函数的可以</li>
+      <li data-index="3" data-explanation="两者都会影响请求处理流程，区别在于中间件在管线中的位置。">没有区别，只是语法糖</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question">
+    <p>Q4. 在 Vite 8 中，当你的 <code>load</code> Hook 返回非 JS 文件（如 YAML）的内容作为 JS 模块时，必须做什么？</p>
+    <ul class="quiz-options" data-correct="3">
+      <li data-index="0" data-explanation="sourcemap 是推荐的，但不是强制的。Vite 8 强制要求的是 moduleType。">返回正确的 sourcemap</li>
+      <li data-index="1" data-explanation="enforce 控制执行顺序，和模块类型声明无关。">设置 enforce: 'pre'</li>
+      <li data-index="2" data-explanation="Vite 8 移除了 configureEsbuild Hook，不再需要这个配置。">在 configureEsbuild 中注册 YAML 解析器</li>
+      <li data-index="3" data-explanation="正确！Vite 8 要求当 load/transform 返回的内容不是原生 JS/TS 文件但需要作为 JS 模块处理时，必须显式设置 moduleType: 'js'。这是 Vite 8 的破坏性变更。">在返回对象中设置 moduleType: 'js'</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+</div>
+
+<h2>本课小结</h2>
+
+<p>这一课我们从"用插件"进阶到了"写插件"。核心知识点：</p>
+
+<ul style="margin-bottom: var(--space-lg); padding-left: var(--space-lg);">
+  <li><strong>插件 = 对象 + Hook</strong>：<code>name</code> 是唯一必填字段，其余 Hook 按需实现</li>
+  <li><strong>模块处理三剑客</strong>：<code>resolveId</code>（找路径）→ <code>load</code>（读内容）→ <code>transform</code>（转换代码），每个模块都要经过这三步</li>
+  <li><strong>enforce 控制顺序</strong>：<code>pre</code> 先执行 → 默认 → <code>post</code> 后执行。同组内按数组顺序</li>
+  <li><strong>apply 控制时机</strong>：<code>serve</code> 只在开发时、<code>build</code> 只在构建时</li>
+  <li><strong>虚拟模块模式</strong>：<code>resolveId</code> 映射 <code>virtual:xxx</code> → <code>\0virtual:xxx</code>，<code>load</code> 返回生成的代码</li>
+  <li><strong>configureServer 的微妙之处</strong>：直接添加 = 内部中间件之前，返回函数 = 内部中间件之后</li>
+  <li><strong>调试利器</strong>：<code>vite-plugin-inspect</code> 可视化查看每个模块的完整转换链</li>
+</ul>
+
+<div class="callout-tip">
+  <p>写插件的最佳实践：先去看同类插件的源码。Vite 生态的插件源码通常都不复杂，最好的学习方式就是读它们。推荐从 <code>vite-plugin-inspect</code> 开始——它本身就展示了插件系统的核心模式。</p>
+</div>
+
+<div class="lesson-footer">
+  <p>推荐阅读：<a href="https://vite.dev/guide/api-plugin.html" target="_blank">Vite 官方文档 - Plugin API</a></p>
+  <p>延伸阅读：<a href="https://rollupjs.org/plugin-development/" target="_blank">Rollup Plugin Development</a>（通用 Hook 的完整文档）</p>
+  <p>下一课：<a href="0005-build-optimization.html">L5 - 构建优化与性能调优</a></p>
+  <p style="margin-top: var(--space-md); color: #999; font-size: 0.82rem;">有任何疑问？随时向你的 AI 助教提问。</p>
+</div>
+
+<script>
+document.querySelectorAll('.quiz-options').forEach(function(options) {
+  var correctIndex = options.getAttribute('data-correct');
+  var feedback = options.parentElement.querySelector('.quiz-feedback');
+  options.querySelectorAll('li').forEach(function(li) {
+    li.addEventListener('click', function() {
+      options.querySelectorAll('li').forEach(function(item) {
+        item.classList.remove('correct', 'wrong');
+      });
+      var selectedIndex = li.getAttribute('data-index');
+      var explanation = li.getAttribute('data-explanation');
+      if (selectedIndex === correctIndex) {
+        li.classList.add('correct');
+        feedback.className = 'quiz-feedback show correct-fb';
+        feedback.textContent = explanation;
+      } else {
+        li.classList.add('wrong');
+        feedback.className = 'quiz-feedback show wrong-fb';
+        feedback.textContent = explanation;
+        options.querySelector('[data-index="' + correctIndex + '"]').classList.add('correct');
+      }
+    });
+  });
+});
+</script>
+
+</body>
+</html>

@@ -1,0 +1,377 @@
+/* Learning Vite — Tufte-Inspired Stylesheet (Indigo Theme) */
+
+:root {
+  --bg: #fefcf8;
+  --fg: #2d2a26;
+  --accent: #4338ca;
+  --accent-light: #eef2ff;
+  --accent-dark: #3730a3;
+  --code-bg: #1e1b2e;
+  --code-fg: #e8e4f0;
+  --border: #d8d4cc;
+  --success: #16a34a;
+  --error: #b91c1c;
+  --warning: #a16207;
+  --font-body: 'Georgia', 'Noto Serif SC', 'Source Han Serif SC', serif;
+  --font-code: 'JetBrains Mono', 'Fira Code', 'Menlo', monospace;
+  --font-ui: 'Inter', -apple-system, 'PingFang SC', sans-serif;
+  --max-width: 760px;
+  --space-xs: 4px;
+  --space-sm: 8px;
+  --space-md: 16px;
+  --space-lg: 24px;
+  --space-xl: 40px;
+  --space-2xl: 64px;
+  --sidenote-width: 200px;
+}
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+html {
+  font-size: 17px;
+  line-height: 1.75;
+  color: var(--fg);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  font-feature-settings: "kern" 1, "liga" 1;
+}
+
+body {
+  max-width: var(--max-width);
+  margin: 0 auto;
+  padding: var(--space-xl) var(--space-lg);
+  font-family: var(--font-body);
+}
+
+/* ── Typography (Tufte-style) ── */
+
+h1 {
+  font-size: 2rem;
+  font-weight: 700;
+  margin-bottom: var(--space-sm);
+  line-height: 1.25;
+  font-family: var(--font-ui);
+  color: var(--accent-dark);
+  letter-spacing: -0.02em;
+}
+
+h2 {
+  font-size: 1.35rem;
+  font-weight: 600;
+  margin-top: var(--space-2xl);
+  margin-bottom: var(--space-md);
+  line-height: 1.3;
+  font-family: var(--font-ui);
+  color: var(--accent-dark);
+  border-bottom: 1px solid var(--border);
+  padding-bottom: var(--space-xs);
+}
+
+h3 {
+  font-size: 1.05rem;
+  font-weight: 600;
+  margin-top: var(--space-xl);
+  margin-bottom: var(--space-sm);
+  font-family: var(--font-ui);
+  color: var(--fg);
+}
+
+p {
+  margin-bottom: var(--space-md);
+  text-align: justify;
+  hyphens: auto;
+}
+
+/* Tufte-style first paragraph after heading: no indent */
+h1 + p, h2 + p, h3 + p { text-indent: 0; }
+/* Subsequent paragraphs: slight indent for readability */
+p + p { text-indent: 1.5em; }
+
+a { color: var(--accent); text-decoration: none; border-bottom: 1px solid transparent; transition: border-color 0.2s; }
+a:hover { border-bottom-color: var(--accent); }
+
+/* Epigraph */
+.epigraph {
+  font-style: italic;
+  color: #666;
+  margin: var(--space-xl) 0;
+  padding-left: var(--space-lg);
+  border-left: 2px solid var(--border);
+  font-size: 0.95rem;
+}
+.epigraph cite { display: block; margin-top: var(--space-xs); font-size: 0.85rem; font-style: normal; color: #999; }
+
+/* Sidenotes (Tufte's signature) */
+.sidenote {
+  font-size: 0.82rem;
+  line-height: 1.5;
+  color: #666;
+  font-family: var(--font-ui);
+  margin: var(--space-md) 0;
+  padding: var(--space-sm) var(--space-md);
+  background: #faf8f4;
+  border-left: 2px solid var(--accent);
+  border-radius: 0 4px 4px 0;
+}
+.sidenote::before {
+  content: "※ ";
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* On wider screens, float sidenotes to the right */
+@media (min-width: 1100px) {
+  .sidenote {
+    float: right;
+    clear: right;
+    width: var(--sidenote-width);
+    margin-right: calc(-1 * (var(--sidenote-width) + var(--space-lg)));
+    margin-bottom: var(--space-md);
+    margin-top: 0;
+    background: transparent;
+    border-left: none;
+    border-top: 1px solid var(--border);
+    padding-top: var(--space-sm);
+    padding-left: 0;
+  }
+}
+
+/* ── Metadata ── */
+.lesson-meta {
+  font-family: var(--font-ui);
+  font-size: 0.82rem;
+  color: #888;
+  margin-bottom: var(--space-xl);
+  padding-bottom: var(--space-md);
+  border-bottom: 1px solid var(--border);
+}
+.lesson-meta span { margin-right: var(--space-lg); }
+
+/* ── Code (Tufte: monospace with care) ── */
+pre {
+  background: var(--code-bg);
+  color: var(--code-fg);
+  padding: var(--space-lg);
+  border-radius: 6px;
+  overflow-x: auto;
+  font-family: var(--font-code);
+  font-size: 0.86rem;
+  line-height: 1.65;
+  margin-bottom: var(--space-lg);
+  border: 1px solid #2a2640;
+}
+
+code {
+  font-family: var(--font-code);
+  font-size: 0.86em;
+  background: #f4f0ea;
+  padding: 2px 5px;
+  border-radius: 3px;
+  color: var(--accent-dark);
+}
+
+pre code { background: none; padding: 0; color: inherit; font-size: inherit; }
+
+/* Syntax highlighting */
+.kw { color: #c792ea; font-weight: 600; }   /* keyword */
+.ann { color: #c792ea; }                     /* annotation */
+.str { color: #c3e88d; }                     /* string */
+.num { color: #82aaff; }                     /* number */
+.cmt { color: #676e95; font-style: italic; } /* comment */
+.typ { color: #89ddff; }                     /* type */
+.fn { color: #82aaff; }                      /* function/method */
+.op { color: #89ddff; }                      /* operator */
+.prop { color: #f78c6c; }                    /* property */
+.dir { color: #ffcb6b; }                     /* directory */
+.file { color: #e8e4f0; }                    /* file */
+.flag { color: #89ddff; }                    /* flag */
+
+/* ── Callout boxes ── */
+.callout {
+  padding: var(--space-md) var(--space-lg);
+  border-radius: 6px;
+  margin-bottom: var(--space-lg);
+  border-left: 3px solid;
+}
+
+.callout-tip {
+  background: #f0fdf4;
+  border-color: var(--success);
+}
+.callout-tip::before { content: " 提示"; font-weight: 600; display: block; margin-bottom: var(--space-xs); font-family: var(--font-ui); font-size: 0.88rem; color: var(--success); }
+
+.callout-warn {
+  background: #fefce8;
+  border-color: var(--warning);
+}
+.callout-warn::before { content: " 注意"; font-weight: 600; display: block; margin-bottom: var(--space-xs); font-family: var(--font-ui); font-size: 0.88rem; color: var(--warning); }
+
+.callout-analogy {
+  background: var(--accent-light);
+  border-color: var(--accent);
+}
+.callout-analogy::before { content: " 前端类比"; font-weight: 600; display: block; margin-bottom: var(--space-xs); font-family: var(--font-ui); font-size: 0.88rem; color: var(--accent); }
+
+.callout-deep {
+  background: #f5f3ff;
+  border-color: #7c3aed;
+}
+.callout-deep::before { content: " 深入理解"; font-weight: 600; display: block; margin-bottom: var(--space-xs); font-family: var(--font-ui); font-size: 0.88rem; color: #6d28d9; }
+
+.callout-pitfall {
+  background: #fef2f2;
+  border-color: var(--error);
+}
+.callout-pitfall::before { content: " 常见坑"; font-weight: 600; display: block; margin-bottom: var(--space-xs); font-family: var(--font-ui); font-size: 0.88rem; color: var(--error); }
+
+.callout-info {
+  background: #eff6ff;
+  border-color: #3b82f6;
+}
+.callout-info::before { content: " 信息"; font-weight: 600; display: block; margin-bottom: var(--space-xs); font-family: var(--font-ui); font-size: 0.88rem; color: #2563eb; }
+
+/* ── Level cards (roadmap) ── */
+.level-card {
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: var(--space-lg);
+  margin-bottom: var(--space-lg);
+  transition: box-shadow 0.2s;
+}
+.level-card:hover { box-shadow: 0 2px 12px rgba(67, 56, 202, 0.08); }
+.level-card h3 { margin-top: 0; display: flex; align-items: center; gap: var(--space-sm); }
+.level-badge {
+  display: inline-block;
+  background: var(--accent);
+  color: #fff;
+  font-size: 0.75rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 12px;
+  font-family: var(--font-ui);
+}
+
+/* ── Interactive quiz ── */
+.quiz {
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: var(--space-lg);
+  margin: var(--space-xl) 0;
+}
+.quiz h3 { margin-top: 0; }
+.quiz-question { margin-bottom: var(--space-lg); }
+.quiz-question p { font-weight: 500; margin-bottom: var(--space-sm); text-indent: 0; }
+.quiz-options { list-style: none; }
+.quiz-options li {
+  padding: var(--space-sm) var(--space-md);
+  margin-bottom: var(--space-xs);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  cursor: pointer;
+  transition: all 0.2s;
+  font-family: var(--font-ui);
+  font-size: 0.92rem;
+}
+.quiz-options li:hover { background: var(--accent-light); border-color: var(--accent); }
+.quiz-options li.correct { background: #dcfce7; border-color: var(--success); }
+.quiz-options li.wrong { background: #fef2f2; border-color: var(--error); }
+.quiz-feedback {
+  padding: var(--space-sm) var(--space-md);
+  border-radius: 4px;
+  font-family: var(--font-ui);
+  font-size: 0.86rem;
+  margin-top: var(--space-sm);
+  display: none;
+}
+.quiz-feedback.show { display: block; }
+.quiz-feedback.correct-fb { background: #dcfce7; color: #14532d; }
+.quiz-feedback.wrong-fb { background: #fef2f2; color: #7f1d1d; }
+
+/* ── Tables ── */
+table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-bottom: var(--space-lg);
+  font-size: 0.92rem;
+}
+th, td {
+  padding: var(--space-sm) var(--space-md);
+  border: 1px solid var(--border);
+  text-align: left;
+}
+th {
+  background: #f8f6f0;
+  font-family: var(--font-ui);
+  font-weight: 600;
+  font-size: 0.85rem;
+  color: var(--accent-dark);
+}
+tr:nth-child(even) td { background: #fdfbf7; }
+
+/* ── Progress indicator ── */
+.progress-bar {
+  display: flex;
+  gap: var(--space-xs);
+  margin-bottom: var(--space-xl);
+}
+.progress-step {
+  flex: 1;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--border);
+}
+.progress-step.active { background: var(--accent); }
+.progress-step.done { background: var(--success); }
+
+/* ── Mermaid diagrams ── */
+.mermaid {
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: var(--space-lg);
+  margin-bottom: var(--space-lg);
+  text-align: center;
+}
+
+/* ── Section divider (Tufte-style) ── */
+.section-divider {
+  text-align: center;
+  margin: var(--space-2xl) 0;
+  color: var(--border);
+  font-size: 1.2rem;
+  letter-spacing: 0.5em;
+}
+
+/* ── Footer ── */
+.lesson-footer {
+  margin-top: var(--space-2xl);
+  padding-top: var(--space-lg);
+  border-top: 1px solid var(--border);
+  font-size: 0.88rem;
+  color: #666;
+  font-family: var(--font-ui);
+}
+.lesson-footer p { text-indent: 0; }
+.lesson-footer a { font-weight: 500; }
+
+/* ── Navigation ── */
+.lesson-nav {
+  display: flex;
+  justify-content: space-between;
+  margin-top: var(--space-xl);
+  padding-top: var(--space-lg);
+  border-top: 1px solid var(--border);
+  font-family: var(--font-ui);
+}
+
+/* ── Responsive ── */
+@media (max-width: 640px) {
+  html { font-size: 16px; }
+  body { padding: var(--space-lg) var(--space-md); }
+  pre { padding: var(--space-md); font-size: 0.82rem; }
+  h1 { font-size: 1.6rem; }
+  .sidenote { float: none; width: auto; margin-right: 0; }
+}

@@ -1,0 +1,694 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>L6 - 高级主题与生态</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <script>mermaid.initialize({startOnLoad:true, theme:'neutral'});</script>
+</head>
+<body>
+
+<h1>高级主题与生态</h1>
+
+<div class="lesson-meta">
+  <span>L6 · 进阶课</span>
+  <span>约 35 分钟</span>
+  <span><a href="../ROADMAP.md">返回路线图</a></span>
+</div>
+
+<div class="progress-bar">
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step active"></div>
+</div>
+
+<div class="epigraph">
+  "The best build tool is the one that gets out of your way — and lets you build for every environment."
+  <cite>— Vite 团队设计理念</cite>
+</div>
+
+<p>五课下来，你已经掌握了 Vite 的核心架构、开发服务器的 ESM 机制、Rolldown 生产构建引擎、插件系统的扩展能力、以及构建优化的实战方法。这一课是路线图的最后一站，我们要聊三件事：<strong>Vite 的前沿特性、生态全貌、以及未来方向</strong>。</p>
+
+<p>这些内容不会每天都用到，但它们决定了你对 Vite 的理解深度——当团队讨论 SSR 架构、选择元框架、或者评估新插件时，你需要这些知识来做出正确的判断。</p>
+
+<div class="callout-analogy">
+  <p>如果前五课是学"怎么开车"，这一课是学"汽车产业的格局"。Environment API 是"多地形驾驶模式"（公路/越野/雪地）；SSR 是"混合动力系统"；框架集成是"底盘平台"（同一平台造出轿车、SUV、跑车）；生态插件是"配件市场"；未来方向是"电动化与自动驾驶"。</p>
+</div>
+
+<h2>一、Environment API：多环境隔离</h2>
+
+<p>在 L2 和 L4 中，我们提到过 Vite 的 SSR 支持——但一直没有深入讲它的底层机制。从 Vite 6 开始，一个全新的 <strong>Environment API</strong> 正在重新定义 Vite 处理多运行时的方式。</p>
+
+<h3>旧模式的问题</h3>
+
+<p>Vite 5 及更早版本中，只有两个<strong>隐式环境</strong>：<code>client</code>（浏览器）和 <code>ssr</code>（服务端）。插件通过 <code>options.ssr</code> 这个布尔值来区分：</p>
+
+<pre><code><span class="cmt">// Vite 5 旧方式——只能做简单的二元判断</span>
+<span class="fn">transform</span>(code, id, options) {
+  <span class="kw">if</span> (options?.<span class="prop">ssr</span>) {
+    <span class="cmt">// SSR 特殊处理</span>
+  } <span class="kw">else</span> {
+    <span class="cmt">// 客户端处理</span>
+  }
+}</code></pre>
+
+<p>这种设计有三个致命问题：</p>
+
+<ul style="margin-bottom: var(--space-lg); padding-left: var(--space-lg);">
+  <li><strong>只能二选一</strong>：无法支持边缘计算（Edge Worker）、Web Worker、React Server Components 等自定义运行时</li>
+  <li><strong>共享模块图</strong>：client 和 ssr 共用同一个 Module Graph，模块状态互相干扰</li>
+  <li><strong>SSR 只能在同一进程运行</strong>：无法将 SSR 代码放到独立线程或远程运行时执行</li>
+</ul>
+
+<h3>新模式：每个环境独立隔离</h3>
+
+<p>Environment API 的核心思想是：<strong>每个运行时环境拥有独立的模块图、独立的插件管道、独立的构建配置</strong>，但共享同一个 HTTP 服务器和中间件。</p>
+
+<div class="mermaid">
+flowchart TB
+  subgraph server ["Vite Dev Server（共享）"]
+    direction TB
+    HTTP["HTTP 服务器 + 中间件"]
+    DEP["依赖预构建缓存"]
+  end
+
+  subgraph client ["client 环境"]
+    direction TB
+    CG["客户端模块图"]
+    CP["客户端插件管道"]
+    CH["客户端 HMR 通道"]
+  end
+
+  subgraph ssr ["ssr 环境"]
+    direction TB
+    SG["SSR 模块图"]
+    SP["SSR 插件管道"]
+    SH["SSR HMR 通道"]
+  end
+
+  subgraph custom ["edge 环境（自定义）"]
+    direction TB
+    EG["Edge 模块图"]
+    EP["Edge 插件管道"]
+    EH["Edge HMR 通道"]
+  end
+
+  HTTP --> CG
+  HTTP --> SG
+  HTTP --> EG
+  DEP --> CG
+  DEP --> SG
+  DEP --> EG
+
+  style server fill:#eef2ff,stroke:#4338ca,color:#2d2a26
+  style client fill:#f0fdf4,stroke:#16a34a,color:#2d2a26
+  style ssr fill:#fefce8,stroke:#a16207,color:#2d2a26
+  style custom fill:#fef2f2,stroke:#b91c1c,color:#2d2a26
+</div>
+
+<h3>配置多环境</h3>
+
+<pre><code><span class="cmt">// vite.config.ts</span>
+<span class="kw">export default</span> <span class="fn">defineConfig</span>({
+  <span class="cmt">// 顶层配置自动继承到所有环境</span>
+  <span class="prop">resolve</span>: {
+    <span class="prop">alias</span>: { <span class="str">'@'</span>: <span class="str">'./src'</span> }
+  },
+
+  <span class="cmt">// 显式声明多环境</span>
+  <span class="prop">environments</span>: {
+    <span class="cmt">// 客户端环境（默认存在）</span>
+    <span class="prop">client</span>: {},
+
+    <span class="cmt">// SSR 环境</span>
+    <span class="prop">ssr</span>: {
+      <span class="prop">build</span>: { <span class="prop">outDir</span>: <span class="str">'dist/server'</span> }
+    },
+
+    <span class="cmt">// 边缘计算环境（自定义）</span>
+    <span class="prop">edge</span>: {
+      <span class="prop">resolve</span>: { <span class="prop">noExternal</span>: <span class="kw">true</span> },
+      <span class="prop">build</span>: { <span class="prop">outDir</span>: <span class="str">'dist/edge'</span> }
+    }
+  }
+})</code></pre>
+
+<h3>插件中的环境感知</h3>
+
+<p>在插件 Hook 中，通过 <code>this.environment</code> 访问当前环境信息（替代旧的 <code>options.ssr</code>）：</p>
+
+<pre><code><span class="kw">export function</span> <span class="fn">myPlugin</span>() {
+  <span class="kw">return</span> {
+    <span class="prop">name</span>: <span class="str">'my-env-aware-plugin'</span>,
+
+    <span class="fn">transform</span>(code, id) {
+      <span class="cmt">// 新方式：通过 this.environment 访问</span>
+      <span class="kw">const</span> envName = <span class="kw">this</span>.<span class="prop">environment</span>.<span class="prop">name</span>
+      <span class="kw">const</span> isServer = <span class="kw">this</span>.<span class="prop">environment</span>.<span class="prop">config</span>.<span class="prop">consumer</span> === <span class="str">'server'</span>
+
+      <span class="kw">if</span> (isServer) {
+        <span class="cmt">// SSR 特定转换</span>
+        <span class="kw">return</span> code.<span class="fn">replace</span>(<span class="str">/window\./g</span>, <span class="str">'globalThis.'</span>)
+      }
+    },
+
+    <span class="cmt">// 控制插件对哪些环境生效</span>
+    <span class="fn">applyToEnvironment</span>(environment) {
+      <span class="kw">return</span> environment.<span class="prop">name</span> !== <span class="str">'edge'</span>
+    }
+  }
+}</code></pre>
+
+<div class="callout-info">
+  <p><strong>迁移提示：</strong>Environment API 从 Vite 6 引入，目前在 Vite 8 中仍在稳定化过程中。旧代码中的 <code>options.ssr</code> 暂时还能用，但建议尽早迁移到 <code>this.environment</code>。可以设置 <code>future.removeSsrLoadModule: 'warn'</code> 在控制台看到旧 API 的使用警告。</p>
+</div>
+
+<h2>二、SSR 支持：从 ssrLoadModule 到 ModuleRunner</h2>
+
+<p>SSR（服务端渲染）是现代 Web 应用的标配。Vite 的 SSR 方案经历了从简单到完善的演进。</p>
+
+<h3>SSR 开发模式流程</h3>
+
+<p>在开发模式下，Vite 以<strong>中间件模式</strong>运行——它不直接处理 HTTP 请求，而是作为 Express/Koa 等 Node.js 服务器的中间件。整个流程如下：</p>
+
+<div class="mermaid">
+sequenceDiagram
+  participant Browser as 浏览器
+  participant Express as Express 服务器
+  participant Vite as Vite 中间件
+  participant Runner as ModuleRunner
+
+  Browser->>Express: GET /product/123
+  Express->>Vite: 转发请求
+  Vite->>Vite: 转换 index.html 模板
+  Express->>Runner: runner.import('/src/entry-server.js')
+  Runner->>Vite: 按需转换服务端入口
+  Runner-->>Express: 返回 render 函数
+  Express->>Express: render('/product/123') 生成 HTML
+  Express-->>Browser: 返回完整 HTML
+  Note over Browser: 客户端 JS 加载后（Hydration 接管页面）
+</div>
+
+<p>关键代码：</p>
+
+<pre><code><span class="cmt">// server.js — SSR 开发服务器</span>
+<span class="kw">import</span> { <span class="fn">createServer</span> } <span class="kw">from</span> <span class="str">'vite'</span>
+
+<span class="kw">const</span> vite = <span class="kw">await</span> <span class="fn">createServer</span>({
+  <span class="prop">server</span>: { <span class="prop">middlewareMode</span>: <span class="kw">true</span> },
+  <span class="prop">appType</span>: <span class="str">'custom'</span>
+})
+
+app.<span class="fn">use</span>(vite.middlewares)
+
+app.<span class="fn">use</span>(<span class="str">'*all'</span>, <span class="kw">async</span> (req, res) => {
+  <span class="cmt">// 1. 读取并转换 HTML 模板</span>
+  <span class="kw">let</span> template = fs.<span class="fn">readFileSync</span>(<span class="str">'index.html'</span>, <span class="str">'utf-8'</span>)
+  template = <span class="kw">await</span> vite.<span class="fn">transformIndexHtml</span>(req.originalUrl, template)
+
+  <span class="cmt">// 2. 通过 ModuleRunner 加载服务端入口（新方式）</span>
+  <span class="kw">const</span> { render } = <span class="kw">await</span> vite.environments.ssr.runner
+    .<span class="fn">import</span>(<span class="str">'/src/entry-server.js'</span>)
+
+  <span class="cmt">// 3. 渲染并注入模板</span>
+  <span class="kw">const</span> appHtml = <span class="kw">await</span> <span class="fn">render</span>(req.originalUrl)
+  res.<span class="fn">end</span>(template.<span class="fn">replace</span>(<span class="str">'&lt;!--ssr-outlet--&gt;'</span>, appHtml))
+})</code></pre>
+
+<h3>ModuleRunner 替代 ssrLoadModule</h3>
+
+<p>在 Vite 6 之前，SSR 模块加载用的是 <code>server.ssrLoadModule()</code>。它有一个根本限制：只能在 Vite 服务器<strong>同一进程</strong>中执行。</p>
+
+<p>新的 <code>ModuleRunner</code> 解决了这个问题——每个环境绑定自己的 Runner 实例，Runner 可以在<strong>独立线程或进程</strong>中运行，甚至通过 Transport 层连接到<strong>远程运行时</strong>（如 Edge Worker）：</p>
+
+<pre><code><span class="cmt">// 旧方式（将在未来大版本废弃）</span>
+<span class="kw">const</span> mod = <span class="kw">await</span> server.<span class="fn">ssrLoadModule</span>(<span class="str">'/src/entry-server.js'</span>)
+
+<span class="cmt">// 新方式</span>
+<span class="kw">const</span> mod = <span class="kw">await</span> server.environments.ssr.runner
+  .<span class="fn">import</span>(<span class="str">'/src/entry-server.js'</span>)</code></pre>
+
+<h3>外部化依赖控制</h3>
+
+<p>SSR 模式下，<code>node_modules</code> 中的依赖默认被<strong>外部化</strong>（不经过 Vite 的转换管道，直接用 Node.js 原生 <code>import()</code> 加载）。但有时候你需要改变这个行为：</p>
+
+<pre><code><span class="kw">export default</span> <span class="fn">defineConfig</span>({
+  <span class="prop">ssr</span>: {
+    <span class="cmt">// 强制不外部化——让 Vite 转换这些包</span>
+    <span class="cmt">// 适用于：使用了浏览器 API 的包、需要 ESM 转换的 CJS 包</span>
+    <span class="prop">noExternal</span>: [<span class="str">'some-browser-only-lib'</span>],
+
+    <span class="cmt">// 强制外部化——跳过 Vite 转换</span>
+    <span class="cmt">// 适用于：monorepo 中的 linked 包（默认不外部化以保持 HMR）</span>
+    <span class="prop">external</span>: [<span class="str">'@my-org/shared-utils'</span>],
+  }
+})</code></pre>
+
+<div class="callout-tip">
+  <p><strong>电商项目实战：</strong>如果你的 SSR 代码中引用了只支持浏览器的库（如某些动画库），会报 <code>window is not defined</code> 错误。解决方案是把这类库加到 <code>ssr.noExternal</code> 中，让 Vite 帮你做转换；或者在代码中用 <code>import.meta.env.SSR</code> 做条件判断，服务端跳过浏览器专属逻辑。</p>
+</div>
+
+<h2>三、框架集成：Vite 如何支撑元框架</h2>
+
+<p>Vite 不只是一个构建工具——它是整个前端元框架生态的<strong>底层平台</strong>。Nuxt、Astro、SvelteKit、SolidStart 等元框架都构建在 Vite 之上。</p>
+
+<h3>框架集成栈</h3>
+
+<div class="mermaid">
+flowchart TB
+  subgraph apps ["应用层"]
+    direction LR
+    A1["Nuxt 3\n(Vue)"]
+    A2["Astro\n(多框架)"]
+    A3["SvelteKit\n(Svelte)"]
+    A4["SolidStart\n(Solid)"]
+  end
+
+  subgraph plugins ["框架插件层"]
+    direction LR
+    P1["plugin-vue\nSFC 编译"]
+    P2["plugin-react\nJSX 转换"]
+    P3["plugin-svelte\nSvelte 编译"]
+    P4["plugin-solid\nSolid 编译"]
+  end
+
+  subgraph vite ["Vite 核心"]
+    direction LR
+    V1["Dev Server\nESM 模块服务"]
+    V2["HMR\n毫秒级热更新"]
+    V3["Rolldown\n生产构建"]
+    V4["Plugin API\nHook 管线"]
+  end
+
+  subgraph rust ["Rust 引擎"]
+    direction LR
+    R1["Oxc\n解析 + 转换"]
+    R2["Lightning CSS\nCSS 处理"]
+  end
+
+  A1 --> P1
+  A2 --> P2
+  A2 --> P1
+  A3 --> P3
+  A4 --> P4
+
+  P1 --> V4
+  P2 --> V4
+  P3 --> V4
+  P4 --> V4
+
+  V1 --> R1
+  V3 --> R1
+  V3 --> R2
+
+  style apps fill:#eef2ff,stroke:#4338ca,color:#2d2a26
+  style plugins fill:#f0fdf4,stroke:#16a34a,color:#2d2a26
+  style vite fill:#fefce8,stroke:#a16207,color:#2d2a26
+  style rust fill:#fef2f2,stroke:#b91c1c,color:#2d2a26
+</div>
+
+<h3>plugin-vue：SFC 编译桥梁</h3>
+
+<p><code>@vitejs/plugin-vue</code> 的工作是把 <code>.vue</code> 单文件组件变成 Vite 能理解的 ESM 模块。它的核心流程是：</p>
+
+<p>利用 <code>@vue/compiler-sfc</code> 把 <code>.vue</code> 文件拆分为 <code>&lt;template&gt;</code>、<code>&lt;script&gt;</code>、<code>&lt;style&gt;</code> 三个独立块。通过虚拟模块机制，每个块作为独立模块处理：<code>&lt;template&gt;</code> 编译为渲染函数，<code>&lt;script&gt;</code> 交给 Rolldown 处理，<code>&lt;style&gt;</code> 提取为 CSS 模块或注入为 JS。同时注入 HMR 边界代码，让 Vue 组件在修改时能保持状态刷新。</p>
+
+<h3>plugin-react：Vite 8 的重大切换</h3>
+
+<p><code>@vitejs/plugin-react</code> 在 Vite 8 中经历了一次重大变化——<strong>完全切换到 Oxc，移除了 Babel 依赖</strong>。</p>
+
+<p>在 Vite 5-7 中，React 插件默认使用 Babel 做 JSX 转换。Babel 虽然灵活（支持自定义插件），但速度很慢。社区方案 <code>vite-plugin-react-swc</code> 用 Rust 编写的 SWC 替代 Babel，速度快 20-70 倍，但不支持自定义 Babel 插件。</p>
+
+<p>Vite 8 的 React 插件第 6 版直接切换到 Oxc——同时提供 JSX 转换和语义分析能力。Oxc 的语义分析还被 Rolldown 用于更好的 tree-shaking。这意味着你的 React 组件不仅编译更快，产物也更小。</p>
+
+<h3>Astro：岛屿架构与 Vite</h3>
+
+<p>Astro 是 Vite 作为"元框架平台"的最佳案例。Astro 的核心理念是"零 JS 默认，按需交互"——默认输出纯静态 HTML，需要交互的组件作为独立"岛屿"按需加载 JS。</p>
+
+<p>Vite 在其中扮演的角色是：为每个岛屿组件提供编译、HMR 和打包能力。Astro 7.0（2026年6月）集成了 Vite 8 + Rolldown 后，大型项目的冷构建时间从 90 秒降到 35 秒（减少 61%），HMR 延迟降到 100ms 以内。</p>
+
+<div class="callout-deep">
+  <p><strong>Nuxt 3 的双层架构：</strong>Nuxt 3 分为"Vite 层"和"Nitro 层"。Vite 负责前端资源编译、HMR、开发服务器；Nitro 是独立的跨平台 HTTP 框架，负责 SSR、API 路由、服务器中间件。Nitro 基于 unjs 生态，可以部署到 Node.js、Deno、Cloudflare Workers、Vercel Edge 等多种平台。两层通过 Nuxt 框架协调——Vite 管前端，Nitro 管服务端。</p>
+</div>
+
+<h2>四、生态精选：关键插件一览</h2>
+
+<p>Vite 的插件生态已经非常成熟。除了 L4 中讲过的 <code>vite-plugin-inspect</code>，以下是你在实际项目中最可能用到的插件：</p>
+
+<h3>自动导入系列（Unplugin 生态）</h3>
+
+<p><strong>Unplugin</strong> 是 Vite 核心团队成员 Anthony Fu 创建的跨构建工具统一插件 API。它解决的核心问题是：同一个插件需要同时支持 Vite、webpack、Rollup、esbuild、Rspack 等多种构建工具。开发者编写一次插件逻辑，Unplugin 自动适配为各构建工具的格式。</p>
+
+<pre><code><span class="cmt">// unplugin-auto-import — 自动导入 API</span>
+<span class="kw">import</span> AutoImport <span class="kw">from</span> <span class="str">'unplugin-auto-import/vite'</span>
+
+<span class="fn">AutoImport</span>({
+  <span class="prop">imports</span>: [<span class="str">'vue'</span>, <span class="str">'vue-router'</span>, <span class="str">'@vueuse/core'</span>],
+  <span class="cmt">// 生成 .d.ts 类型声明，TypeScript 不报错</span>
+  <span class="prop">dts</span>: <span class="kw">true</span>,
+})
+
+<span class="cmt">// 之后你可以直接写 ref() 而不需要 import { ref } from 'vue'</span>
+<span class="kw">const</span> count = <span class="fn">ref</span>(<span class="num">0</span>)   <span class="cmt">// 自动导入！</span></code></pre>
+
+<p><strong>unplugin-vue-components</strong> 更进一步——按需自动导入组件，不需要手动注册。它支持 Vant、Element Plus、Naive UI、Ant Design Vue 等主流 UI 库的按需引入，在编译时自动解析组件名到文件路径。</p>
+
+<h3>@vitejs/plugin-legacy：浏览器兼容</h3>
+
+<p>当你的项目需要兼容不支持 ESM 的传统浏览器时，这个插件会生成两套代码：</p>
+
+<pre><code><span class="kw">import</span> legacy <span class="kw">from</span> <span class="str">'@vitejs/plugin-legacy'</span>
+
+<span class="fn">legacy</span>({
+  <span class="prop">targets</span>: [<span class="str">'iOS >= 12'</span>, <span class="str">'Android >= 7'</span>],
+  <span class="prop">additionalLegacyPolyfills</span>: [<span class="str">'regenerator-runtime/runtime'</span>]
+})
+
+<span class="cmt">// 生成的 HTML：</span>
+<span class="cmt">// &lt;script type="module" src="/assets/modern.js"&gt;&lt;/script&gt;       ← 现代浏览器</span>
+<span class="cmt">// &lt;script nomodule src="/assets/legacy.js"&gt;&lt;/script&gt;           ← 传统浏览器</span>
+<span class="cmt">// 现代浏览器自动忽略 nomodule 脚本，零额外开销</span></code></pre>
+
+<h3>Vitest：共享 Vite 配置的测试框架</h3>
+
+<p>Vitest 是 Vite 生态的官方测试框架。它的核心优势是<strong>与 Vite 共享配置</strong>——你的 <code>vite.config.ts</code> 中的别名、插件、转换规则，Vitest 全部自动继承，无需重复配置。</p>
+
+<p>Vitest 3.0（2025年6月）新增了浏览器模式（在真实浏览器中运行测试）、Workspace 支持（多项目同时测试）、行号过滤（<code>vitest foo.js:10</code> 只运行第 10 行的测试）等特性。</p>
+
+<h3>生态速查表</h3>
+
+<table>
+  <thead>
+    <tr>
+      <th>插件</th>
+      <th>用途</th>
+      <th>适用场景</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>vite-plugin-pwa</code></td>
+      <td>PWA 支持，自动生成 Service Worker</td>
+      <td>需要离线访问的电商应用</td>
+    </tr>
+    <tr>
+      <td><code>unplugin-auto-import</code></td>
+      <td>自动导入 Vue/React API</td>
+      <td>减少重复的 import 语句</td>
+    </tr>
+    <tr>
+      <td><code>unplugin-vue-components</code></td>
+      <td>按需自动导入组件</td>
+      <td>大型 UI 库的按需加载</td>
+    </tr>
+    <tr>
+      <td><code>@vitejs/plugin-legacy</code></td>
+      <td>传统浏览器兼容</td>
+      <td>需要支持 iOS 12 / Android 7</td>
+    </tr>
+    <tr>
+      <td><code>vite-plugin-md</code></td>
+      <td>Markdown 作为 Vue 组件</td>
+      <td>文档站、博客</td>
+    </tr>
+    <tr>
+      <td><code>vitest</code></td>
+      <td>单元测试 / 集成测试</td>
+      <td>所有项目</td>
+    </tr>
+    <tr>
+      <td><code>@storybook/builder-vite</code></td>
+      <td>Storybook 使用 Vite 构建</td>
+      <td>组件开发与文档</td>
+    </tr>
+    <tr>
+      <td><code>unplugin-icons</code></td>
+      <td>按需使用图标组件</td>
+      <td>替代图标字体，支持 Tree-shaking</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2>五、未来方向：Rust 化与前沿特性</h2>
+
+<p>Vite 正在经历一次全面的 Rust 化转型。从 L1 到 L5，我们已经看到了 Rolldown（替代 Rollup + esbuild）、Oxc（替代 Babel）、Lightning CSS（替代 PostCSS）的演进。但 Rust 化远未结束。</p>
+
+<h3>Rust 化进程全景</h3>
+
+<table>
+  <thead>
+    <tr>
+      <th>组件</th>
+      <th>原实现（JS）</th>
+      <th>现实现（Rust）</th>
+      <th>状态</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>打包器</td>
+      <td>Rollup</td>
+      <td>Rolldown</td>
+      <td>Vite 8 默认</td>
+    </tr>
+    <tr>
+      <td>解析器 + 转换</td>
+      <td>esbuild / acorn</td>
+      <td>Oxc</td>
+      <td>Vite 8 默认</td>
+    </tr>
+    <tr>
+      <td>压缩器</td>
+      <td>terser / esbuild</td>
+      <td>Oxc minifier</td>
+      <td>Vite 8 默认</td>
+    </tr>
+    <tr>
+      <td>React JSX</td>
+      <td>Babel</td>
+      <td>Oxc</td>
+      <td>Vite 8 默认</td>
+    </tr>
+    <tr>
+      <td>CSS 处理</td>
+      <td>PostCSS</td>
+      <td>Lightning CSS</td>
+      <td>推进中</td>
+    </tr>
+    <tr>
+      <td>字符串操作</td>
+      <td>MagicString (JS)</td>
+      <td>MagicString (Rust)</td>
+      <td>实验中</td>
+    </tr>
+  </tbody>
+</table>
+
+<p>下一步的目标是 <strong>Raw AST Transfer</strong>——在插件管道中直接传递 Rust 侧的 AST，避免 JS 与 Rust 之间的序列化开销。这意味着 <code>transform</code> Hook 接收到的不再是字符串，而是结构化的语法树，插件可以直接操作 AST 节点。</p>
+
+<h3>Bundled Dev Mode</h3>
+
+<p>Vite 8 引入了实验性的 <strong>Bundled Dev Mode</strong>——在开发模式下预先打包模块，而不是按需逐模块请求。这解决了一个长期痛点：当项目有成千上万个模块时，浏览器的 HTTP 请求开销成为瓶颈。</p>
+
+<p>在 10,000 个 React 组件的基准测试中，Bundled Dev Mode 的表现：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>指标</th>
+      <th>提升幅度</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>开发服务器启动</td>
+      <td>快 15 倍</td>
+    </tr>
+    <tr>
+      <td>整页刷新</td>
+      <td>快 10 倍</td>
+    </tr>
+    <tr>
+      <td>网络请求数</td>
+      <td>减少 10 倍</td>
+    </tr>
+    <tr>
+      <td>冷启动渲染</td>
+      <td>快 3 倍</td>
+    </tr>
+  </tbody>
+</table>
+
+<p>关键的是，HMR 在 Bundled Dev Mode 下<strong>仍然正常工作</strong>——这是它与纯生产构建的本质区别。</p>
+
+<h3>Chunk Import Maps</h3>
+
+<p>Vite 8.1 引入了另一个实验性功能：<strong>Chunk Import Maps</strong>。它解决的问题是"缓存级联失效"——在传统构建中，修改一个文件会导致所有依赖它的 chunk 的 hash 变化，所有缓存全部失效。</p>
+
+<p>Chunk Import Maps 利用浏览器原生的 Import Maps，保持未变更 chunk 的 URL 稳定，只更新实际变更的 chunk 的映射。这意味着部署后，用户只需要重新下载真正改变的 chunk，其余的继续使用浏览器缓存。</p>
+
+<h3>Vite 与 Cloudflare</h3>
+
+<p>2026年6月，Cloudflare 收购了 VoidZero——Vite、Rolldown、Oxc、Vitest 背后的公司（由尤雨溪创办）。收购后所有项目继续保持 MIT 开源许可，创始工程师团队保留对产品方向的控制权。Cloudflare 提供资金和人员支持，不干预技术方向。</p>
+
+<div class="callout-info">
+  <p><strong>这对 Vite 生态意味着什么？</strong>Cloudflare 的边缘计算平台（Workers）是 Environment API 的天然消费者。未来，Vite 的 SSR 和边缘计算支持可能会与 Cloudflare Workers 深度集成——你在本地用 Vite 开发，直接部署到 Cloudflare 的全球边缘网络。</p>
+</div>
+
+<div class="section-divider">· · ·</div>
+
+<h2>课程总回顾</h2>
+
+<p>恭喜你完成了 Vite 深度精通路线图的最后一课！让我们回顾一下这六课的旅程：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>课程</th>
+      <th>主题</th>
+      <th>核心收获</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>L1</td>
+      <td>全景与基础配置</td>
+      <td>Vite 的心智模型：利用浏览器原生 ESM，dev 不打包、build 用 Rolldown</td>
+    </tr>
+    <tr>
+      <td>L2</td>
+      <td>开发服务器与模块系统</td>
+      <td>ESM 按需加载、依赖预构建、Module Graph、HMR 毫秒级原理</td>
+    </tr>
+    <tr>
+      <td>L3</td>
+      <td>生产构建与 Rolldown</td>
+      <td>Rolldown 三阶段管线、Tree-shaking、位集分包、Lightning CSS、内容哈希</td>
+    </tr>
+    <tr>
+      <td>L4</td>
+      <td>插件系统深入</td>
+      <td>Hook 生命周期、resolveId→load→transform、虚拟模块、configureServer</td>
+    </tr>
+    <tr>
+      <td>L5</td>
+      <td>构建优化与性能调优</td>
+      <td>advancedChunks 分包、Tree-shaking 失效诊断、modulepreload、构建分析</td>
+    </tr>
+    <tr>
+      <td>L6</td>
+      <td>高级主题与生态</td>
+      <td>Environment API、ModuleRunner SSR、框架集成、Unplugin 生态、Rust 化方向</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="callout-tip">
+  <p><strong>下一步建议：</strong>路线图学完了，但学习没有终点。推荐你做三件事：（1）选一个真实项目，用 L5 的诊断清单做一次完整的构建优化；（2）写一个自定义 Vite 插件解决项目中的实际问题；（3）关注 <a href="https://vite.dev/blog" target="_blank">Vite 官方博客</a>，跟进 Environment API 和 Bundled Dev Mode 的稳定化进展。</p>
+</div>
+
+<h2>互动测验</h2>
+
+<div class="quiz" id="quiz1">
+  <h3>测验 1：高级主题与生态</h3>
+
+  <div class="quiz-question">
+    <p>Q1. Environment API 解决了旧版 Vite 的什么核心问题？</p>
+    <ul class="quiz-options" data-correct="2">
+      <li data-index="0" data-explanation="Environment API 不直接提升构建速度。构建速度的提升来自 Rolldown 和 Oxc 等 Rust 引擎。">构建速度太慢</li>
+      <li data-index="1" data-explanation="HMR 的精确度由 Module Graph 和 handleHotUpdate Hook 决定，不是 Environment API 解决的问题。">HMR 更新不够精确</li>
+      <li data-index="2" data-explanation="正确！旧版 Vite 只有 client 和 ssr 两个隐式环境，通过 options.ssr 布尔值区分。Environment API 允许定义任意数量的独立执行上下文，每个环境拥有独立的模块图、插件管道和构建配置，支持边缘计算、Web Worker、RSC 等自定义运行时。">无法支持多运行时环境（Client/SSR/Edge/Worker 等）的独立隔离</li>
+      <li data-index="3" data-explanation="插件执行顺序由 enforce 属性控制，与 Environment API 无关。">插件执行顺序不可控</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question">
+    <p>Q2. Vite 8 中，ModuleRunner 替代了哪个旧 API？</p>
+    <ul class="quiz-options" data-correct="1">
+      <li data-index="0" data-explanation="ssrLoadModule 是模块加载 API，transformIndexHtml 是 HTML 转换 API，两者功能完全不同。">server.transformIndexHtml()</li>
+      <li data-index="1" data-explanation="正确！ModuleRunner 替代了 server.ssrLoadModule()。旧 API 只能在 Vite 服务器同一进程中执行模块，新 API 支持独立线程/进程/远程运行时。">server.ssrLoadModule()</li>
+      <li data-index="2" data-explanation="optimizeDeps 是依赖预构建配置，不是模块加载 API。">server.optimizeDeps()</li>
+      <li data-index="3" data-explanation="moduleGraph 是模块图对象，不是模块加载 API。">server.moduleGraph()</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question">
+    <p>Q3. Vite 8 的 React 插件发生了什么重大变化？</p>
+    <ul class="quiz-options" data-correct="0">
+      <li data-index="0" data-explanation="正确！@vitejs/plugin-react v6 完全切换到 Oxc（Rust 编写），移除了 Babel 依赖。Oxc 同时提供 JSX 转换和语义分析能力，语义分析还被 Rolldown 用于更好的 tree-shaking。">完全切换到 Oxc，移除了 Babel 依赖</li>
+      <li data-index="1" data-explanation="Vite 8 的 React 插件不再使用 Babel，而是使用 Oxc。">继续使用 Babel 作为默认转换器</li>
+      <li data-index="2" data-explanation="React 插件不支持 SWC 模式。Vite 8 直接切换到 Oxc，跳过了 SWC。">切换到 SWC 作为默认转换器</li>
+      <li data-index="3" data-explanation="React 插件仍然需要，它负责 JSX 转换、React Refresh（快速刷新）等核心功能。">不再需要 React 插件</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question">
+    <p>Q4. Bundled Dev Mode 解决了什么问题？</p>
+    <ul class="quiz-options" data-correct="3">
+      <li data-index="0" data-explanation="HMR 精度由 Module Graph 决定，Bundled Dev Mode 不改变 HMR 的行为。">HMR 更新不够精确</li>
+      <li data-index="1" data-explanation="Bundled Dev Mode 优化的是开发模式下的模块加载方式，不影响生产构建的产物体积。">生产构建产物体积过大</li>
+      <li data-index="2" data-explanation="插件兼容性不是 Bundled Dev Mode 解决的问题。它改变的是模块请求方式，不是插件系统。">插件之间的兼容性问题</li>
+      <li data-index="3" data-explanation="正确！Bundled Dev Mode 在开发模式下预先打包模块，而非按需逐模块请求。当项目有成千上万个模块时，浏览器的 HTTP 请求开销成为瓶颈。Bundled Dev Mode 将网络请求减少 10 倍，整页刷新快 10 倍，同时保持 HMR 正常工作。">大型项目开发模式下 HTTP 请求过多导致加载慢</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+</div>
+
+<h2>本课小结</h2>
+
+<p>这一课我们纵览了 Vite 的高级特性和生态全貌。核心知识点：</p>
+
+<ul style="margin-bottom: var(--space-lg); padding-left: var(--space-lg);">
+  <li><strong>Environment API</strong>：每个运行时拥有独立的模块图、插件管道和构建配置。<code>this.environment</code> 替代旧的 <code>options.ssr</code></li>
+  <li><strong>ModuleRunner</strong>：替代 <code>ssrLoadModule</code>，支持独立线程/进程/远程运行时执行 SSR 模块</li>
+  <li><strong>框架集成</strong>：Vite 是 Nuxt/Astro/SvelteKit 等元框架的底层平台。plugin-vue 编译 SFC，plugin-react 在 Vite 8 切换到 Oxc</li>
+  <li><strong>Unplugin 生态</strong>：一套插件代码适配 Vite/webpack/Rollup/esbuild/Rspack。auto-import、vue-components、icons 等</li>
+  <li><strong>Rust 化方向</strong>：Rolldown + Oxc + Lightning CSS 已替代 JS 引擎。下一步是 Raw AST Transfer 和 Native MagicString</li>
+  <li><strong>Bundled Dev Mode</strong>：开发模式预打包，10K 组件基准测试中启动快 15 倍、请求减少 10 倍</li>
+  <li><strong>Chunk Import Maps</strong>：利用浏览器 Import Maps 保持未变更 chunk 的 URL 稳定，解决缓存级联失效</li>
+</ul>
+
+<div class="lesson-footer">
+  <p>推荐阅读：<a href="https://vite.dev/guide/api-environment.html" target="_blank">Vite 官方文档 - Environment API</a></p>
+  <p>延伸阅读：<a href="https://vite.dev/blog/announcing-vite8" target="_blank">Vite 8 发布公告</a></p>
+  <p>上一课：<a href="0005-build-optimization.html">L5 - 构建优化与性能调优</a></p>
+  <p>下一课：<a href="0007-vite-aliases.html">L7 - 插件源码剖析：vite-aliases</a></p>
+  <p style="margin-top: var(--space-md); color: #999; font-size: 0.82rem;">有任何疑问？随时向你的 AI 助教提问。</p>
+</div>
+
+<script>
+document.querySelectorAll('.quiz-options').forEach(function(options) {
+  var correctIndex = options.getAttribute('data-correct');
+  var feedback = options.parentElement.querySelector('.quiz-feedback');
+  options.querySelectorAll('li').forEach(function(li) {
+    li.addEventListener('click', function() {
+      options.querySelectorAll('li').forEach(function(item) {
+        item.classList.remove('correct', 'wrong');
+      });
+      var selectedIndex = li.getAttribute('data-index');
+      var explanation = li.getAttribute('data-explanation');
+      if (selectedIndex === correctIndex) {
+        li.classList.add('correct');
+        feedback.className = 'quiz-feedback show correct-fb';
+        feedback.textContent = explanation;
+      } else {
+        li.classList.add('wrong');
+        feedback.className = 'quiz-feedback show wrong-fb';
+        feedback.textContent = explanation;
+        options.querySelector('[data-index="' + correctIndex + '"]').classList.add('correct');
+      }
+    });
+  });
+});
+</script>
+
+</body>
+</html>

@@ -1,0 +1,673 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>L3 - 生产构建与 Rolldown 引擎</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <script>mermaid.initialize({startOnLoad:true, theme:'neutral'});</script>
+</head>
+<body>
+
+<h1>生产构建与 Rolldown 引擎</h1>
+
+<div class="lesson-meta">
+  <span>L3 · 核心课</span>
+  <span>约 25 分钟</span>
+  <span><a href="../ROADMAP.md">返回路线图</a></span>
+</div>
+
+<div class="progress-bar">
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step active"></div>
+  <div class="progress-step"></div>
+  <div class="progress-step"></div>
+  <div class="progress-step"></div>
+</div>
+
+<div class="epigraph">
+  "Development is about feedback loops. Production is about delivery."
+  <cite>— Vite 团队的设计哲学</cite>
+</div>
+
+<p>上一课我们深入了 Vite 的开发服务器：浏览器如何逐个请求 ESM 模块、依赖预构建如何把 CJS 转成 ESM、HMR 如何在毫秒内精确替换模块。这些机制让开发体验飞了起来。</p>
+
+<p>但生产环境是另一回事。你不能让用户在公网上逐个请求几百个模块文件——网络延迟会毁掉一切。生产构建的任务是把整个项目"打包"成少量优化过的文件，同时保证加载速度最快、缓存效率最高。</p>
+
+<p>Vite 8 之前，这个任务由 Rollup（JavaScript 实现）完成。Vite 8 之后，Rolldown（Rust 实现）接管了。这一课，我们拆解整个生产构建流程——从入口解析到最终产物，重点理解 Rolldown 的架构和 Tree-shaking 的工作原理。</p>
+
+<h2>从 Rollup 到 Rolldown</h2>
+
+<p>先回答一个根本问题：Rollup 用得好好的，为什么要用 Rust 重写一个？</p>
+
+<p>Rollup 是一个优秀的打包器，它的插件 API 设计优雅、Tree-shaking 效果出色。但它有一个根本限制：<strong>它是单线程的 JavaScript 程序</strong>。当项目模块数达到几千甚至上万时，这个限制就变成了瓶颈。</p>
+
+<div class="sidenote">
+  Vite 6/7 的架构是"双引擎"：开发时用 esbuild 做依赖预构建和语法转换，生产时用 Rollup 打包。这意味着 esbuild 和 Rollup 的模块解析行为可能有细微差异，偶尔会导致"开发时正常、构建后报错"的诡异 Bug。
+</div>
+
+<p>来看一个真实的性能对比：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>场景</th>
+      <th>Rollup + esbuild</th>
+      <th>Rolldown</th>
+      <th>提升</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>19,000 模块基准测试</td>
+      <td>40.10s</td>
+      <td>1.61s</td>
+      <td>~25x</td>
+    </tr>
+    <tr>
+      <td>中型项目生产构建</td>
+      <td>30-120s</td>
+      <td>6-30s</td>
+      <td>~4x</td>
+    </tr>
+    <tr>
+      <td>依赖预构建</td>
+      <td>5-15s (esbuild)</td>
+      <td>1-5s (Oxc)</td>
+      <td>~3x</td>
+    </tr>
+  </tbody>
+</table>
+
+<p>Rolldown 快的原因不是"Rust 比 JavaScript 快"这么简单。核心在于三个架构层面的优势：</p>
+
+<p><strong>多线程并行处理。</strong>Rust 天然支持多线程。Rolldown 的模块扫描、AST 解析、插件执行都可以并行进行。而 JavaScript 的单线程事件模型意味着 Rollup 只能串行处理每个模块。</p>
+
+<p><strong>零拷贝数据传递。</strong>Rolldown 通过 napi-rs 桥接 Rust 和 Node.js，使用共享内存缓冲区传递数据，避免了传统 FFI（外部函数接口）中的数据序列化开销。</p>
+
+<p><strong>统一引擎消除差异。</strong>Rolldown 同时承担开发时的依赖预构建和生产构建两个角色，底层使用同一个 Oxc 解析器。这意味着"开发时能跑"的代码在生产构建中一定能跑。</p>
+
+<div class="mermaid">
+flowchart LR
+  subgraph old ["Vite 6/7 双引擎"]
+    direction TB
+    E1["esbuild\n预构建 + 转换"]
+    R1["Rollup\n生产打包"]
+    E1 -.->|"行为可能不一致"| R1
+  end
+
+  subgraph new ["Vite 8 统一引擎"]
+    direction TB
+    RD["Rolldown\n预构建 + 生产打包"]
+    OX["Oxc\n统一解析器"]
+    RD --- OX
+  end
+
+  style old fill:#fef2f2,stroke:#b91c1c,color:#2d2a26
+  style new fill:#f0fdf4,stroke:#16a34a,color:#2d2a26
+</div>
+
+<div class="callout-analogy">
+  <p>把打包想象成快递分拣。Rollup 像一个只有一个人的分拣中心：不管有多少传送带，一次只能处理一个包裹。Rolldown 像一个自动化分拣中心：几十个分拣口同时工作，而且传送带之间可以直接传递包裹（零拷贝），不需要搬到中转站再分。</p>
+</div>
+
+<h2>Rolldown 引擎架构</h2>
+
+<p>理解了"为什么要重写"，我们来看 Rolldown 内部是怎么工作的。整个构建过程分为三个阶段，每个阶段的职责非常清晰。</p>
+
+<div class="mermaid">
+flowchart LR
+  A["阶段一\n模块扫描"] --> B["阶段二\n符号链接"]
+  B --> C["阶段三\n代码生成"]
+
+  A1["解析 AST\n提取 import/export"] -.-> A
+  B1["追踪符号来源\n标记使用状态"] -.-> B
+  C1["Tree-shaking\n分包 + 产物输出"] -.-> C
+
+  style A fill:#eef2ff,stroke:#4338ca,color:#2d2a26
+  style B fill:#f5f3ff,stroke:#7c3aed,color:#2d2a26
+  style C fill:#f0fdf4,stroke:#16a34a,color:#2d2a26
+</div>
+
+<h3>阶段一：模块扫描（依赖图构建）</h3>
+
+<p>一切从入口文件开始。Rolldown 把入口文件放入队列，然后用 Oxc 解析器逐个解析每个模块的 AST（抽象语法树），提取出 <code>import</code> 和 <code>export</code> 声明，递归地追踪所有依赖。</p>
+
+<p>这个阶段结束后，Rolldown 手中有一张完整的"地图"：哪些模块存在、它们之间谁引用了谁。同时，CommonJS 模块也会被自动转换为 ES 模块格式——这是 Rolldown 相比 Rollup 的一个改进，Rollup 需要借助 <code>@rollup/plugin-commonjs</code> 插件来完成同样的事。</p>
+
+<div class="sidenote">
+  AST 解析是整个构建中最耗时的步骤之一。Oxc 使用 Arena 分配器实现零拷贝 AST，解析速度是传统 JS 解析器（如 Acorn）的百倍量级。这是 Rolldown 快的基础。
+</div>
+
+<h3>阶段二：符号链接</h3>
+
+<p>有了依赖图，下一步是追踪每个"符号"（变量、函数、类）的来源和去向。这个阶段的核心任务是：</p>
+
+<p><strong>解析重导出链。</strong>当你看到 <code>export { foo } from './bar'</code> 或 <code>export * from './utils'</code> 时，<code>foo</code> 到底来自哪个模块？符号链接会沿着重导出链一路追踪，直到找到符号的原始定义。</p>
+
+<p><strong>标记使用状态。</strong>每个符号被标记为"已使用"或"未使用"。如果一个符号在整个项目中没有被任何地方引用，它就被标记为"死代码"——这就是 Tree-shaking 的基础数据。</p>
+
+<p><strong>跨模块优化。</strong>一些优化（比如常量折叠、内联小函数）需要跨模块进行，符号链接阶段为此收集必要的信息。</p>
+
+<h3>阶段三：代码生成</h3>
+
+<p>最后一个阶段把前两个阶段的结果变成最终的输出文件：</p>
+
+<p><strong>执行 Tree-shaking。</strong>根据阶段二的可达性数据，移除所有未使用的符号。</p>
+
+<p><strong>分包（Code Splitting）。</strong>把模块分配到不同的 chunk 中。动态 <code>import()</code> 会创建新的 chunk，共享模块会被提取到公共 chunk。</p>
+
+<p><strong>产物输出。</strong>对每个 chunk 进行代码压缩、添加内容哈希、生成 sourcemap，最终写入 <code>dist</code> 目录。</p>
+
+<div class="callout-deep">
+  <p>Rolldown 支持两种输出模式：<strong>Normal 模式</strong>把多个模块智能合并成少量 chunk，适合应用部署；<strong>Preserve 模式</strong>为每个模块创建独立的 chunk，保留原始文件名，适合库的发布。在 <code>build.lib</code> 模式下，Rolldown 默认使用 Preserve 模式。</p>
+</div>
+
+<h2>Tree-shaking 深入</h2>
+
+<p>Tree-shaking 是生产构建中最重要的优化之一。它的目标是：移除所有"死代码"——那些被定义了但从未被使用的代码。</p>
+
+<p>理解 Tree-shaking，需要理解三个层次：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>层次</th>
+      <th>粒度</th>
+      <th>说明</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>模块级</strong></td>
+      <td>整个文件</td>
+      <td>如果一个模块没有任何导出被使用，且没有副作用，整个模块可以被移除</td>
+    </tr>
+    <tr>
+      <td><strong>导出级</strong></td>
+      <td>单个 export</td>
+      <td>如果一个模块导出了 10 个函数，但只用了 2 个，其余 8 个可以被移除</td>
+    </tr>
+    <tr>
+      <td><strong>语句级</strong></td>
+      <td>单条语句</td>
+      <td>在一个被部分使用的模块内部，未被引用的语句也可以被移除</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="mermaid">
+flowchart TB
+  subgraph source ["原始代码"]
+    direction TB
+    S1["utils.js\n导出: formatDate\n导出: formatPrice\n导出: validateEmail\n导出: debounce"]
+    S2["cart.js\n导入: formatDate\n导入: formatPrice"]
+    S3["search.js\n导入: debounce"]
+  end
+
+  subgraph shaken ["Tree-shaking 后"]
+    direction TB
+    T1["utils.js\n保留: formatDate\n保留: formatPrice\n保留: debounce"]
+    T2["validateEmail\n被移除 - 无人引用"]
+  end
+
+  source --> shaken
+
+  style source fill:#fef2f2,stroke:#b91c1c,color:#2d2a26
+  style shaken fill:#f0fdf4,stroke:#16a34a,color:#2d2a26
+</div>
+
+<h3>副作用检测：Tree-shaking 的关键</h3>
+
+<p>Tree-shaking 不是简单地"删除没用的代码"。有些代码看起来没有被引用，但删除它会导致程序行为改变——这就是"副作用"（side effect）。</p>
+
+<p>什么是副作用？任何在模块顶层执行的、会影响外部状态的代码。比如：</p>
+
+<pre><code><span class="cmt">// polyfills.js — 这个文件没有 export，但有副作用</span>
+<span class="fn">Array.prototype.flat</span> = <span class="kw">function</span>() { <span class="cmt">/* ... */</span> }
+
+<span class="cmt">// analytics.js — 顶层调用了函数，也是副作用</span>
+<span class="fn">initAnalytics</span>()
+
+<span class="cmt">// styles.js — 往 DOM 注入了样式</span>
+document.head.<span class="fn">appendChild</span>(<span class="fn">createStyleElement</span>())</code></pre>
+
+<p>Rolldown 的 <code>side_effect_detector</code> 会在 AST 层面分析每条语句，判断它是否有副作用。判断规则包括：纯函数调用（如 <code>Math.max()</code>）没有副作用，修改全局对象有副作用，<code>console.log</code> 被视为有副作用（因为它影响外部 I/O）。</p>
+
+<div class="callout-pitfall">
+  <p>这是 Tree-shaking 最常见的失效原因：你的库在模块顶层写了 <code>console.log('debug info')</code> 或者 <code>globalThis.__VERSION__ = '1.0'</code>。Rolldown 会认为这些语句有副作用，不敢删除它们，导致最终产物里包含大量"看似没用但不能删"的代码。解决方案：把初始化逻辑放进函数里，而不是在模块顶层执行。</p>
+</div>
+
+<h3>package.json 的 sideEffects 字段</h3>
+
+<p>对于库作者来说，<code>package.json</code> 中的 <code>sideEffects</code> 字段是帮助打包器进行 Tree-shaking 的重要信号：</p>
+
+<pre><code><span class="cmt">// package.json</span>
+{
+  <span class="prop">"name"</span>: <span class="str">"my-ui-lib"</span>,
+  <span class="prop">"sideEffects"</span>: <span class="kw">false</span>,    <span class="cmt">// 声明整个包没有副作用</span>
+  <span class="prop">"exports"</span>: {
+    <span class="prop">"./button"</span>: <span class="str">"./src/Button.js"</span>,
+    <span class="prop">"./input"</span>: <span class="str">"./src/Input.js"</span>
+  }
+}</code></pre>
+
+<p>当 <code>sideEffects: false</code> 时，Rolldown 可以安全地跳过整个包中未被引用的模块。如果某些文件确实有副作用（比如 CSS 注入），可以用数组形式列出：</p>
+
+<pre><code>{
+  <span class="prop">"sideEffects"</span>: [
+    <span class="str">"./src/global.css"</span>,
+    <span class="str">"./src/polyfills.js"</span>
+  ]
+}</code></pre>
+
+<div class="callout-tip">
+  <p>作为组件库开发者，你一定会用到 <code>sideEffects</code> 字段。Ant Design 的按需加载就依赖这个机制：当你只 <code>import { Button } from 'antd'</code> 时，Tree-shaking 会移除所有你没用的组件。前提是 antd 正确声明了 <code>sideEffects</code>。</p>
+</div>
+
+<h3>Pure 注解</h3>
+
+<p>有时候你知道某个函数调用没有副作用，但打包器无法确定。这时可以用 <code>/* @__PURE__ */</code> 注解告诉 Rolldown：</p>
+
+<pre><code><span class="cmt">// Rolldown 看到 @__PURE__ 就知道：这个调用可以安全移除</span>
+<span class="kw">const</span> element = <span class="cmt">/* @__PURE__ */</span> <span class="fn">createElement</span>(<span class="str">'div'</span>)
+
+<span class="cmt">// React 的 JSX 转换会自动添加这个注解</span>
+<span class="cmt">// 所以 JSX 组件在 Tree-shaking 中表现很好</span></code></pre>
+
+<h2>代码分包策略</h2>
+
+<p>生产构建不只是"把所有代码打成一个文件"。好的分包策略能让用户只加载当前页面需要的代码，其余的按需加载。</p>
+
+<h3>Rolldown 的 Bitset 分包算法</h3>
+
+<p>Rolldown 使用了一种基于位集合（bitset）的分包算法，这是它和 Rollup 的一个重要架构差异。</p>
+
+<div class="sidenote">
+  Bitset 就是一个二进制数组，每一位代表一个模块。比如 <code>10110</code> 表示第 1、2、4 号模块被包含。位运算（AND、OR）在 CPU 层面是单指令操作，速度极快。
+</div>
+
+<p>传统 Rollup 的分包算法基于图遍历：从每个入口点出发，沿着依赖关系走一遍，找出共享模块。当模块数量很大时，图遍历的时间复杂度会急剧上升。</p>
+
+<p>Rolldown 的做法不同：每个 chunk 持有一个 <code>Vec&lt;u64&gt;</code>（64 位整数数组），每一位代表一个模块。检查某个模块是否属于某个 chunk 是 O(1) 操作，两个 chunk 求交集是 O(N/64) 操作——利用的是 CPU 原生的位运算指令。</p>
+
+<div class="mermaid">
+flowchart TB
+  subgraph entries ["入口点"]
+    E1["index.html\n主入口"]
+    E2["import('./cart')\n动态导入"]
+    E3["import('./search')\n动态导入"]
+  end
+
+  subgraph chunks ["分包结果"]
+    C1["vendor.js\nreact + react-dom"]
+    C2["index.js\n主入口代码"]
+    C3["cart.js\n购物车模块"]
+    C4["search.js\n搜索模块"]
+    C5["shared.js\ncart 和 search 的共享依赖"]
+  end
+
+  E1 --> C2
+  E2 --> C3
+  E3 --> C4
+  C2 --> C1
+  C3 --> C1
+  C3 --> C5
+  C4 --> C5
+
+  style entries fill:#fefce8,stroke:#a16207,color:#2d2a26
+  style chunks fill:#eef2ff,stroke:#4338ca,color:#2d2a26
+</div>
+
+<h3>配置分包：manualChunks</h3>
+
+<p>在 <code>vite.config.ts</code> 中，你可以通过 <code>build.rollupOptions.output.manualChunks</code> 手动控制分包策略：</p>
+
+<pre><code><span class="cmt">// vite.config.ts</span>
+<span class="kw">export default</span> <span class="fn">defineConfig</span>({
+  <span class="prop">build</span>: {
+    <span class="prop">rollupOptions</span>: {
+      <span class="prop">output</span>: {
+        <span class="cmt">// 策略一：按依赖分组</span>
+        <span class="prop">manualChunks</span>: {
+          <span class="str">'vendor-react'</span>: [<span class="str">'react'</span>, <span class="str">'react-dom'</span>, <span class="str">'react-router-dom'</span>],
+          <span class="str">'vendor-ui'</span>: [<span class="str">'antd'</span>, <span class="str">'@ant-design/icons'</span>],
+          <span class="str">'vendor-utils'</span>: [<span class="str">'lodash-es'</span>, <span class="str">'dayjs'</span>, <span class="str">'axios'</span>],
+        },
+
+        <span class="cmt">// 策略二：函数式（更灵活）</span>
+        <span class="prop">manualChunks</span>(<span class="prop">id</span>, <span class="prop">meta</span>) {
+          <span class="kw">if</span> (id.<span class="fn">includes</span>(<span class="str">'node_modules'</span>)) {
+            <span class="kw">return</span> <span class="str">'vendor'</span>    <span class="cmt">// 所有第三方库打成一个 chunk</span>
+          }
+          <span class="kw">if</span> (id.<span class="fn">includes</span>(<span class="str">'/src/components/'</span>)) {
+            <span class="kw">return</span> <span class="str">'components'</span> <span class="cmt">// 组件单独一个 chunk</span>
+          }
+        }
+      }
+    }
+  }
+})</code></pre>
+
+<h3>动态 import 自动分包</h3>
+
+<p>除了手动配置，<code>import()</code> 语法会自动创建新的 chunk。这是最常用的按需加载方式：</p>
+
+<pre><code><span class="cmt">// 路由级别的代码分割 — 电商项目常见模式</span>
+<span class="kw">const</span> routes = [
+  {
+    <span class="prop">path</span>: <span class="str">'/'</span>,
+    <span class="prop">component</span>: () => <span class="kw">import</span>(<span class="str">'./pages/Home.jsx'</span>),      <span class="cmt">// 首页 chunk</span>
+  },
+  {
+    <span class="prop">path</span>: <span class="str">'/cart'</span>,
+    <span class="prop">component</span>: () => <span class="kw">import</span>(<span class="str">'./pages/Cart.jsx'</span>),      <span class="cmt">// 购物车 chunk</span>
+  },
+  {
+    <span class="prop">path</span>: <span class="str">'/admin'</span>,
+    <span class="prop">component</span>: () => <span class="kw">import</span>(<span class="str">'./pages/Admin.jsx'</span>),     <span class="cmt">// 管理后台 chunk</span>
+  },
+]</code></pre>
+
+<div class="callout-analogy">
+  <p>分包就像电商仓库的分区管理：热销商品放在前场（首屏 chunk），普通商品在后场（按需加载 chunk），季节性商品放在远程仓库（异步 import）。用户进来时只需要加载前场的东西，需要时再去后场取。</p>
+</div>
+
+<div class="callout-warn">
+  <p>不要过度分包。每个 chunk 都是一次 HTTP 请求，如果 chunk 太小（比如小于 10KB），网络请求的开销可能比省下的加载时间还多。经验法则：首屏关键代码 + 按路由分包 + 大型第三方库独立 chunk，通常就够了。</p>
+</div>
+
+<h2>CSS 处理管线：Lightning CSS</h2>
+
+<p>Vite 8 的另一个重大变化是用 Lightning CSS 替代了 PostCSS 作为默认的 CSS 处理器。Lightning CSS 同样是用 Rust 编写的高性能工具。</p>
+
+<div class="mermaid">
+flowchart LR
+  subgraph before ["Vite 6/7 CSS 管线"]
+    direction LR
+    SC1["Sass/Less\n编译"] --> PC1["PostCSS\nAutoprefixer\ncssnano 压缩"]
+    PC1 --> OUT1["输出 CSS"]
+  end
+
+  subgraph after ["Vite 8 CSS 管线"]
+    direction LR
+    SC2["Sass/Less\n编译"] --> LC["Lightning CSS\n嵌套 + 前缀 + 压缩"]
+    LC --> OUT2["输出 CSS"]
+  end
+
+  style before fill:#fef2f2,stroke:#b91c1c,color:#2d2a26
+  style after fill:#f0fdf4,stroke:#16a34a,color:#2d2a26
+</div>
+
+<p>Lightning CSS 集成了多个能力于一体：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>能力</th>
+      <th>PostCSS 方案</th>
+      <th>Lightning CSS</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>CSS 解析</td>
+      <td>postcss（JS）</td>
+      <td>内置 Rust 解析器</td>
+    </tr>
+    <tr>
+      <td>厂商前缀</td>
+      <td>autoprefixer 插件</td>
+      <td>内置，按 targets 配置</td>
+    </tr>
+    <tr>
+      <td>CSS 嵌套</td>
+      <td>postcss-nesting 插件</td>
+      <td>内置支持</td>
+    </tr>
+    <tr>
+      <td>压缩</td>
+      <td>cssnano 插件</td>
+      <td>内置 minify 选项</td>
+    </tr>
+    <tr>
+      <td>现代语法降级</td>
+      <td>多个插件组合</td>
+      <td>内置（颜色函数、自定义属性等）</td>
+    </tr>
+    <tr>
+      <td>CSS Modules</td>
+      <td>postcss-modules 插件</td>
+      <td>内置支持</td>
+    </tr>
+  </tbody>
+</table>
+
+<p>性能差异是数量级的：处理 Bootstrap 4 的 CSS，Lightning CSS 需要 4.16ms，而 PostCSS + autoprefixer + cssnano 需要 544.81ms——快了超过 100 倍。</p>
+
+<p>在 <code>vite.config.ts</code> 中配置 Lightning CSS：</p>
+
+<pre><code><span class="cmt">// vite.config.ts</span>
+<span class="kw">export default</span> <span class="fn">defineConfig</span>({
+  <span class="prop">css</span>: {
+    <span class="prop">transformer</span>: <span class="str">'lightningcss'</span>,   <span class="cmt">// 切换到 Lightning CSS</span>
+    <span class="prop">lightningcss</span>: {
+      <span class="prop">targets</span>: CSS.<span class="fn">browserTargets</span>([
+        <span class="str">'last 2 versions'</span>,
+        <span class="str">'not dead'</span>,
+      ]),
+      <span class="prop">minify</span>: <span class="kw">true</span>,
+    }
+  },
+  <span class="prop">build</span>: {
+    <span class="prop">cssMinify</span>: <span class="str">'lightningcss'</span>,     <span class="cmt">// 生产构建也用 Lightning CSS 压缩</span>
+  }
+})</code></pre>
+
+<div class="callout-pitfall">
+  <p>切换到 Lightning CSS 后，你之前配置的 PostCSS 插件（如 <code>autoprefixer</code>、<code>postcss-preset-env</code>）就不再需要了——Lightning CSS 已经内置了这些功能。如果构建后样式出了问题，先检查是不是 PostCSS 配置和 Lightning CSS 冲突了。</p>
+</div>
+
+<h2>资源哈希与长期缓存</h2>
+
+<p>生产构建的最后一个关键环节是"内容哈希"。它决定了浏览器缓存的效率。</p>
+
+<p>核心思路很简单：在文件名中嵌入文件内容的哈希值。文件内容变了，哈希就变，文件名就变，浏览器就必须重新下载。文件内容没变，哈希不变，文件名不变，浏览器就可以一直用缓存。</p>
+
+<pre><code><span class="cmt">// 构建产物示例</span>
+dist/
+  assets/
+    index-<span class="fn">a1b2c3d4</span>.js       <span class="cmt">// 入口 JS</span>
+    vendor-react-<span class="fn">e5f6g7h8</span>.js  <span class="cmt">// React 库</span>
+    vendor-ui-<span class="fn">i9j0k1l2</span>.js     <span class="cmt">// UI 库</span>
+    cart-<span class="fn">m3n4o5p6</span>.js          <span class="cmt">// 购物车（动态 import）</span>
+    style-<span class="fn">q7r8s9t0</span>.css        <span class="cmt">// 样式文件</span>
+    logo-<span class="fn">u1v2w3x4</span>.png         <span class="cmt">// 图片资源</span></code></pre>
+
+<div class="mermaid">
+flowchart TB
+  subgraph strategy ["缓存策略"]
+    direction TB
+    H1["HTML 文件\nCache-Control: no-cache\n每次都检查更新"]
+    H2["带哈希的资源\nCache-Control: max-age=31536000, immutable\n一年不过期，永不过时"]
+  end
+
+  subgraph update ["当代码变更时"]
+    direction TB
+    U1["修改了 Cart.jsx"]
+    U2["cart chunk 哈希变化\nm3n4o5p6 → y5z6a7b8"]
+    U3["vendor-react 哈希不变\ne5f6g7h8 保持缓存"]
+    U4["HTML 更新引用新文件名"]
+    U1 --> U2
+    U2 --> U3
+    U2 --> U4
+  end
+
+  style strategy fill:#f0fdf4,stroke:#16a34a,color:#2d2a26
+  style update fill:#eef2ff,stroke:#4338ca,color:#2d2a26
+</div>
+
+<p>这个策略的精妙之处在于：<strong>只有真正变化的 chunk 才会更新文件名</strong>。如果你只修改了购物车页面的代码，<code>vendor-react</code> 和 <code>vendor-ui</code> 的哈希不会变，用户的浏览器会继续使用缓存。</p>
+
+<div class="sidenote">
+  Vite 默认的哈希是 base64 编码的前 8 位字符（如 <code>a1b2c3d4</code>）。你可以通过 <code>build.rollupOptions.output.hashCharacters</code> 修改编码方式（<code>'base64'</code>、<code>'hex'</code>、<code>'base36'</code>）。
+</div>
+
+<p>配置资源命名模板：</p>
+
+<pre><code><span class="cmt">// vite.config.ts</span>
+<span class="kw">export default</span> <span class="fn">defineConfig</span>({
+  <span class="prop">build</span>: {
+    <span class="prop">rollupOptions</span>: {
+      <span class="prop">output</span>: {
+        <span class="cmt">// [name] = chunk 名称，[hash] = 内容哈希</span>
+        <span class="prop">entryFileNames</span>: <span class="str">'assets/[name]-[hash].js'</span>,
+        <span class="prop">chunkFileNames</span>: <span class="str">'assets/[name]-[hash].js'</span>,
+        <span class="prop">assetFileNames</span>: <span class="str">'assets/[name]-[hash].[ext]'</span>,
+      }
+    }
+  }
+})</code></pre>
+
+<div class="callout-deep">
+  <p>Tree-shaking、代码分包和内容哈希三者是协同工作的。Tree-shaking 让每个 chunk 尽可能小；分包让代码按需加载；哈希让缓存尽可能高效。三者共同决定了最终产物的加载性能。这也是为什么 L5（构建优化）会大量用到这一课的知识。</p>
+</div>
+
+<h2>构建配置速览</h2>
+
+<p>把这一课涉及的核心配置汇总一下，帮你建立"配置项 → 内部行为"的对应关系：</p>
+
+<pre><code><span class="cmt">// vite.config.ts — 生产构建相关配置</span>
+<span class="kw">export default</span> <span class="fn">defineConfig</span>({
+  <span class="prop">build</span>: {
+    <span class="prop">outDir</span>: <span class="str">'dist'</span>,                <span class="cmt">// 输出目录</span>
+    <span class="prop">sourcemap</span>: <span class="kw">false</span>,              <span class="cmt">// 生产环境通常关闭</span>
+    <span class="prop">minify</span>: <span class="str">'oxc'</span>,                 <span class="cmt">// Vite 8 默认 oxc，可改 'esbuild' 或 'terser'</span>
+    <span class="prop">cssMinify</span>: <span class="str">'lightningcss'</span>,      <span class="cmt">// CSS 压缩引擎</span>
+    <span class="prop">target</span>: <span class="str">'modules'</span>,             <span class="cmt">// 目标浏览器（支持原生 ESM）</span>
+    <span class="prop">cssCodeSplit</span>: <span class="kw">true</span>,            <span class="cmt">// CSS 按 chunk 拆分</span>
+    <span class="prop">rollupOptions</span>: {
+      <span class="prop">output</span>: {
+        <span class="prop">manualChunks</span>: { <span class="cmt">/* ... */</span> }, <span class="cmt">// 手动分包</span>
+        <span class="prop">hashCharacters</span>: <span class="str">'base64'</span>,    <span class="cmt">// 哈希编码</span>
+      },
+      <span class="prop">treeshake</span>: {
+        <span class="prop">moduleSideEffects</span>: <span class="kw">false</span>,   <span class="cmt">// 全局忽略模块副作用</span>
+      }
+    }
+  },
+
+  <span class="prop">css</span>: {
+    <span class="prop">transformer</span>: <span class="str">'lightningcss'</span>,   <span class="cmt">// 使用 Lightning CSS</span>
+    <span class="prop">lightningcss</span>: {
+      <span class="prop">targets</span>: CSS.<span class="fn">browserTargets</span>([<span class="str">'defaults'</span>]),
+    }
+  }
+})</code></pre>
+
+<div class="section-divider">· · ·</div>
+
+<h2>互动测验</h2>
+
+<div class="quiz" id="quiz1">
+  <h3>测验 1：生产构建核心概念</h3>
+
+  <div class="quiz-question">
+    <p>Q1. Rolldown 的 Tree-shaking 能移除"未使用的代码"，它判断"可以使用"的依据是什么？</p>
+    <ul class="quiz-options" data-correct="2">
+      <li data-index="0" data-explanation="代码是否被执行和代码是否被引用是两回事。Tree-shaking 基于静态分析（import/export），不关心运行时行为。">只有被运行时执行的代码才保留</li>
+      <li data-index="1" data-explanation="文件是否被 import 只是模块级的判断。Tree-shaking 的粒度更细——到符号级别。">只有被 import 的文件才保留</li>
+      <li data-index="2" data-explanation="正确！Rolldown 在符号链接阶段追踪每个 export 的使用情况。如果一个符号在整个依赖图中没有被任何地方引用，且它所在的语句没有副作用，就会被移除。">从入口出发，所有被引用且无副作用的符号保留，其余移除</li>
+      <li data-index="3" data-explanation="Tree-shaking 不关心代码体积，它只关心可达性和副作用。">只有体积超过阈值的代码才被优化</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question">
+    <p>Q2. 你在一个库的模块顶层写了 <code>console.log('Library loaded')</code>，这会导致什么问题？</p>
+    <ul class="quiz-options" data-correct="1">
+      <li data-index="0" data-explanation="console.log 不会导致构建失败，只是会影响 Tree-shaking 效果。">构建失败，因为 Rolldown 不允许顶层语句</li>
+      <li data-index="1" data-explanation="正确！console.log 被视为有副作用的操作。Rolldown 的副作用检测器会认为这条语句"可能影响外部状态"，因此不敢移除它所在的模块——即使这个模块没有任何导出被使用。">Tree-shaking 失效：Rolldown 认为该模块有副作用，无法安全移除</li>
+      <li data-index="2" data-explanation="console.log 在构建时会被执行，但这不是主要问题。主要问题是它阻碍了 Tree-shaking。">运行时性能下降，因为 console.log 会在每次构建时执行</li>
+      <li data-index="3" data-explanation="console.log 不影响代码分包策略，它影响的是 Tree-shaking。">代码分包策略出错，所有模块被打入同一个 chunk</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question">
+    <p>Q3. Vite 生产构建中，内容哈希（content hash）的主要作用是什么？</p>
+    <ul class="quiz-options" data-correct="2">
+      <li data-index="0" data-explanation="内容哈希不用于代码压缩。代码压缩由 minify 选项控制。">压缩代码体积</li>
+      <li data-index="1" data-explanation="哈希不防止代码被篡改。如果需要完整性校验，应该使用 SRI（Subresource Integrity）。">防止代码被篡改</li>
+      <li data-index="2" data-explanation="正确！内容哈希让文件名反映文件内容。内容不变 → 哈希不变 → 文件名不变 → 浏览器继续使用缓存。内容变了 → 哈希变了 → 文件名变了 → 浏览器下载新版本。这就是"长期缓存"策略的基础。">实现长期缓存：内容不变则文件名不变，浏览器可以安全地缓存</li>
+      <li data-index="3" data-explanation="Tree-shaking 和代码分包决定了哪些代码进入哪个 chunk，哈希只是给 chunk 命名。">帮助 Tree-shaking 识别未使用的代码</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question">
+    <p>Q4. Lightning CSS 在 Vite 8 中替代了什么？</p>
+    <ul class="quiz-options" data-correct="3">
+      <li data-index="0" data-explanation="Sass/Less 编译器仍然是独立的工具（如 sass），Lightning CSS 不替代它们。">Sass/Less 编译器</li>
+      <li data-index="1" data-explanation="CSS Modules 只是 Lightning CSS 的功能之一，它替代的是整个 PostCSS 管线。">CSS Modules 方案</li>
+      <li data-index="2" data-explanation="Autoprefixer 只是 Lightning CSS 内置功能之一，它替代的范围更广。">Autoprefixer</li>
+      <li data-index="3" data-explanation="正确！Lightning CSS 集成了 PostCSS 解析、Autoprefixer 前缀、cssnano 压缩、CSS Modules 等多个工具的功能，用一个 Rust 实现的高性能工具替代了整个 PostCSS 管线。">整个 PostCSS 管线（解析 + 前缀 + 压缩 + CSS Modules）</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+</div>
+
+<h2>本课小结</h2>
+
+<p>这一课我们拆解了 Vite 8 生产构建的完整流程：</p>
+
+<ul style="margin-bottom: var(--space-lg); padding-left: var(--space-lg);">
+  <li><strong>Rolldown 三阶段</strong>：模块扫描（构建依赖图）→ 符号链接（追踪使用状态）→ 代码生成（Tree-shaking + 分包 + 输出）</li>
+  <li><strong>Tree-shaking</strong>：基于静态分析的符号级死代码消除，副作用检测是关键——<code>sideEffects: false</code> 和 <code>/* @__PURE__ */</code> 是你的好帮手</li>
+  <li><strong>Bitset 分包</strong>：Rolldown 用位集合实现 O(1) 的模块归属查询，比 Rollup 的图遍历算法快得多</li>
+  <li><strong>Lightning CSS</strong>：一个 Rust 工具替代了 PostCSS + Autoprefixer + cssnano 的整个管线，速度快 100 倍</li>
+  <li><strong>内容哈希</strong>：文件名包含内容哈希，配合 <code>immutable</code> 缓存策略，实现高效的长期缓存</li>
+</ul>
+
+<div class="callout-tip">
+  <p>这一课的核心 takeaway：Tree-shaking 不是魔法，它依赖"纯 ES Module + 无副作用 + 正确的 sideEffects 声明"。作为组件库开发者，你的库能不能被高效 Tree-shake，取决于你怎么写代码和怎么配置 package.json。</p>
+</div>
+
+<div class="lesson-footer">
+  <p>推荐阅读：<a href="https://vite.dev/guide/build.html" target="_blank">Vite 官方文档 - 生产构建</a></p>
+  <p>延伸阅读：<a href="https://rolldown.rs/" target="_blank">Rolldown 官方文档</a></p>
+  <p>延伸阅读：<a href="https://lightningcss.dev/" target="_blank">Lightning CSS 官方文档</a></p>
+  <p>下一课：<a href="0004-plugin-system.html">L4 - 插件系统深入</a>（即将推出）</p>
+  <p style="margin-top: var(--space-md); color: #999; font-size: 0.82rem;">有任何疑问？随时向你的 AI 助教提问，把不清楚的概念指出来，我们会一起搞清楚。</p>
+</div>
+
+<script>
+document.querySelectorAll('.quiz-options').forEach(function(options) {
+  var correctIndex = options.getAttribute('data-correct');
+  var feedback = options.parentElement.querySelector('.quiz-feedback');
+  options.querySelectorAll('li').forEach(function(li) {
+    li.addEventListener('click', function() {
+      options.querySelectorAll('li').forEach(function(item) {
+        item.classList.remove('correct', 'wrong');
+      });
+      var selectedIndex = li.getAttribute('data-index');
+      var explanation = li.getAttribute('data-explanation');
+      if (selectedIndex === correctIndex) {
+        li.classList.add('correct');
+        feedback.className = 'quiz-feedback show correct-fb';
+        feedback.textContent = explanation;
+      } else {
+        li.classList.add('wrong');
+        feedback.className = 'quiz-feedback show wrong-fb';
+        feedback.textContent = explanation;
+        options.querySelector('[data-index="' + correctIndex + '"]').classList.add('correct');
+      }
+    });
+  });
+});
+</script>
+
+</body>
+</html>

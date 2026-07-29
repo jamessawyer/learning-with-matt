@@ -1,0 +1,467 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>L1 - Vite 全景图与核心架构</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <script>mermaid.initialize({startOnLoad:true, theme:'neutral'});</script>
+</head>
+<body>
+
+<h1>Vite 全景图与核心架构</h1>
+
+<div class="lesson-meta">
+  <span>L1 · 全景与基础</span>
+  <span>约 20 分钟</span>
+  <span><a href="../ROADMAP.md">返回路线图</a></span>
+</div>
+
+<div class="progress-bar">
+  <div class="progress-step active"></div>
+  <div class="progress-step"></div>
+  <div class="progress-step"></div>
+  <div class="progress-step"></div>
+  <div class="progress-step"></div>
+  <div class="progress-step"></div>
+</div>
+
+<div class="epigraph">
+  "The best build tool is the one that gets out of your way."
+  <cite>— 某位厌倦了 webpack 配置的前端工程师</cite>
+</div>
+
+<p>作为一名资深前端，你已经用过 webpack，知道它把代码"打包"成浏览器能跑的产物。但你可能很少停下来想：这个"打包"过程到底做了什么？为什么项目一大，构建就要等半天？为什么改一行代码，页面要等好几秒才刷新？</p>
+
+<p>这一课，我们从根本上理解 Vite 为什么存在、它做了什么不同的选择，以及它的核心架构长什么样。建立好这个心智模型，后面的每一课都会事半功倍。</p>
+
+<h2>构建工具的演进</h2>
+
+<p>在理解 Vite 之前，我们先快速回顾一下前端构建工具的三个时代。这不是考古，而是帮你理解每个时代解决了什么问题、又留下了什么问题。</p>
+
+<div class="mermaid">
+flowchart LR
+  A["2010前\n脚本标签时代"] --> B["2012-2019\nwebpack 时代"]
+  B --> C["2020-2024\nVite 6/7 时代"]
+  C --> D["2025+\nVite 8 Rust 时代"]
+
+  style A fill:#f8f6f0,stroke:#d8d4cc,color:#2d2a26
+  style B fill:#eef2ff,stroke:#4338ca,color:#3730a3
+  style C fill:#eef2ff,stroke:#4338ca,color:#3730a3
+  style D fill:#4338ca,stroke:#3730a3,color:#fff
+</div>
+
+<p><strong>脚本标签时代</strong>：多个 <code>&lt;script&gt;</code> 标签按顺序加载，没有模块化概念。项目一大，依赖管理就变成噩梦。</p>
+
+<p><strong>webpack 时代</strong>：把整个项目当作一个"依赖图"，从入口开始递归解析所有模块，最终打包成一个或几个大文件。核心思路是"<em>先打包，再运行</em>"——开发时也要完整构建。</p>
+
+<p><strong>Vite 6/7 时代</strong>：开发时利用浏览器原生 ESM，按需编译；生产时用 Rollup 打包。双引擎策略让开发体验飞起，但生产构建仍然受限于 JavaScript 实现的 Rollup。</p>
+
+<p><strong>Vite 8 Rust 时代</strong>：用 Rolldown（Rust 实现）统一开发和生产构建，配合 Oxc 做语法转换，彻底进入 Rust 驱动的毫秒级工具链时代。</p>
+
+<div class="callout-analogy">
+  <p>把构建想象成做菜。webpack 的做法是：不管你要做几道菜，先把所有食材洗好切好备齐（全量打包），然后再开始炒。Vite 开发模式的做法是：你点什么菜，我现洗现切现炒（按需编译）。Vite 8 更进一步——换了一口更快的锅（Rust 引擎），切菜也换成了机器（Oxc 解析器）。</p>
+</div>
+
+<h2>Vite 的核心洞察</h2>
+
+<p>Vite 的名字来自法语的"快"。它快的秘密不在于某个单一优化，而在于一个根本性的架构选择：<strong>区分开发和生产两个场景</strong>。</p>
+
+<div class="sidenote">
+  webpack 也有 dev server，但它的 dev server 本质上还是在内存中运行完整的 webpack 构建。Vite 则完全绕过了"构建"这一步——至少在开发时是这样。
+</div>
+
+<p>在 Vite 之前，所有打包工具都遵循同一个模式：把源码打包成 bundle，然后提供 bundle 给浏览器。这在项目小的时候没问题，但当项目有几千个模块时，每次启动都要花几十秒甚至几分钟来打包。</p>
+
+<p>Vite 问了一个关键问题：<strong>开发时真的需要打包吗？</strong></p>
+
+<p>答案是：不需要。现代浏览器已经支持原生 ES Module（<code>import/export</code>）。浏览器自己就能通过 HTTP 请求逐个加载模块。Vite 利用这一点，在开发时只做两件事：</p>
+
+<p>第一，<strong>依赖预构建</strong>（Dependency Pre-bundling）。<code>node_modules</code> 里的第三方库通常不是 ESM 格式（可能是 CommonJS 或 UMD），而且一个库可能包含几十个小文件。Vite 用 esbuild（Vite 8 之前）或 Oxc（Vite 8+）把这些依赖预构建成少量 ESM 文件，减少浏览器的 HTTP 请求数。</p>
+
+<p>第二，<strong>按需编译</strong>（On-demand Transformation）。你的源码（<code>.vue</code>、<code>.tsx</code>、<code>.scss</code> 等）不预先打包，而是当浏览器请求某个模块时，Vite 的 dev server 才去读取、转换、返回这个文件。改了一个文件？只有这个文件需要重新转换。</p>
+
+<div class="mermaid">
+flowchart TB
+  subgraph dev ["开发模式"]
+    direction TB
+    D1["浏览器请求 index.html"] --> D2["Vite Dev Server 返回 HTML"]
+    D2 --> D3["浏览器解析 ESM import"]
+    D3 --> D4["逐个请求模块文件"]
+    D4 --> D5["Dev Server 按需转换并返回"]
+    D5 --> D3
+  end
+
+  subgraph build ["生产模式"]
+    direction TB
+    B1["入口文件"] --> B2["Rolldown 构建完整依赖图"]
+    B2 --> B3["Tree-shaking 去除死代码"]
+    B3 --> B4["分包 + 压缩 + 哈希"]
+    B4 --> B5["输出 dist 目录"]
+  end
+
+  style dev fill:#f5f3ff,stroke:#7c3aed,color:#2d2a26
+  style build fill:#eef2ff,stroke:#4338ca,color:#2d2a26
+</div>
+
+<div class="callout-deep">
+  <p>为什么生产时不能也用按需加载？因为浏览器在公网上逐个请求几百个模块文件，网络延迟会远大于本地 <code>localhost</code> 的请求。生产环境需要把模块合并成少量大文件，减少 HTTP 请求数——这就是为什么生产时仍然需要打包。</p>
+</div>
+
+<h2>Vite 8 架构全景</h2>
+
+<p>Vite 8 是一次彻底的底层重写。理解这次架构变革，对后续所有课程都很重要。</p>
+
+<div class="mermaid">
+flowchart TB
+  subgraph before ["Vite 6/7 双引擎架构"]
+    direction LR
+    E1["esbuild\n依赖预构建 + TS/JSX 转换"]
+    R1["Rollup\n生产构建打包"]
+    P1["Rollup 插件生态"]
+    E1 --> P1
+    R1 --> P1
+  end
+
+  subgraph after ["Vite 8 Rust 统一架构"]
+    direction LR
+    RD["Rolldown\n统一构建引擎"]
+    OX["Oxc\n语法转换 + 解析"]
+    LC["Lightning CSS\nCSS 处理"]
+    PL["兼容 Rollup 插件 API"]
+    RD --- OX
+    RD --- LC
+    RD --- PL
+  end
+
+  style before fill:#fef2f2,stroke:#b91c1c,color:#2d2a26
+  style after fill:#f0fdf4,stroke:#16a34a,color:#2d2a26
+</div>
+
+<p>核心变化是三件事：</p>
+
+<p><strong>Rolldown 替代了 esbuild + Rollup。</strong>Rolldown 是用 Rust 编写的打包器，由 Vite 团队主导开发。它同时承担依赖预构建和生产构建两个角色，消除了双引擎之间的行为差异。更重要的是，Rust 的并行处理能力让构建速度提升了数倍到数十倍。</p>
+
+<p><strong>Oxc 替代了 esbuild 的转换功能。</strong>Oxc（The JavaScript Oxidation Compiler）是一个用 Rust 编写的高性能 JavaScript/TypeScript 解析器和转换器。它使用 Arena 分配器实现零拷贝 AST，解析速度是传统 JS 解析器的百倍量级。</p>
+
+<p><strong>Lightning CSS 负责 CSS 处理。</strong>这是另一个 Rust 实现的高性能 CSS 解析器、转换器和压缩器，替代了之前的 PostCSS 管线。</p>
+
+<div class="callout-pitfall">
+  <p>很多文章说"Vite 8 用 Rolldown 替代了 Rollup"——这只说对了一半。准确地说，Rolldown 替代的是 <em>esbuild + Rollup 的组合</em>。esbuild 在 Vite 6/7 中同时负责依赖预构建和 TS/JSX 转换，Vite 8 中这两个职责分别由 Rolldown 和 Oxc 承担。</p>
+</div>
+
+<h2>核心组件一览</h2>
+
+<p>理解了大架构后，我们来看看 Vite 内部的几个核心组件。你不需要记住每个细节，但要知道它们各自的角色，后面的课程会逐一深入。</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>组件</th>
+      <th>职责</th>
+      <th>类比</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>Dev Server</strong></td>
+      <td>中间件管线，按需转换模块并返回给浏览器</td>
+      <td>餐厅的服务员——你点什么，他端什么</td>
+    </tr>
+    <tr>
+      <td><strong>Module Graph</strong></td>
+      <td>追踪所有模块的依赖关系，形成有向图</td>
+      <td>快递公司的分拣地图</td>
+    </tr>
+    <tr>
+      <td><strong>Plugin Container</strong></td>
+      <td>按顺序执行所有插件的 Hook</td>
+      <td>Express 中间件链</td>
+    </tr>
+    <tr>
+      <td><strong>Dependency Pre-bundler</strong></td>
+      <td>把 node_modules 预构建成 ESM 缓存</td>
+      <td>提前把常用食材洗切好备用</td>
+    </tr>
+    <tr>
+      <td><strong>HMR Engine</strong></td>
+      <td>检测文件变更，通过 WebSocket 推送更新</td>
+      <td>实时翻译——改一句翻一句</td>
+    </tr>
+    <tr>
+      <td><strong>Config System</strong></td>
+      <td>合并用户配置、环境变量、插件配置</td>
+      <td>webpack 的 config merge，但更智能</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="mermaid">
+flowchart TB
+  Browser["浏览器"] -->|"HTTP 请求"| DS["Dev Server\n中间件管线"]
+  DS -->|"查询模块"| MG["Module Graph\n模块依赖图"]
+  DS -->|"执行插件链"| PC["Plugin Container\n插件容器"]
+  PC -->|"resolveId"| P1["插件 1"]
+  PC -->|"transform"| P2["插件 2"]
+  PC -->|"load"| P3["插件 N"]
+  DS -->|"预构建依赖"| DPB["Dependency\nPre-bundler"]
+  DPB -->|"缓存到"| NC["node_modules/.vite"]
+  DS -->|"文件变更"| HMR["HMR Engine"]
+  HMR -->|"WebSocket"| Browser
+
+  style Browser fill:#fefce8,stroke:#a16207,color:#2d2a26
+  style DS fill:#eef2ff,stroke:#4338ca,color:#3730a3
+  style MG fill:#f5f3ff,stroke:#7c3aed,color:#2d2a26
+  style PC fill:#f5f3ff,stroke:#7c3aed,color:#2d2a26
+  style DPB fill:#f0fdf4,stroke:#16a34a,color:#2d2a26
+  style HMR fill:#fef2f2,stroke:#b91c1c,color:#2d2a26
+</div>
+
+<h2>基本配置速览</h2>
+
+<p>既然你已经有基本的 Vite 使用经验，我们快速过一遍 <code>vite.config.ts</code> 的核心配置项。重点不是教你怎么写，而是帮你建立"这些配置项背后对应什么组件"的认知。</p>
+
+<pre><code><span class="cmt">// vite.config.ts — 核心配置项与内部组件的对应关系</span>
+<span class="kw">import</span> { <span class="fn">defineConfig</span> } <span class="kw">from</span> <span class="str">'vite'</span>
+<span class="kw">import</span> <span class="fn">react</span> <span class="kw">from</span> <span class="str">'@vitejs/plugin-react'</span>
+
+<span class="kw">export default</span> <span class="fn">defineConfig</span>({
+  <span class="cmt">// ── Config System ──</span>
+  <span class="prop">root</span>: <span class="str">'./src'</span>,              <span class="cmt">// 项目根目录</span>
+  <span class="prop">base</span>: <span class="str">'/'</span>,                  <span class="cmt">// 公共基础路径</span>
+
+  <span class="cmt">// ── Dev Server ──</span>
+  <span class="prop">server</span>: {
+    <span class="prop">port</span>: <span class="num">3000</span>,
+    <span class="prop">open</span>: <span class="kw">true</span>,
+    <span class="prop">proxy</span>: {                    <span class="cmt">// 开发代理（API 转发）</span>
+      <span class="str">'/api'</span>: <span class="str">'http://localhost:8080'</span>
+    },
+    <span class="prop">warmup</span>: {                  <span class="cmt">// 预热核心文件，减少首次请求延迟</span>
+      <span class="prop">clientFiles</span>: [<span class="str">'./src/App.tsx'</span>, <span class="str">'./src/main.tsx'</span>]
+    }
+  },
+
+  <span class="cmt">// ── Dependency Pre-bundler ──</span>
+  <span class="prop">optimizeDeps</span>: {
+    <span class="prop">include</span>: [<span class="str">'lodash-es'</span>],     <span class="cmt">// 强制预构建指定依赖</span>
+    <span class="prop">exclude</span>: [<span class="str">'@some/heavy-lib'</span>], <span class="cmt">// 排除某些依赖的预构建</span>
+  },
+
+  <span class="cmt">// ── Plugin Container ──</span>
+  <span class="prop">plugins</span>: [
+    <span class="fn">react</span>(),                    <span class="cmt">// 框架插件（处理 JSX/TSX）</span>
+  ],
+
+  <span class="cmt">// ── Build（Rolldown 引擎）──</span>
+  <span class="prop">build</span>: {
+    <span class="prop">outDir</span>: <span class="str">'dist'</span>,
+    <span class="prop">sourcemap</span>: <span class="kw">true</span>,
+    <span class="prop">rollupOptions</span>: {            <span class="cmt">// 传给 Rolldown 的选项</span>
+      <span class="prop">output</span>: {
+        <span class="prop">manualChunks</span>: {          <span class="cmt">// 分包策略</span>
+          <span class="str">'vendor-react'</span>: [<span class="str">'react'</span>, <span class="str">'react-dom'</span>],
+        }
+      }
+    }
+  },
+
+  <span class="cmt">// ── Module Resolution ──</span>
+  <span class="prop">resolve</span>: {
+    <span class="prop">alias</span>: {                    <span class="cmt">// 路径别名</span>
+      <span class="str">'@'</span>: <span class="str">'./src'</span>
+    }
+  }
+})</code></pre>
+
+<div class="callout-tip">
+  <p>注意到 <code>build.rollupOptions</code> 了吗？虽然 Vite 8 底层已经换成了 Rolldown，但配置项仍然叫 <code>rollupOptions</code>——这是为了向后兼容。Rolldown 实现了 Rollup 的插件 API，所以大部分 Rollup 配置可以直接用。</p>
+</div>
+
+<h2>从 webpack 到 Vite 的思维转换</h2>
+
+<p>作为有 webpack 经验的开发者，有几个关键的思维转换需要注意：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>概念</th>
+      <th>webpack 的做法</th>
+      <th>Vite 的做法</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>开发模式</td>
+      <td>内存中完整构建 bundle</td>
+      <td>不构建，按需转换单个文件</td>
+    </tr>
+    <tr>
+      <td>入口</td>
+      <td>从 entry 递归构建整个依赖图</td>
+      <td>开发时从 HTML 入口开始，按需发现模块</td>
+    </tr>
+    <tr>
+      <td>HMR</td>
+      <td>重新构建受影响的 chunk</td>
+      <td>只重新转换变更的模块，WebSocket 精确替换</td>
+    </tr>
+    <tr>
+      <td>配置</td>
+      <td>一个巨大的 config 对象</td>
+      <td>更少的配置项，约定优于配置</td>
+    </tr>
+    <tr>
+      <td>插件</td>
+      <td>tapable Hook 系统，学习曲线陡峭</td>
+      <td>兼容 Rollup 插件 API，更简洁</td>
+    </tr>
+    <tr>
+      <td>生产构建</td>
+      <td>webpack 自身打包</td>
+      <td>Rolldown（Rust）打包</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="callout-analogy">
+  <p>webpack 像一个大工厂：所有订单来了先统一排产（构建依赖图），然后批量生产（打包），最后发货（输出 bundle）。Vite 开发模式像一个定制工坊：客户要什么做什么，现做现送。生产模式则回到工厂模式——但工厂本身升级成了 Rust 驱动的超级工厂。</p>
+</div>
+
+<h2>性能对比：数字说话</h2>
+
+<p>来看一些真实的性能数据，感受一下架构变革带来的提升：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>场景</th>
+      <th>webpack 5</th>
+      <th>Vite 6/7</th>
+      <th>Vite 8</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>冷启动（中型项目）</td>
+      <td>30-60s</td>
+      <td>&lt;1s</td>
+      <td>&lt;0.5s</td>
+    </tr>
+    <tr>
+      <td>HMR 更新</td>
+      <td>2-5s</td>
+      <td>50-200ms</td>
+      <td>10-50ms</td>
+    </tr>
+    <tr>
+      <td>生产构建（大型项目）</td>
+      <td>2-10min</td>
+      <td>30-120s</td>
+      <td>6-30s</td>
+    </tr>
+    <tr>
+      <td>依赖预构建</td>
+      <td>N/A（全量构建）</td>
+      <td>5-15s（esbuild）</td>
+      <td>1-5s（Oxc）</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="sidenote">
+  数据来源于社区实测和 Vite 团队发布说明，实际表现因项目而异。但数量级的差异是确定的。
+</div>
+
+<div class="section-divider">· · ·</div>
+
+<h2>互动测验</h2>
+
+<div class="quiz" id="quiz1">
+  <h3>测验 1：核心概念</h3>
+
+  <div class="quiz-question">
+    <p>Q1. Vite 开发模式下，为什么不需要打包？</p>
+    <ul class="quiz-options" data-correct="1">
+      <li data-index="0" data-explanation="浏览器确实支持 HTTP/2 多路复用，但这不是根本原因。即使没有 HTTP/2，Vite 也可以选择按需加载。">因为现代浏览器支持 HTTP/2 多路复用</li>
+      <li data-index="1" data-explanation="正确！现代浏览器原生支持 import/export 语法，可以直接通过 HTTP 请求逐个加载 ESM 模块。Vite 利用这一点，在开发时跳过了打包步骤。">因为现代浏览器原生支持 ES Module</li>
+      <li data-index="2" data-explanation="Vite 确实用了 esbuild 做预构建，但预构建只针对 node_modules 依赖，不是源码。源码仍然是按需转换的。">因为 esbuild 打包足够快</li>
+      <li data-index="3" data-explanation="这是一个常见的误解。Vite 开发时确实不做 Tree-shaking，但不打包的根本原因是浏览器原生 ESM 支持。">因为开发时不需要 Tree-shaking</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question">
+    <p>Q2. Vite 8 中，Rolldown 替代了什么？</p>
+    <ul class="quiz-options" data-correct="2">
+      <li data-index="0" data-explanation="Rolldown 替代的不只是 Rollup，还包括 esbuild 的部分职责。">只替代了 Rollup</li>
+      <li data-index="1" data-explanation="Oxc 才是替代 esbuild 转换功能的那个。Rolldown 替代的是打包引擎。">只替代了 esbuild</li>
+      <li data-index="2" data-explanation="正确！Rolldown 同时替代了 esbuild（依赖预构建）和 Rollup（生产构建），统一了开发和生产的构建引擎。">同时替代了 esbuild 和 Rollup</li>
+      <li data-index="3" data-explanation="Lightning CSS 替代了 PostCSS，不是 Rolldown。">替代了 PostCSS</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question">
+    <p>Q3. Vite 的依赖预构建（Dependency Pre-bundling）主要解决什么问题？</p>
+    <ul class="quiz-options" data-correct="1">
+      <li data-index="0" data-explanation="预构建确实会压缩代码，但这不是主要目的。主要目的是格式转换和减少请求数。">压缩第三方库的体积</li>
+      <li data-index="1" data-explanation="正确！node_modules 中的库可能是 CJS/UMD 格式，且包含大量小文件。预构建将它们转换为 ESM 并合并，解决格式不兼容和请求数过多的问题。">将 CJS/UMD 依赖转换为 ESM 并减少请求数</li>
+      <li data-index="2" data-explanation="TypeScript 类型检查由 tsc 或 vue-tsc 负责，预构建不做类型检查。">为第三方库添加 TypeScript 类型</li>
+      <li data-index="3" data-explanation="预构建不处理 Tree-shaking，那是生产构建阶段的事情。">去除第三方库中未使用的代码</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+</div>
+
+<h2>本课小结</h2>
+
+<p>这一课我们建立了 Vite 的核心心智模型：</p>
+
+<ul style="margin-bottom: var(--space-lg); padding-left: var(--space-lg);">
+  <li><strong>根本选择</strong>：Vite 区分了开发和生产两个场景，开发时用浏览器原生 ESM 按需加载，生产时用 Rolldown 打包</li>
+  <li><strong>架构变革</strong>：Vite 8 用 Rolldown + Oxc + Lightning CSS 的 Rust 栈替代了 esbuild + Rollup 的 JS 栈</li>
+  <li><strong>核心组件</strong>：Dev Server、Module Graph、Plugin Container、Dependency Pre-bundler、HMR Engine 各司其职</li>
+  <li><strong>思维转换</strong>：从"先打包再运行"到"按需转换"，从 webpack 的 tapable Hook 到 Rollup 兼容的插件 API</li>
+</ul>
+
+<div class="callout-tip">
+  <p>这一课的概念比较多，不需要全部记住。最重要的是理解"为什么 Vite 要区分开发和生产"这个核心选择。后面的每一课都会围绕这个选择展开。</p>
+</div>
+
+<div class="lesson-footer">
+  <p>推荐阅读：<a href="https://vite.dev/guide/why.html" target="_blank">Vite 官方文档 - Why Vite</a></p>
+  <p>延伸阅读：<a href="https://deepwiki.com/vitejs/vite" target="_blank">Vite DeepWiki - 源码级架构文档</a></p>
+  <p>下一课：<a href="0002-dev-server-esm.html">L2 - 开发服务器与 ESM 模块系统</a>（即将推出）</p>
+  <p style="margin-top: var(--space-md); color: #999; font-size: 0.82rem;">有任何疑问？随时向你的 AI 助教提问，把不清楚的概念指出来，我们会一起搞清楚。</p>
+</div>
+
+<script>
+document.querySelectorAll('.quiz-options').forEach(function(options) {
+  var correctIndex = options.getAttribute('data-correct');
+  var feedback = options.parentElement.querySelector('.quiz-feedback');
+  options.querySelectorAll('li').forEach(function(li) {
+    li.addEventListener('click', function() {
+      options.querySelectorAll('li').forEach(function(item) {
+        item.classList.remove('correct', 'wrong');
+      });
+      var selectedIndex = li.getAttribute('data-index');
+      var explanation = li.getAttribute('data-explanation');
+      if (selectedIndex === correctIndex) {
+        li.classList.add('correct');
+        feedback.className = 'quiz-feedback show correct-fb';
+        feedback.textContent = explanation;
+      } else {
+        li.classList.add('wrong');
+        feedback.className = 'quiz-feedback show wrong-fb';
+        feedback.textContent = explanation;
+        options.querySelector('[data-index="' + correctIndex + '"]').classList.add('correct');
+      }
+    });
+  });
+});
+</script>
+
+</body>
+</html>
