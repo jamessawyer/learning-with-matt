@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Monorepo 全景图与六级路线图</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <script>mermaid.initialize({ startOnLoad: true, theme: 'base', themeVariables: { primaryColor: '#dcfce7', primaryTextColor: '#15803d', primaryBorderColor: '#16a34a', lineColor: '#16a34a', secondaryColor: '#f0fdf4', tertiaryColor: '#ecfdf5' } });</script>
+</head>
+<body>
+
+<div class="lesson-meta">
+  <span>第一课</span>
+  <span>预计阅读：18 分钟</span>
+  <span>Level 1 起点</span>
+</div>
+
+<div class="progress-bar">
+  <div class="progress-step active"></div>
+  <div class="progress-step"></div>
+  <div class="progress-step"></div>
+  <div class="progress-step"></div>
+  <div class="progress-step"></div>
+  <div class="progress-step"></div>
+</div>
+
+<h1>Monorepo 全景图与六级路线图</h1>
+
+<p>你写过无数组件——React 的、Vue 的、RN 的、小程序的。但有没有想过，当这些组件需要被其他团队、其他项目复用时，它们该以什么形式存在？答案是：<strong>npm 包</strong>。而当你的组件库有十几个这样的包时，怎么管理它们？答案是：<strong>Monorepo</strong>。</p>
+
+<p>这一课，我们先建立对 Monorepo 与前端工程化的全局认知，然后详细拆解六级学习路线图，让你清楚每一阶段该学什么、该避免什么坑、达到什么标准才能升级。</p>
+
+<h2>什么是 Monorepo？</h2>
+
+<p>Monorepo（Mono Repository）是一种代码仓库策略：<strong>用单个 Git 仓库管理多个可独立发布的包</strong>。注意关键词——"多个包"和"独立发布"。它不是把所有代码塞进一个文件夹，而是有清晰的包边界和依赖关系。</p>
+
+<div class="callout callout-analogy">
+  <p>把 Monorepo 想象成一棵果树。树干是仓库基础设施（构建工具、CI/CD、代码规范），树枝是各个包（<code>@my-org/components</code>、<code>@my-org/utils</code>、<code>@my-org/tokens</code>），果实是每个包发布的 npm 版本。每根树枝独立生长（独立版本），但共享同一套根系（统一配置）。</p>
+</div>
+
+<h3>谁在用 Monorepo？</h3>
+
+<p>几乎所有主流前端组件库都采用 Monorepo 架构：</p>
+
+<table>
+  <thead>
+    <tr><th>项目</th><th>包数量</th><th>工具链</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Ant Design</td><td>antd + icons + cssinjs + ...</td><td>pnpm workspace</td></tr>
+    <tr><td>Element Plus</td><td>element-plus + hooks + ...</td><td>pnpm workspace</td></tr>
+    <tr><td>NextUI</td><td>20+ 组件包</td><td>pnpm workspace + Turborepo</td></tr>
+    <tr><td>Radix UI</td><td>30+ primitives 包</td><td>pnpm workspace</td></tr>
+    <tr><td>shadcn/ui</td><td>blocks + ui + ...</td><td>pnpm workspace + Turborepo</td></tr>
+  </tbody>
+</table>
+
+<h3>Monorepo vs Polyrepo：架构选型</h3>
+
+<p>在决定用 Monorepo 之前，先理解它的对立面 Polyrepo（多仓库）：</p>
+
+<div class="mermaid">
+graph LR
+  subgraph mono [Monorepo - 单仓多包]
+    A[my-design] --> B[packages/ui]
+    A --> C[packages/utils]
+    A --> D[packages/tokens]
+    A --> E[apps/docs]
+  end
+</div>
+
+<div class="mermaid">
+graph LR
+  subgraph poly [Polyrepo - 多仓独立]
+    F[ui-repo]
+    G[utils-repo]
+    H[tokens-repo]
+    I[docs-repo]
+  end
+</div>
+
+<p>Monorepo 的核心优势在于三点：<strong>代码共享</strong>（包之间直接 <code>import</code>，不需要先发 npm）、<strong>原子提交</strong>（改一个接口，消费方同步更新，不会出现版本不一致）、<strong>统一规范</strong>（一套 ESLint + TypeScript 配置管所有包）。代价是仓库体积大、CI 需要智能调度、权限管理粗粒度。</p>
+
+<div class="callout callout-deep">
+  <p>你的目标是封装组件库——多个包之间有紧密依赖（组件依赖 tokens、依赖 utils），需要协同发版。这是 Monorepo 的典型场景。如果每个包都是独立的、互不引用的，那 Polyrepo 反而更简单。</p>
+</div>
+
+<h2>Monorepo 工具链全景图</h2>
+
+<p>一个完整的 Monorepo 组件库工程化体系，涉及六个层面的工具。下图展示了它们的关系：</p>
+
+<div class="mermaid">
+graph TB
+  subgraph L1 [包管理]
+    pnpm[pnpm workspace]
+  end
+
+  subgraph L2 [任务编排]
+    turbo[Turborepo]
+  end
+
+  subgraph L3 [代码质量]
+    ts[TypeScript]
+    eslint[ESLint + oxlint]
+    prettier[Prettier + oxfmt]
+    hooks[Git Hooks]
+  end
+
+  subgraph L4 [库构建]
+    tsdown[tsdown]
+  end
+
+  subgraph L5 [版本与发布]
+    changesets[Changesets]
+    npm[npm publish]
+  end
+
+  subgraph L6 [文档与 CI]
+    storybook[Storybook]
+    vitepress[VitePress]
+    gha[GitHub Actions]
+  end
+
+  pnpm --> turbo
+  turbo --> ts
+  turbo --> eslint
+  turbo --> prettier
+  ts --> tsdown
+  eslint --> hooks
+  prettier --> hooks
+  tsdown --> changesets
+  changesets --> npm
+  npm --> gha
+  storybook --> gha
+  vitepress --> gha
+</div>
+
+<p>这六层从下到上，对应我们六级路线图的学习顺序。每一层解决一个具体问题：</p>
+
+<table>
+  <thead>
+    <tr><th>层级</th><th>解决的问题</th><th>核心工具</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>包管理</td><td>多个包怎么互相引用？</td><td>pnpm workspace</td></tr>
+    <tr><td>任务编排</td><td>构建顺序怎么排？怎么缓存？</td><td>Turborepo</td></tr>
+    <tr><td>代码质量</td><td>怎么保证代码风格统一？</td><td>ESLint + Prettier + Git Hooks</td></tr>
+    <tr><td>库构建</td><td>源码怎么变成别人能用的 npm 包？</td><td>tsdown</td></tr>
+    <tr><td>版本与发布</td><td>版本号怎么管？CHANGELOG 怎么写？</td><td>Changesets</td></tr>
+    <tr><td>文档与 CI</td><td>怎么自动化一切？</td><td>Storybook + GitHub Actions</td></tr>
+  </tbody>
+</table>
+
+<h2>2026 工具链格局：Rust 重写浪潮</h2>
+
+<p>前端工具链正在经历一场"Rust 重写"运动。理解这场运动的格局，有助于你做出合理的工具选型：</p>
+
+<div class="mermaid">
+graph LR
+  subgraph old [传统工具 - JavaScript]
+    eslint[ESLint]
+    prettier[Prettier]
+    rollup[Rollup]
+    babel[Babel]
+  end
+
+  subgraph rust [Rust 新工具 - OXC 生态]
+    oxlint[oxlint]
+    oxfmt[oxfmt]
+    rolldown[Rolldown]
+    swc[SWC]
+  end
+
+  subgraph unified [统一方向]
+    viteplus[Vite+]
+  end
+
+  eslint -. 100x 更快 .-> oxlint
+  prettier -. 30x 更快 .-> oxfmt
+  rollup -. Rust 重写 .-> rolldown
+  babel -. Rust 重写 .-> swc
+  oxlint --> viteplus
+  oxfmt --> viteplus
+  rolldown --> viteplus
+</div>
+
+<div class="callout callout-trend">
+  <p><strong>Vite+</strong> 是尤雨溪团队正在推进的统一工具链项目，目标是把 Rolldown（构建）+ OXC（lint）+ oxfmt（format）+ tsdown（库构建）整合成一套工具。目前仍在 Alpha 阶段，但它代表了前端工程化的未来方向。作为学习者，你需要了解这个方向，但生产环境暂时还用成熟工具。</p>
+</div>
+
+<h3>oxlint 与 oxfmt 速览</h3>
+
+<p><strong>oxlint</strong>：基于 OXC（Rust 实现的 JavaScript 工具链）的 linter。比 ESLint 快约 100 倍。覆盖 ESLint 的核心规则、TypeScript 规则、React/Vue 规则。限制：不支持自定义插件（如果你的项目依赖自定义 ESLint 插件，暂时无法完全迁移）。</p>
+
+<p><strong>oxfmt</strong>：同样基于 OXC 的格式化工具。比 Prettier 快约 30 倍。刚发布不久，规则覆盖尚不完整。建议：关注但不急于生产采用，等规则覆盖率达到 Prettier 的 90% 以上再考虑迁移。</p>
+
+<div class="callout callout-analogy">
+  <p>oxlint/oxfmt 之于 ESLint/Prettier，就像 esbuild 之于 Webpack——用 Rust 重写，性能碾压，但生态（插件、规则、社区配置）需要时间追赶。你现在学 ESLint/Prettier 仍然有价值，因为它们是"当前的标准"；了解 oxlint/oxfmt 则是为了"未来的标准"做准备。</p>
+</div>
+
+<h2>六级路线图详解</h2>
+
+<p>下面的路线图按照二八原则设计——每一级只聚焦最有价值的 20% 内容，这些内容覆盖了 80% 的真实项目场景。不要试图一次学完，每一级都有明确的"升级标准"，达到标准再进入下一级。</p>
+
+<div class="level-card">
+  <h3><span class="level-badge">L1</span> 理解 Monorepo（建立全局认知）</h3>
+
+  <p><strong>目标：</strong>理解 Monorepo 的本质，能用 pnpm workspace 搭建一个多包项目骨架。</p>
+
+  <p><strong>核心掌握：</strong></p>
+  <p>Monorepo vs Polyrepo 的取舍。pnpm workspace 的配置（<code>pnpm-workspace.yaml</code>）。<code>workspace:*</code> 协议让包之间互相引用。典型目录结构（<code>packages/</code> + <code>apps/</code>）。根 <code>package.json</code> 与子包 <code>package.json</code> 的职责分离。</p>
+
+  <div class="callout callout-pitfall">
+    <p><strong>常见错误：</strong>把 monorepo 当大杂烩（不是所有项目都适合）；忽略 <code>.npmrc</code> 的 hoisting 配置导致"幽灵 bug"；根 <code>package.json</code> 和子包的 dependencies 职责不清。</p>
+  </div>
+
+  <p><strong>升级标准：</strong>能创建 pnpm workspace，让两个子包通过 <code>workspace:*</code> 互相引用，能口述 monorepo 的三个优势和两个代价。</p>
+</div>
+
+<div class="level-card">
+  <h3><span class="level-badge">L2</span> 搭建工具链骨架（让项目能跑起来）</h3>
+
+  <p><strong>目标：</strong>配置 TypeScript 分层、Turborepo 任务编排、ESLint + Prettier 代码规范。</p>
+
+  <p><strong>核心掌握：</strong></p>
+  <p>TypeScript 配置继承（<code>tsconfig.base.json</code> + 子包 <code>extends</code>）。Turborepo 的 <code>turbo.json</code> pipeline 和缓存机制。ESLint flat config（<code>eslint.config.js</code>）。Prettier 统一格式化。</p>
+
+  <div class="callout callout-pitfall">
+    <p><strong>常见错误：</strong><code>tsconfig</code> 的 <code>paths</code> 在运行时不生效（只做类型检查）；Turborepo 缓存 <code>outputs</code> 配置不精确导致缓存失效；ESLint flat config 迁移时语法混淆。</p>
+  </div>
+
+  <p><strong>升级标准：</strong>所有子包 <code>tsc --noEmit</code> 通过；<code>turbo build</code> 按正确顺序构建；<code>pnpm lint</code> 和 <code>pnpm format</code> 正常工作。</p>
+</div>
+
+<div class="level-card">
+  <h3><span class="level-badge">L3</span> 构建与发布（让包能被别人用）</h3>
+
+  <p><strong>目标：</strong>用 tsdown 构建库，用 Changesets 管理版本，发布到 npm。</p>
+
+  <p><strong>核心掌握：</strong></p>
+  <p>库构建 vs 应用构建的区别。tsdown 输出 ESM + CJS + 类型声明。<code>package.json</code> 的 <code>exports</code> 条件导出。<code>peerDependencies</code> 的正确使用。Changesets 的完整工作流（add → version → publish）。</p>
+
+  <div class="callout callout-pitfall">
+    <p><strong>常见错误：</strong>ESM/CJS 双格式没处理好；<code>exports</code> 中 <code>types</code> 没放第一位；<code>sideEffects: false</code> 误删 CSS；忘记 <code>files</code> 字段导致包体积膨胀。</p>
+  </div>
+
+  <p><strong>升级标准：</strong>用 tsdown 构建一个包并发布到 npm；用 Changesets 完成一次完整版本流程；能解释三种 dependencies 的区别。</p>
+</div>
+
+<div class="level-card">
+  <h3><span class="level-badge">L4</span> 质量门禁与协作规范（让团队能用得舒服）</h3>
+
+  <p><strong>目标：</strong>配置 Git 提交规范、pre-commit hooks、CI 检查。</p>
+
+  <p><strong>核心掌握：</strong></p>
+  <p>Conventional Commits 规范。simple-git-hooks + lint-staged + commitlint。Changesets 与 PR 流程集成。oxlint/oxfmt 的定位与渐进采用策略。</p>
+
+  <div class="callout callout-pitfall">
+    <p><strong>常见错误：</strong>Husky/simple-git-hooks 在 CI 环境不生效（这是正确行为）；lint-staged glob 太宽导致全量检查；commitlint 规则太严团队抵触；oxlint 替代 ESLint 太激进。</p>
+  </div>
+
+  <p><strong>升级标准：</strong>不规范的 commit 被自动拒绝；CI 检查 PR 是否包含 changeset；能对比 oxlint 和 ESLint 的优劣。</p>
+</div>
+
+<div class="level-card">
+  <h3><span class="level-badge">L5</span> 组件库架构设计（让组件能被复用）</h3>
+
+  <p><strong>目标：</strong>设计三层组件库架构（tokens → core → components），搭建文档站。</p>
+
+  <p><strong>核心掌握：</strong></p>
+  <p>Design Tokens 层。Headless 组件模式（行为与外观分离）。样式方案选型（CSS-in-JS vs CSS Modules vs Tailwind）。Storybook 组件开发。VitePress API 文档站。</p>
+
+  <div class="callout callout-pitfall">
+    <p><strong>常见错误：</strong>样式方案选错导致不可逆（先做 PoC）；headless 和 styled 混在一个包里；Design Tokens 硬编码颜色值；同时维护 Storybook 和 VitePress 两套文档成本过高。</p>
+  </div>
+
+  <p><strong>升级标准：</strong>画出三层架构图；实现一个 Button 组件（headless + styled）；搭建 Storybook 开发环境；能对比三种样式方案的优劣。</p>
+</div>
+
+<div class="level-card">
+  <h3><span class="level-badge">L6</span> CI/CD 与发布自动化（让发布不靠人肉）</h3>
+
+  <p><strong>目标：</strong>配置 GitHub Actions 实现自动化版本发布和文档部署。</p>
+
+  <p><strong>核心掌握：</strong></p>
+  <p>GitHub Actions 工作流（PR 检查 → 版本管理 → npm 发布 → 文档部署）。Changesets GitHub Action 自动化。Turborepo Remote Cache。Vite+ 方向（未来趋势）。</p>
+
+  <div class="callout callout-pitfall">
+    <p><strong>常见错误：</strong>npm token 过期未轮换；Version Packages PR 没有自动合并配置；Breaking Change 没有迁移指南；文档站版本和 npm 发布版本不同步。</p>
+  </div>
+
+  <p><strong>毕业标准：</strong>从零搭建完整 Monorepo 组件库；配置完整 CI/CD 流水线；编写团队级工程化规范文档；能评估新工具的成熟度做出合理选型。</p>
+</div>
+
+<h2>学习顺序与依赖关系</h2>
+
+<p>六级之间有严格的先后依赖关系——就像组件的 props 链，每一级的输出是下一级的输入：</p>
+
+<div class="mermaid">
+graph LR
+  L1["L1: Monorepo 概念"] --> L2["L2: 工具链骨架"]
+  L2 --> L3["L3: 构建与发布"]
+  L2 --> L4["L4: 质量门禁"]
+  L3 --> L5["L5: 组件库架构"]
+  L3 --> L6["L6: CI/CD 自动化"]
+  L4 --> L6
+</div>
+
+<p>注意 L2 是分叉点——工具链搭好后，"构建发布"和"质量规范"可以并行学习。但 L5 和 L6 都需要 L3 的基础。</p>
+
+<h2>你的起点在哪里？</h2>
+
+<p>作为资深前端开发，你已经具备以下基础：</p>
+
+<table>
+  <thead>
+    <tr><th>你已有的能力</th><th>对应的工程化知识</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>熟练使用 npm/yarn/pnpm</td><td>包管理的基础直觉（L1 会轻松）</td></tr>
+    <tr><td>写过 tsconfig.json</td><td>TypeScript 配置经验（L2 只需学"分层"）</td></tr>
+    <tr><td>用过 ESLint + Prettier</td><td>代码规范意识（L4 只需学"自动化"）</td></tr>
+    <tr><td>发布过 npm 包</td><td>npm publish 基础（L3 只需学"库模式"）</td></tr>
+    <tr><td>用过 Git 分支策略</td><td>协作规范意识（L4 只需学"hooks 自动化"）</td></tr>
+  </tbody>
+</table>
+
+<div class="callout callout-tip">
+  <p>你的优势是"知道每个工具是干什么的"，短板是"不知道它们在 Monorepo 场景下怎么组合"。所以 L1-L2 的重点不是学新工具，而是学"组合方式"和"架构思维"。</p>
+</div>
+
+<h2>推荐的第一步</h2>
+
+<p>在开始 L1 的实操之前，建议先阅读以下资源建立全局认知：</p>
+
+<p><strong>必读：</strong><a href="https://juejin.cn/post/7641040900308123663">"一口气讲清楚 Monorepo、Turborepo、pnpm、Changesets"</a> —— 一篇讲清楚四个核心工具的关系，适合建立全局地图。</p>
+
+<p><strong>选读：</strong><a href="https://pnpm.io/workspaces">pnpm Workspaces 官方文档</a> —— 重点看 <code>pnpm-workspace.yaml</code> 配置和 <code>workspace:</code> 协议说明。</p>
+
+<p>准备好了就进入第二课，开始动手搭建你的第一个 Monorepo 项目。</p>
+
+<!-- Interactive Quiz -->
+<div class="quiz">
+  <h3>课后自测</h3>
+
+  <div class="quiz-question" data-answer="1">
+    <p>1. Monorepo 的核心特征是什么？</p>
+    <ul class="quiz-options">
+      <li data-index="0">所有代码放在一个文件夹里</li>
+      <li data-index="1">单个仓库管理多个可独立发布的包</li>
+      <li data-index="2">使用 pnpm 作为包管理器</li>
+      <li data-index="3">所有包共享同一个版本号</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question" data-answer="2">
+    <p>2. <code>workspace:*</code> 协议的作用是什么？</p>
+    <ul class="quiz-options">
+      <li data-index="0">从 npm 下载最新版本的包</li>
+      <li data-index="1">锁定包的版本不变化</li>
+      <li data-index="2">使用本地 workspace 中的包（软链接）</li>
+      <li data-index="3">自动发布包到 npm</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question" data-answer="0">
+    <p>3. 组件库的 React 依赖应该声明在哪里？</p>
+    <ul class="quiz-options">
+      <li data-index="0">peerDependencies（由消费方提供）</li>
+      <li data-index="1">dependencies（自己打包）</li>
+      <li data-index="2">devDependencies（仅开发时用）</li>
+      <li data-index="3">根 package.json 的 dependencies</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question" data-answer="1">
+    <p>4. oxlint 相比 ESLint 的核心优势是什么？</p>
+    <ul class="quiz-options">
+      <li data-index="0">支持更多自定义插件</li>
+      <li data-index="1">基于 Rust 实现，速度快约 100 倍</li>
+      <li data-index="2">完全兼容 ESLint 的所有配置</li>
+      <li data-index="3">内置了 Prettier 的格式化功能</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+</div>
+
+<script>
+document.querySelectorAll('.quiz-question').forEach(function(question) {
+  var correctIndex = question.getAttribute('data-answer');
+  var options = question.querySelectorAll('.quiz-options li');
+  var feedback = question.querySelector('.quiz-feedback');
+
+  options.forEach(function(option) {
+    option.addEventListener('click', function() {
+      // Reset all options
+      options.forEach(function(o) { o.classList.remove('correct', 'wrong'); });
+
+      var selectedIndex = option.getAttribute('data-index');
+
+      if (selectedIndex === correctIndex) {
+        option.classList.add('correct');
+        feedback.textContent = '正确！';
+        feedback.className = 'quiz-feedback show correct-fb';
+      } else {
+        option.classList.add('wrong');
+        options[parseInt(correctIndex)].classList.add('correct');
+        feedback.textContent = '不对，看看正确答案高亮的那个选项。';
+        feedback.className = 'quiz-feedback show wrong-fb';
+      }
+    });
+  });
+});
+</script>
+
+<div class="lesson-footer">
+  <p><strong>参考资料：</strong></p>
+  <p><a href="https://juejin.cn/post/7641040900308123663">一口气讲清楚 Monorepo、Turborepo、pnpm、Changesets</a></p>
+  <p><a href="https://pnpm.io/workspaces">pnpm Workspaces 官方文档</a></p>
+  <p><a href="https://juejin.cn/post/7639948664369004579">Oxlint/Oxfmt 新一代代码格式化与检查工具</a></p>
+  <p><a href="https://github.com/voidzero-dev/vite-plus">Vite+ 统一工具链项目</a></p>
+</div>
+
+<div class="lesson-nav">
+  <span></span>
+  <a href="ROADMAP.md">查看完整路线图 →</a>
+</div>
+
+<p style="margin-top: var(--space-xl); padding: var(--space-md); background: var(--accent-light); border-radius: 8px; font-family: var(--font-ui); font-size: 0.9rem; color: var(--accent-dark);">
+  <strong>有疑问？</strong> 随时向 agent 提问，他是你的老师，可以帮你澄清任何不清楚的概念。
+</p>
+
+</body>
+</html>

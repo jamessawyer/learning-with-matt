@@ -1,0 +1,739 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>L4 - 质量门禁与协作规范</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <script>mermaid.initialize({ startOnLoad: true, theme: 'base', themeVariables: { primaryColor: '#dcfce7', primaryTextColor: '#15803d', primaryBorderColor: '#16a34a', lineColor: '#16a34a', secondaryColor: '#f0fdf4', tertiaryColor: '#ecfdf5' } });</script>
+</head>
+<body>
+
+<div class="lesson-meta">
+  <span>第五课</span>
+  <span>预计阅读：30 分钟</span>
+  <span>Level 4 核心</span>
+  <span>含动手实操</span>
+</div>
+
+<div class="progress-bar">
+  <div class="progress-step active"></div>
+  <div class="progress-step active"></div>
+  <div class="progress-step active"></div>
+  <div class="progress-step active"></div>
+  <div class="progress-step active"></div>
+  <div class="progress-step"></div>
+</div>
+
+<h1>L4 - 质量门禁与协作规范</h1>
+
+<p>L1-L3 让 monorepo 能构建、能发布。但如果团队有三个人以上，你会遇到新问题：commit message 五花八门、代码格式不统一、PR 漏了 changeset 导致发版混乱。L4 的目标是建立自动化质量门禁——用工具约束规范，而不是靠人记。</p>
+
+<div class="mermaid">
+graph LR
+  commit["git commit"]
+  hook["pre-commit hook"]
+  lint["lint-staged"]
+  check["commit-msg hook"]
+  pass["通过"]
+  fail["拒绝"]
+
+  commit --> hook
+  hook --> lint
+  lint --> check
+  check -->|格式正确| pass
+  check -->|格式错误| fail
+</div>
+
+<!-- ==================== 第一部分 ==================== -->
+<h2>一、Conventional Commits 规范</h2>
+
+<p>团队协作的基础是统一的 commit message 格式。Conventional Commits 是目前最广泛使用的规范，Ant Design、Vue、Angular 等主流项目都在用。</p>
+
+<h3>1.1 格式</h3>
+
+<pre><code>&lt;type&gt;(&lt;scope&gt;): &lt;subject&gt;
+
+[body]
+
+[footer]</code></pre>
+
+<table>
+  <thead>
+    <tr><th>部分</th><th>必填</th><th>说明</th><th>示例</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>type</code></td>
+      <td>是</td>
+      <td>变更类型</td>
+      <td><code>feat</code>、<code>fix</code>、<code>docs</code>、<code>style</code>、<code>refactor</code>、<code>perf</code>、<code>test</code>、<code>chore</code></td>
+    </tr>
+    <tr>
+      <td><code>scope</code></td>
+      <td>否</td>
+      <td>影响范围（通常是包名或模块名）</td>
+      <td><code>button</code>、<code>utils</code>、<code>tokens</code></td>
+    </tr>
+    <tr>
+      <td><code>subject</code></td>
+      <td>是</td>
+      <td>简短描述（不超过 50 字）</td>
+      <td>新增 Button 组件的 loading 状态</td>
+    </tr>
+    <tr>
+      <td><code>body</code></td>
+      <td>否</td>
+      <td>详细说明（为什么改、改了什么）</td>
+      <td>修复了 Modal 在 iOS Safari 上的滚动穿透问题</td>
+    </tr>
+    <tr>
+      <td><code>footer</code></td>
+      <td>否</td>
+      <td>Breaking Change 声明或关联 Issue</td>
+      <td><code>BREAKING CHANGE: 移除 size="xs"</code> 或 <code>Closes #123</code></td>
+    </tr>
+  </tbody>
+</table>
+
+<h3>1.2 常见 type 速查</h3>
+
+<table>
+  <thead>
+    <tr><th>type</th><th>含义</th><th>示例</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>feat</code></td><td>新功能</td><td><code>feat(button): 新增 loading 状态</code></td></tr>
+    <tr><td><code>fix</code></td><td>修复 bug</td><td><code>fix(modal): 修复 iOS 滚动穿透</code></td></tr>
+    <tr><td><code>docs</code></td><td>文档变更</td><td><code>docs: 更新 Button API 文档</code></td></tr>
+    <tr><td><code>style</code></td><td>代码格式（不影响逻辑）</td><td><code>style: 统一引号为单引号</code></td></tr>
+    <tr><td><code>refactor</code></td><td>重构（不改变功能）</td><td><code>refactor(utils): 提取公共格式化函数</code></td></tr>
+    <tr><td><code>perf</code></td><td>性能优化</td><td><code>perf(components): 优化大列表渲染</code></td></tr>
+    <tr><td><code>test</code></td><td>测试相关</td><td><code>test(button): 补充 disabled 状态测试</code></td></tr>
+    <tr><td><code>chore</code></td><td>构建/工具/依赖变更</td><td><code>chore: 升级 tsdown 到 0.12</code></td></tr>
+  </tbody>
+</table>
+
+<div class="callout callout-analogy">
+  <p>前端类比：Conventional Commits 就像 React 的组件命名规范——<code>Button</code>、<code>Modal</code>、<code>Input</code>。名字本身不改变功能，但当团队都遵守时，看文件名就知道组件干什么。同理，看 commit type 就知道这次提交改了什么性质。</p>
+</div>
+
+<h3>1.3 Breaking Change 的处理</h3>
+
+<p>组件库的 Breaking Change（不兼容变更）影响所有消费方。Conventional Commits 通过两种方式标记：</p>
+
+<pre><code># 方式一：在 type 后加 !
+feat(button)!: 移除 size="xs" 选项
+
+# 方式二：在 footer 中声明
+feat(button): 重新设计 size 系统
+
+BREAKING CHANGE: 移除 size="xs"，请使用 size="sm" 替代。
+迁移指南：将所有 xs 替换为 sm。</code></pre>
+
+<p>Changesets 会读取这些标记，自动将版本升为 major。这就是为什么 commit 规范很重要——它直接影响自动化发版。</p>
+
+<!-- ==================== 第二部分 ==================== -->
+<h2>二、Git Hooks 自动化</h2>
+
+<p>规范写出来没人遵守等于没有。Git Hooks 的作用是在 <code>git commit</code> 的关键节点自动执行脚本——不合规的 commit 直接被拒绝。</p>
+
+<h3>2.1 选择工具：simple-git-hooks vs Husky</h3>
+
+<p>2026 年有两个主流选择：</p>
+
+<table>
+  <thead>
+    <tr><th>特性</th><th>simple-git-hooks</th><th>Husky</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>体积</td>
+      <td>~30KB，零依赖</td>
+      <td>~200KB，需要额外配置</td>
+    </tr>
+    <tr>
+      <td>配置方式</td>
+      <td>直接写在 <code>package.json</code></td>
+      <td>需要 <code>.husky/</code> 目录 + shell 脚本</td>
+    </tr>
+    <tr>
+      <td>团队共享</td>
+      <td>需要 <code>npx simple-git-hooks</code> 激活</td>
+      <td>通过 <code>prepare</code> 脚本自动激活</td>
+    </tr>
+    <tr>
+      <td>适合场景</td>
+      <td>小团队、追求简洁</td>
+      <td>大团队、需要细粒度控制</td>
+    </tr>
+  </tbody>
+</table>
+
+<p>我们选择 <strong>simple-git-hooks</strong>——配置简单、零依赖，对组件库项目完全够用。</p>
+
+<h3>2.2 安装与配置</h3>
+
+<pre><code># 在根目录安装
+pnpm add -Dw simple-git-hooks lint-staged @commitlint/cli @commitlint/config-conventional</code></pre>
+
+<p>在根 <code>package.json</code> 中配置 hooks：</p>
+
+<pre><code>// package.json
+{
+  "simple-git-hooks": {
+    "pre-commit": "npx lint-staged",
+    "commit-msg": "npx commitlint --edit $1"
+  }
+}</code></pre>
+
+<p>然后激活 hooks：</p>
+
+<pre><code>npx simple-git-hooks</code></pre>
+
+<p>这会在 <code>.git/hooks/</code> 目录下生成 <code>pre-commit</code> 和 <code>commit-msg</code> 两个钩子脚本。每次 <code>git commit</code> 时自动执行。</p>
+
+<div class="callout callout-pitfall">
+  <p><strong>常见错误：</strong>新克隆仓库后 hooks 不生效。simple-git-hooks 需要每个开发者手动运行 <code>npx simple-git-hooks</code> 来激活。建议在根 <code>package.json</code> 的 <code>prepare</code> 脚本中自动执行（<code>prepare</code> 在 <code>pnpm install</code> 后自动运行）：</p>
+  <p><code>"scripts": { "prepare": "simple-git-hooks" }</code></p>
+  <p>注意：<code>prepare</code> 在 CI 环境（<code>npm ci</code>）中不会运行，这是正确行为——CI 不需要 git hooks。</p>
+</div>
+
+<!-- ==================== 第三部分 ==================== -->
+<h2>三、lint-staged：精准检查</h2>
+
+<p>全量 lint 整个 monorepo 太慢了。lint-staged 只对 Git 暂存区（staged）的文件执行检查——你改了哪个文件，就检查哪个文件，其他文件不浪费时间。</p>
+
+<h3>3.1 配置</h3>
+
+<p>在根目录创建 <code>lint-staged.config.js</code>：</p>
+
+<pre><code>// lint-staged.config.js
+export default {
+  // TypeScript 文件：先修复 lint 问题，再格式化
+  '*.{ts,tsx}': [
+    'eslint --fix',
+    'prettier --write',
+  ],
+
+  // 样式文件：只格式化
+  '*.{css,scss}': [
+    'prettier --write',
+  ],
+
+  // JSON 和 Markdown：只格式化
+  '*.{json,md}': [
+    'prettier --write',
+  ],
+}</code></pre>
+
+<div class="callout callout-deep">
+  <p><strong>执行顺序很重要：</strong>先 <code>eslint --fix</code>，再 <code>prettier --write</code>。因为 ESLint 修复后可能引入格式不一致的地方（比如引号风格），Prettier 最后统一格式化。如果反过来，Prettier 格式化后的代码可能触发 ESLint 规则。</p>
+</div>
+
+<h3>3.2 工作流演示</h3>
+
+<p>假设你修改了三个文件，但只 <code>git add</code> 了两个：</p>
+
+<pre><code># 修改了三个文件
+$ git status
+modified: packages/utils/src/counter.ts    # 暂存
+modified: packages/components/src/button.tsx  # 暂存
+modified: packages/tokens/src/colors.ts     # 未暂存
+
+$ git add packages/utils/src/counter.ts packages/components/src/button.tsx
+
+# 提交时，lint-staged 只检查暂存的两个文件
+$ git commit -m "feat: add counter utility"
+
+> lint-staged
+→ Running tasks for staged files...
+  → *.{ts,tsx}
+    → packages/utils/src/counter.ts
+      → eslint --fix ✓
+      → prettier --write ✓
+    → packages/components/src/button.tsx
+      → eslint --fix ✓
+      → prettier --write ✓
+
+# packages/tokens/src/colors.ts 没有被检查——因为它没被暂存</code></pre>
+
+<div class="callout callout-pitfall">
+  <p><strong>lint-staged 版本要求：</strong>确保使用 lint-staged >= 13。旧版本可能对 glob 模式处理不正确，导致检查了非暂存文件。新版本默认只处理暂存文件，行为可预测。</p>
+</div>
+
+<!-- ==================== 第四部分 ==================== -->
+<h2>四、commitlint：commit message 校验</h2>
+
+<p>commitlint 检查你的 commit message 是否符合 Conventional Commits 规范。不符合？直接拒绝提交。</p>
+
+<h3>4.1 配置</h3>
+
+<p>在根目录创建 <code>commitlint.config.js</code>：</p>
+
+<pre><code>// commitlint.config.js
+export default {
+  extends: ['@commitlint/config-conventional'],
+  rules: {
+    // type 必须是以下之一
+    'type-enum': [2, 'always', [
+      'feat', 'fix', 'docs', 'style',
+      'refactor', 'perf', 'test', 'chore',
+    ]],
+
+    // subject 不能为空
+    'subject-empty': [2, 'never'],
+
+    // subject 不超过 100 个字符
+    'subject-max-length': [2, 'always', 100],
+
+    // scope 可选，但如果写了必须小写
+    'scope-case': [2, 'always', 'lower-case'],
+  },
+}</code></pre>
+
+<h3>4.2 效果演示</h3>
+
+<pre><code># 正确的 commit message
+$ git commit -m "feat(button): 新增 loading 状态"
+# ✓ 提交成功
+
+# 错误的 commit message
+$ git commit -m "update button"
+# ✗ commitlint 拒绝：
+# ⧗   input: update button
+# ✗   subject may not be empty [subject-empty]
+# ✗   type may not be empty [type-empty]
+
+$ git commit -m "WIP"
+# ✗ commitlint 拒绝：
+# ⧗   input: WIP
+# ✗   type must be one of [feat, fix, docs, ...] [type-enum]
+
+# 可以修复后重新提交
+$ git commit -m "fix(button): 修复 loading 时点击穿透"</code></pre>
+
+<div class="callout callout-tip">
+  <p><strong>渐进式推行：</strong>如果团队一开始不习惯 Conventional Commits，可以先放宽规则——只要求 type 和 subject，scope 设为可选。等团队养成习惯后再逐步加严。一上来就强制所有规则，团队会抵触。</p>
+</div>
+
+<!-- ==================== 第五部分 ==================== -->
+<h2>五、Changesets 与 PR 流程集成</h2>
+
+<p>L3 中我们手动走了 Changesets 流程。在团队协作中，需要把 changeset 检查集成到 PR 流程——确保每个 PR 都包含变更记录。</p>
+
+<h3>5.1 CI 中检查 changeset</h3>
+
+<p>在 CI（如 GitHub Actions）中添加一个检查步骤：</p>
+
+<pre><code># .github/workflows/pr-check.yml
+name: PR Check
+on:
+  pull_request:
+    branches: [main]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # Changesets 需要完整历史
+
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'pnpm'
+
+      - run: pnpm install --frozen-lockfile
+
+      # 代码质量检查
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+
+      # Changeset 检查——PR 必须包含 changeset
+      - name: Check for changeset
+        run: pnpm changeset status --since=origin/main</code></pre>
+
+<p><code>changeset status --since=origin/main</code> 会检查当前分支相对于 main 是否有 changeset 文件。如果没有，CI 失败。</p>
+
+<div class="callout callout-deep">
+  <p><strong>为什么每个 PR 都需要 changeset？</strong>因为 Changesets 的设计哲学是"变更即记录"。每次代码变更都应该有对应的版本记录，这样发版时才能自动生成准确的 CHANGELOG。如果 PR 没有 changeset，发版时就不知道这个 PR 做了什么——是 feat 还是 fix？影响了哪些包？</p>
+  <p>例外情况：纯文档变更、CI 配置修改、内部重构（不影响包产物）等不需要 changeset。可以在 PR 描述中标注 <code>changeset: none</code> 并在 CI 中做特殊处理。</p>
+</div>
+
+<h3>5.2 自动发版工作流</h3>
+
+<p>Changesets 提供了 GitHub Action，可以自动化整个发版流程：</p>
+
+<pre><code># .github/workflows/release.yml
+name: Release
+on:
+  push:
+    branches: [main]
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'pnpm'
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+
+      - name: Create Release Pull Request or Publish
+        uses: changesets/action@v1
+        with:
+          publish: pnpm changeset publish
+          version: pnpm changeset version
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}</code></pre>
+
+<p>这个 Action 的工作流程：</p>
+
+<div class="mermaid">
+graph TD
+  push["push to main"]
+  check{"有未处理的 changeset?"}
+  create_pr["创建 Version Packages PR"]
+  merge["PR 被合并"]
+  version["changeset version"]
+  publish["changeset publish"]
+  npm["发布到 npm"]
+  done["完成"]
+
+  push --> check
+  check -->|是| create_pr
+  check -->|否| done
+  create_pr --> merge
+  merge --> version
+  version --> publish
+  publish --> npm
+  npm --> done
+</div>
+
+<p>每次合并到 main 后，如果有未处理的 changeset 文件，Action 自动创建一个"Version Packages" PR。这个 PR 包含版本号更新和 CHANGELOG 生成。当这个 PR 被合并，Action 自动执行 <code>changeset publish</code> 发布到 npm。</p>
+
+<div class="callout callout-pitfall">
+  <p><strong>不要手动修改版本号！</strong>如果你手动改了 <code>package.json</code> 的 version，Changesets 的状态追踪会混乱。版本号应该只由 <code>changeset version</code> 管理。同理，不要手动删除 changeset 文件——它们会在 <code>version</code> 命令执行后自动清理。</p>
+</div>
+
+<!-- ==================== 第六部分 ==================== -->
+<h2>六、oxlint + oxfmt：新趋势</h2>
+
+<p>OXC 项目用 Rust 实现了前端工具链的核心工具。这是 2025-2026 年最值得关注的方向之一。</p>
+
+<h3>6.1 oxlint：比 ESLint 快 100 倍</h3>
+
+<p>oxlint 是 OXC 项目的核心产物，用 Rust 编写的 JavaScript/TypeScript linter。</p>
+
+<table>
+  <thead>
+    <tr><th>维度</th><th>ESLint</th><th>oxlint</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>速度</td>
+      <td>万行代码约 1-2 秒</td>
+      <td>万行代码约 10-20 毫秒</td>
+    </tr>
+    <tr>
+      <td>规则覆盖</td>
+      <td>2000+ 规则（含插件）</td>
+      <td>500+ 核心规则（持续增加）</td>
+    </tr>
+    <tr>
+      <td>自定义插件</td>
+      <td>支持（JS 编写）</td>
+      <td>不支持</td>
+    </tr>
+    <tr>
+      <td>TypeScript</td>
+      <td>需要 @typescript-eslint</td>
+      <td>原生支持</td>
+    </tr>
+    <tr>
+      <td>React/Vue</td>
+      <td>需要额外插件</td>
+      <td>内置规则</td>
+    </tr>
+    <tr>
+      <td>成熟度</td>
+      <td>非常成熟（10+ 年）</td>
+      <td>稳定（v1.x），但生态仍在追赶</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3>6.2 在 monorepo 中使用 oxlint</h3>
+
+<pre><code># 安装 oxlint
+pnpm add -Dw oxlint</code></pre>
+
+<p>在根 <code>package.json</code> 中添加脚本：</p>
+
+<pre><code>{
+  "scripts": {
+    "lint": "oxlint .",
+    "lint:fix": "oxlint . --fix"
+  }
+}</code></pre>
+
+<p>oxlint 零配置即可工作——它内置了 TypeScript、React、Vue 的常用规则。如果需要自定义规则，创建 <code>.oxlintrc.json</code>：</p>
+
+<pre><code>// .oxlintrc.json
+{
+  "rules": {
+    "no-debugger": "error",
+    "no-console": "warn",
+    "react-hooks/rules-of-hooks": "error"
+  }
+}</code></pre>
+
+<h3>6.3 oxlint 的定位：渐进替代，而非完全替代</h3>
+
+<div class="callout callout-trend">
+  <p>oxlint 目前不支持自定义 ESLint 插件。如果你的项目依赖 <code>eslint-plugin-react-hooks</code> 等自定义规则，应该先用 oxlint 做"快速子集"检查，ESLint 做"深度检查"。两者可以共存：</p>
+  <p><code>"scripts": { "lint:fast": "oxlint .", "lint:deep": "eslint ." }</code></p>
+  <p>开发时用 <code>lint:fast</code>（毫秒级反馈），CI 和发版前用 <code>lint:deep</code>（完整检查）。随着 oxlint 规则覆盖增加，逐步迁移。</p>
+</div>
+
+<h3>6.4 oxfmt：Prettier 的替代者（观望中）</h3>
+
+<p>oxfmt 是 OXC 项目的格式化工具，目标是替代 Prettier。性能比 Prettier 快 30 倍，但刚发布不久，规则覆盖不全，格式化结果与 Prettier 不完全一致。</p>
+
+<p>建议：<strong>目前继续用 Prettier</strong>，关注 oxfmt 的发展。当它的格式化结果与 Prettier 完全兼容时再考虑迁移。不要在生产项目中贸然切换——格式不一致会导致大量无意义的 diff。</p>
+
+<div class="callout callout-analogy">
+  <p>前端类比：oxlint/oxfmt 之于 ESLint/Prettier，就像 esbuild 之于 Webpack——用 Rust 重写，性能碾压，但生态需要时间追赶。esbuild 已经成功替代了 Webpack 在库构建领域的地位，但应用构建领域 Vite 仍然主导。oxlint 的轨迹可能类似——先在速度敏感场景（大型 monorepo、CI）站稳脚跟，再逐步扩展到全场景。</p>
+</div>
+
+<!-- ==================== 第七部分 ==================== -->
+<h2>七、完整配置一览</h2>
+
+<p>经过 L4，你的 monorepo 根目录新增了这些文件和配置：</p>
+
+<pre><code>my-design/
+├── package.json               # 新增: simple-git-hooks + prepare 脚本
+├── lint-staged.config.js      # L4 新增: 暂存文件检查配置
+├── commitlint.config.js       # L4 新增: commit message 校验
+├── .oxlintrc.json             # L4 新增: oxlint 配置（可选）
+│
+├── .changeset/
+│   └── config.json            # L3: Changesets 配置
+│
+├── .github/
+│   └── workflows/
+│       ├── pr-check.yml       # L4 新增: PR 检查流水线
+│       └── release.yml        # L4 新增: 自动发版流水线
+│
+├── packages/                  # L1-L3 的包...
+└── apps/</code></pre>
+
+<p>根 <code>package.json</code> 中与 L4 相关的变更：</p>
+
+<pre><code>{
+  "scripts": {
+    "build": "turbo build",
+    "dev": "turbo dev",
+    "lint": "oxlint .",
+    "lint:deep": "eslint .",
+    "lint:fix": "oxlint . --fix",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "typecheck": "turbo typecheck",
+    "test": "turbo test",
+    "clean": "turbo clean",
+    "prepare": "simple-git-hooks"
+  },
+  "simple-git-hooks": {
+    "pre-commit": "npx lint-staged",
+    "commit-msg": "npx commitlint --edit $1"
+  },
+  "devDependencies": {
+    "simple-git-hooks": "^2.11.0",
+    "lint-staged": "^15.2.0",
+    "@commitlint/cli": "^19.6.0",
+    "@commitlint/config-conventional": "^19.6.0",
+    "oxlint": "^1.0.0"
+  }
+}</code></pre>
+
+<!-- ==================== 第八部分 ==================== -->
+<h2>八、验证：让门禁跑起来</h2>
+
+<pre><code># 1. 激活 git hooks
+npx simple-git-hooks
+
+# 2. 测试 commitlint
+git commit -m "update button"
+# 应该被拒绝（缺少 type）
+
+git commit -m "feat(button): 新增 loading 状态"
+# 应该通过
+
+# 3. 测试 lint-staged
+echo "const x: any = 1" > packages/utils/src/test.ts
+git add packages/utils/src/test.ts
+git commit -m "test: lint-staged check"
+# 应该触发 eslint --fix + prettier --write
+
+# 4. 测试 oxlint
+pnpm lint
+# 应该毫秒级完成
+
+# 5. 测试 changeset status
+pnpm changeset status --since=main
+# 如果有 changeset 文件，应该通过
+# 如果没有，应该报错
+
+# 6. 验证完整 PR 流程
+git checkout -b feat/counter
+# 修改代码 + 写 changeset
+pnpm changeset
+git add .
+git commit -m "feat(utils): add useCounter hook"
+git push
+# 在 GitHub 上创建 PR，CI 应该自动检查 changeset</code></pre>
+
+<!-- ==================== 第九部分 ==================== -->
+<h2>九、L4 升级标准自查</h2>
+
+<div class="level-card">
+  <h3>L4 升级检查清单</h3>
+
+  <p><strong>概念层：</strong></p>
+  <p>能写出符合 Conventional Commits 规范的 commit message，包括 type、scope、subject、body、footer。</p>
+  <p>能解释 <code>pre-commit</code> 和 <code>commit-msg</code> 两个 hook 的执行时机和各自职责。</p>
+  <p>能解释 lint-staged 的工作原理——只检查暂存文件，不做全量检查。</p>
+  <p>能对比 oxlint 和 ESLint 的优劣，说出至少三个 oxlint 的限制。</p>
+
+  <p><strong>实操层：</strong></p>
+  <p>配置 simple-git-hooks + lint-staged + commitlint，不合规的 commit 被拒绝。</p>
+  <p>配置 CI 中检查 PR 是否包含 changeset。</p>
+  <p>配置 Changesets 自动发版 Action。</p>
+  <p>能解释 <code>prepare</code> 脚本的作用——<code>pnpm install</code> 后自动激活 hooks。</p>
+</div>
+
+<div class="callout callout-tip">
+  <p>L4 完成后，你的团队协作已经有了完整的质量门禁。下一课 L5 将进入组件库架构设计——tokens、core、components 三层架构，以及 headless 组件模式。</p>
+</div>
+
+<!-- Interactive Quiz -->
+<div class="quiz">
+  <h3>课后自测</h3>
+
+  <div class="quiz-question" data-answer="1">
+    <p>1. Conventional Commits 中，<code>fix(utils): 修复格式化函数</code> 的 type 是什么？</p>
+    <ul class="quiz-options">
+      <li data-index="0">utils</li>
+      <li data-index="1">fix</li>
+      <li data-index="2">修复格式化函数</li>
+      <li data-index="3">patch</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question" data-answer="2">
+    <p>2. lint-staged 检查的是哪些文件？</p>
+    <ul class="quiz-options">
+      <li data-index="0">所有修改过的文件</li>
+      <li data-index="1">所有文件</li>
+      <li data-index="2">Git 暂存区（staged）的文件</li>
+      <li data-index="3">最近一次 commit 修改的文件</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question" data-answer="0">
+    <p>3. <code>commit-msg</code> hook 在什么时候执行？</p>
+    <ul class="quiz-options">
+      <li data-index="0">用户输入 commit message 后、commit 创建前</li>
+      <li data-index="1">commit 创建后、push 前</li>
+      <li data-index="2">push 到远程后</li>
+      <li data-index="3">PR 合并时</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question" data-answer="3">
+    <p>4. oxlint 相比 ESLint 的主要限制是什么？</p>
+    <ul class="quiz-options">
+      <li data-index="0">速度太慢</li>
+      <li data-index="1">不支持 TypeScript</li>
+      <li data-index="2">不支持 React 规则</li>
+      <li data-index="3">不支持自定义插件</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question" data-answer="1">
+    <p>5. Changesets 的 GitHub Action 在什么时候创建"Version Packages" PR？</p>
+    <ul class="quiz-options">
+      <li data-index="0">每次 push 到任何分支时</li>
+      <li data-index="1">push 到 main 后，如果有未处理的 changeset 文件</li>
+      <li data-index="2">PR 创建时</li>
+      <li data-index="3">npm 发布后</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+</div>
+
+<script>
+document.querySelectorAll('.quiz-question').forEach(function(question) {
+  var correctIndex = question.getAttribute('data-answer');
+  var options = question.querySelectorAll('.quiz-options li');
+  var feedback = question.querySelector('.quiz-feedback');
+
+  options.forEach(function(option) {
+    option.addEventListener('click', function() {
+      options.forEach(function(o) { o.classList.remove('correct', 'wrong'); });
+      var selectedIndex = option.getAttribute('data-index');
+      if (selectedIndex === correctIndex) {
+        option.classList.add('correct');
+        feedback.textContent = '正确！';
+        feedback.className = 'quiz-feedback show correct-fb';
+      } else {
+        option.classList.add('wrong');
+        options[parseInt(correctIndex)].classList.add('correct');
+        feedback.textContent = '不对，看看正确答案高亮的那个选项。';
+        feedback.className = 'quiz-feedback show wrong-fb';
+      }
+    });
+  });
+});
+</script>
+
+<div class="lesson-footer">
+  <p><strong>参考资料：</strong></p>
+  <p><a href="https://www.conventionalcommits.org/">Conventional Commits 规范</a></p>
+  <p><a href="https://github.com/toplenboren/simple-git-hooks">simple-git-hooks 仓库</a></p>
+  <p><a href="https://github.com/okonet/lint-staged">lint-staged 仓库</a></p>
+  <p><a href="https://commitlint.js.org/">commitlint 官方文档</a></p>
+  <p><a href="https://github.com/changesets/changesets/blob/main/docs/automating-changesets.md">Changesets CI 集成文档</a></p>
+  <p><a href="https://oxc.rs/docs/guide/usage/linter.html">oxlint 使用指南</a></p>
+</div>
+
+<div class="lesson-nav">
+  <a href="0004-build-and-publish.html">← 上一课：L3 构建与发布</a>
+  <a href="../ROADMAP.md">查看完整路线图 →</a>
+</div>
+
+<p style="margin-top: var(--space-xl); padding: var(--space-md); background: var(--accent-light); border-radius: 8px; font-family: var(--font-ui); font-size: 0.9rem; color: var(--accent-dark);">
+  <strong>有疑问？</strong> 随时向 agent 提问，他是你的老师，可以帮你澄清任何不清楚的概念。
+</p>
+
+</body>
+</html>

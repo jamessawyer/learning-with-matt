@@ -1,0 +1,710 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>package.json 速查手册</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <script>mermaid.initialize({ startOnLoad: true, theme: 'base', themeVariables: { primaryColor: '#dcfce7', primaryTextColor: '#15803d', primaryBorderColor: '#16a34a', lineColor: '#16a34a', secondaryColor: '#f0fdf4', tertiaryColor: '#ecfdf5' } });</script>
+  <style>
+    .field-card {
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: var(--space-lg);
+      margin-bottom: var(--space-lg);
+      background: var(--bg-card);
+      transition: box-shadow 0.2s;
+    }
+    .field-card:hover {
+      box-shadow: 0 4px 20px rgba(22, 163, 74, 0.1);
+    }
+    .field-card h3 {
+      margin-top: 0;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .field-tag {
+      display: inline-block;
+      font-size: 0.7rem;
+      padding: 2px 10px;
+      border-radius: 999px;
+      font-weight: 600;
+      letter-spacing: 0.03em;
+      vertical-align: middle;
+    }
+    .tag-required { background: #fee2e2; color: #991b1b; }
+    .tag-legacy { background: #fef3c7; color: #92400e; }
+    .tag-modern { background: #dcfce7; color: #166534; }
+    .tag-typescript { background: #dbeafe; color: #1e40af; }
+    .tag-publish { background: #f3e8ff; color: #6b21a8; }
+    .tag-treeshake { background: #fce7f3; color: #9d174d; }
+    .priority-bar {
+      display: flex;
+      border-radius: 8px;
+      overflow: hidden;
+      margin: var(--space-md) 0;
+      font-size: 0.85rem;
+      font-weight: 600;
+      text-align: center;
+    }
+    .priority-bar > div {
+      padding: 10px 0;
+      flex: 1;
+      color: #fff;
+      min-width: 0;
+    }
+    .priority-bar .p1 { background: #16a34a; }
+    .priority-bar .p2 { background: #22c55e; }
+    .priority-bar .p3 { background: #86efac; color: #14532d; }
+    .priority-bar .p4 { background: #bbf7d0; color: #14532d; }
+    .resolution-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: var(--space-md) 0;
+      font-size: 0.9rem;
+    }
+    .resolution-table th {
+      background: var(--accent);
+      color: #fff;
+      padding: 10px 14px;
+      text-align: left;
+      font-weight: 600;
+    }
+    .resolution-table td {
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border);
+    }
+    .resolution-table tr:nth-child(even) { background: var(--bg-code); }
+    .resolution-table code {
+      background: #dcfce7;
+      color: #166534;
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-size: 0.85rem;
+    }
+    .check { color: #16a34a; font-weight: bold; }
+    .cross { color: #dc2626; font-weight: bold; }
+    .dash { color: #9ca3af; }
+    .scenario-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: var(--space-md);
+      margin: var(--space-md) 0;
+    }
+    .scenario-card {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: var(--space-md);
+      background: var(--bg-card);
+    }
+    .scenario-card h4 {
+      margin: 0 0 8px 0;
+      color: var(--accent);
+      font-size: 0.95rem;
+    }
+    .scenario-card p {
+      font-size: 0.88rem;
+      margin: 0;
+      color: var(--text-secondary);
+    }
+  </style>
+</head>
+<body>
+
+<div class="lesson-meta">
+  <span>参考手册</span>
+  <span>配合 L3 构建与发布 使用</span>
+  <span>速查表</span>
+</div>
+
+<h1>package.json 速查手册</h1>
+
+<p>对于组件库开发者来说，<code>package.json</code> 不只是"项目名称和版本号"——它是你的包与外部世界的<strong>契约</strong>。它告诉打包工具从哪里入口、告诉 TypeScript 去哪里找类型、告诉 npm 该发布哪些文件、告诉 bundler 哪些模块可以被 tree-shake。本手册按照"消费方视角"逐一拆解每个关键字段。</p>
+
+<!-- ==================== 入口点 ==================== -->
+<h2>一、入口点字段：告诉世界"从哪里找到我"</h2>
+
+<p>一个 npm 包发布后，消费方 <code>import</code> 你的包时，打包工具/Node.js 需要知道去读哪个文件。以下字段就是用来回答这个问题的。它们的优先级从高到低：</p>
+
+<div class="priority-bar">
+  <div class="p1">exports</div>
+  <div class="p2">module</div>
+  <div class="p3">main</div>
+  <div class="p4">browser</div>
+</div>
+
+<p style="text-align:center; font-size:0.85rem; color:var(--text-secondary);">▲ 入口字段优先级从高到低。现代工具链优先读 <code>exports</code>，不存在时回退到 <code>module</code> → <code>main</code></p>
+
+<!-- exports -->
+<div class="field-card">
+  <h3>
+    <code>exports</code>
+    <span class="field-tag tag-modern">现代标准</span>
+    <span class="field-tag tag-required">最优先</span>
+  </h3>
+
+  <p>Node.js 12.7+ 引入的<strong>条件导出</strong>机制。它是包的"官方 API 表面"——<strong>一旦定义了 exports，包外只能访问 exports 中声明的路径</strong>，其他任何文件路径都会被拒绝（即使物理存在）。这是它和旧字段最本质的区别：exports 既是入口映射，也是访问控制。</p>
+
+  <pre><code>{
+  "name": "@my-org/button",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.mjs",
+      "require": "./dist/index.cjs",
+      "default": "./dist/index.mjs"
+    },
+    "./utils": {
+      "types": "./dist/utils.d.ts",
+      "import": "./dist/utils.mjs",
+      "require": "./dist/utils.cjs"
+    },
+    "./styles/*": "./dist/styles/*"
+  }
+}</code></pre>
+
+  <p><strong>条件顺序至关重要</strong>——从上到下匹配，第一个命中的条件生效。<code>types</code> 必须放在最前面，否则 TypeScript 会忽略它（这是 TypeScript 的硬性要求，不是推荐）。</p>
+
+  <table class="resolution-table">
+    <thead>
+      <tr><th>条件名</th><th>触发场景</th><th>说明</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>types</code></td><td>TypeScript 类型检查</td><td>必须放第一位，指向 .d.ts 文件</td></tr>
+      <tr><td><code>import</code></td><td>ESM import 语句</td><td>现代 bundler 和 Node ESM 使用</td></tr>
+      <tr><td><code>require</code></td><td>CommonJS require()</td><td>Node.js CJS 和旧版工具使用</td></tr>
+      <tr><td><code>default</code></td><td>兜底</td><td>以上条件都不匹配时使用</td></tr>
+      <tr><td><code>node</code></td><td>Node.js 环境</td><td>区分浏览器 vs Node 环境</td></tr>
+      <tr><td><code>browser</code></td><td>浏览器环境</td><td>bundler 构建时匹配</td></tr>
+    </tbody>
+  </table>
+
+  <div class="callout callout-pitfall">
+    <p><strong>常见错误：</strong>忘记 <code>types</code> 条件或把它放在 <code>import</code>/<code>require</code> 后面——TypeScript 只检查第一个匹配的条件，如果 <code>types</code> 不在最前面，类型推导会静默失败。另一个常见错误是定义了 <code>exports</code> 后忘记暴露某个子路径，导致消费方报 <code>ERR_PACKAGE_PATH_NOT_EXPORTED</code>。</p>
+  </div>
+
+  <div class="callout callout-tip">
+    <p><strong>组件库实践：</strong>对于组件库，推荐为每个子模块都定义独立的导出路径（如上面的 <code>./utils</code>），这样消费方可以按需引入，避免加载整个包。通配符 <code>"./styles/*"</code> 可以批量映射目录下的文件。</p>
+  </div>
+</div>
+
+<!-- main -->
+<div class="field-card">
+  <h3>
+    <code>main</code>
+    <span class="field-tag tag-legacy">传统字段</span>
+  </h3>
+
+  <p>CommonJS 时代的入口点。当消费方执行 <code>require('@my-org/button')</code> 且包没有定义 <code>exports</code> 时，Node.js 会读取 <code>main</code> 字段指定的文件。</p>
+
+  <pre><code>{
+  "main": "./dist/index.cjs"
+}</code></pre>
+
+  <p>在现代项目中，<code>main</code> 的角色是<strong>向后兼容的兜底</strong>。如果你的包定义了 <code>exports</code>，那么 <code>main</code> 只在极老的 Node.js 版本（&lt;12.7）或不支持条件导出的工具中生效。但为了兼容性，建议始终保留。</p>
+
+  <div class="callout callout-tip">
+    <p><strong>经验法则：</strong>如果 <code>exports</code> 中 <code>require</code> 条件指向 <code>./dist/index.cjs</code>，那 <code>main</code> 也指向同一个文件。保持一致可以避免排查问题时的困惑。</p>
+  </div>
+</div>
+
+<!-- module -->
+<div class="field-card">
+  <h3>
+    <code>module</code>
+    <span class="field-tag tag-legacy">非标准但广泛支持</span>
+  </h3>
+
+  <p>这是一个<strong>非官方标准</strong>但被几乎所有主流 bundler（Webpack、Rollup、Vite、esbuild）支持的字段。当 bundler 以 ESM 模式打包时，会优先读取 <code>module</code> 而非 <code>main</code>。</p>
+
+  <pre><code>{
+  "module": "./dist/index.mjs"
+}</code></pre>
+
+  <p>前端类比：<code>main</code> 和 <code>module</code> 的关系，就像 CSS 中的 <code>font-family</code> 回退列表——bundler 先找 <code>module</code>（ESM），找不到就用 <code>main</code>（CJS）。</p>
+
+  <div class="callout callout-deep">
+    <p><strong>exports vs module 的优先级：</strong>如果包同时定义了 <code>exports</code> 和 <code>module</code>，现代 bundler（Webpack 5+、Vite、Rollup）会优先使用 <code>exports</code> 中的 <code>import</code> 条件。<code>module</code> 只在工具不支持 <code>exports</code> 时才被读取。所以 <code>exports</code> 是"正式入口"，<code>module</code> 是"兼容入口"。</p>
+  </div>
+</div>
+
+<!-- browser -->
+<div class="field-card">
+  <h3>
+    <code>browser</code>
+    <span class="field-tag tag-legacy">传统字段</span>
+  </h3>
+
+  <p>用于指定浏览器环境下的入口文件，或者做模块替换。Webpack 和 Rollup 等 bundler 在 target 为 <code>web</code> 时会读取此字段。</p>
+
+  <pre><code>// 简单形式：指定浏览器入口
+{
+  "browser": "./dist/index.browser.mjs"
+}
+
+// 映射形式：替换 Node 专有模块
+{
+  "browser": {
+    "./src/node-fs.js": "./src/browser-fs.js",
+    "fs": false,
+    "path": "path-browserify"
+  }
+}</code></pre>
+
+  <p>在组件库场景中，<code>browser</code> 字段用得较少——因为组件库本身就是面向浏览器的。但如果你的包中有 Node.js 专用代码需要被替换，这个字段就很有用。<code>false</code> 表示在浏览器环境中将该模块替换为空模块。</p>
+</div>
+
+<!-- imports -->
+<div class="field-card">
+  <h3>
+    <code>imports</code>
+    <span class="field-tag tag-modern">现代标准</span>
+  </h3>
+
+  <p>与 <code>exports</code> 对应，但用于包<strong>内部</strong>的私有导入映射。它允许你在包内部使用 <code>#</code> 前缀的导入路径，映射到实际文件。</p>
+
+  <pre><code>{
+  "imports": {
+    "#utils": "./src/internal/utils.js",
+    "#config": {
+      "node": "./src/config/node.js",
+      "default": "./src/config/browser.js"
+    }
+  }
+}
+
+// 在代码中使用：
+// import { helper } from '#utils';
+// import { dbConfig } from '#config';</code></pre>
+
+  <p>前端类比：如果 <code>exports</code> 是组件的 <code>public</code> API（对外暴露的 props），那 <code>imports</code> 就是组件内部的私有方法——外部不可见，只在包内部使用。</p>
+
+  <div class="callout callout-tip">
+    <p><strong>组件库实践：</strong>在组件库中，<code>imports</code> 非常适合做环境适配。比如 <code>#env</code> 在 Node 环境下指向 SSR 兼容的实现，在浏览器环境下指向 DOM 实现——消费方完全无感知。</p>
+  </div>
+</div>
+
+<!-- ==================== 类型声明 ==================== -->
+<h2>二、类型声明字段</h2>
+
+<div class="field-card">
+  <h3>
+    <code>types</code> / <code>typings</code>
+    <span class="field-tag tag-typescript">TypeScript</span>
+  </h3>
+
+  <p>指向包的 TypeScript 类型声明文件（<code>.d.ts</code>）。</p>
+
+  <pre><code>{
+  "types": "./dist/index.d.ts",
+  "typings": "./dist/index.d.ts"   // 旧写法，等价于 types
+}</code></pre>
+
+  <p><code>typings</code> 是 <code>types</code> 的别名，两者完全等价。早期 TypeScript 只认 <code>typings</code>，后来加了 <code>types</code> 支持。现在统一用 <code>types</code> 即可。</p>
+
+  <table class="resolution-table">
+    <thead>
+      <tr><th>场景</th><th>TypeScript 如何找类型</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>包有 <code>exports</code> 字段</td>
+        <td>从 <code>exports["."].types</code> 条件中读取（必须放在第一位）</td>
+      </tr>
+      <tr>
+        <td>包没有 <code>exports</code>，有 <code>types</code></td>
+        <td>直接读取 <code>types</code> 字段</td>
+      </tr>
+      <tr>
+        <td>包没有 <code>exports</code> 也没有 <code>types</code></td>
+        <td>读取 <code>main</code> 字段，将 <code>.js</code> 替换为 <code>.d.ts</code> 尝试查找</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="callout callout-pitfall">
+    <p><strong>常见错误：</strong>在 <code>exports</code> 中忘记 <code>types</code> 条件。即使你设置了顶层 <code>"types"</code> 字段，一旦定义了 <code>exports</code>，TypeScript 4.7+ 会优先从 <code>exports</code> 中查找类型。如果 <code>exports</code> 中没有 <code>types</code> 条件，类型解析会失败。</p>
+  </div>
+
+  <div class="callout callout-tip">
+    <p><strong>组件库最佳实践：</strong>每个导出子路径都应该有对应的 <code>types</code> 条件。不要只在顶层 <code>types</code> 字段设置一个入口——那样消费方引入子路径时会找不到类型。</p>
+  </div>
+</div>
+
+<!-- ==================== 发布控制 ==================== -->
+<h2>三、发布控制字段</h2>
+
+<div class="field-card">
+  <h3>
+    <code>files</code>
+    <span class="field-tag tag-publish">发布控制</span>
+  </h3>
+
+  <p>白名单机制——控制 <code>npm publish</code> 时<strong>包含哪些文件</strong>。只有在这个数组中列出的文件/目录会被打包进 npm tarball。</p>
+
+  <pre><code>{
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ]
+}</code></pre>
+
+  <p>以下文件<strong>始终包含</strong>，无需在 <code>files</code> 中声明：<code>package.json</code>、<code>README.md</code>、<code>LICENSE</code>、<code>CHANGELOG.md</code>（及其变体如 <code>readme.md</code>、<code>licence</code> 等）。</p>
+
+  <p>以下文件<strong>始终排除</strong>，即使在 <code>files</code> 中声明也无效：<code>node_modules</code>、<code>.git</code>、<code>.DS_Store</code>、<code>npm-debug.log</code> 等。</p>
+
+  <div class="callout callout-analogy">
+    <p>前端类比：<code>files</code> 就像 React 组件的 <code>propTypes</code>——它定义了"对外暴露什么"。不在 <code>files</code> 中的源码（<code>src/</code>）、测试（<code>__tests__/</code>）、配置文件（<code>tsconfig.json</code>）都不会被发布，消费方看不到也不需要。</p>
+  </div>
+
+  <div class="callout callout-pitfall">
+    <p><strong>常见错误：</strong>忘记把 <code>dist</code> 加入 <code>files</code>，导致发布的包里没有任何产物。或者忘记包含 CSS 文件（如 <code>"dist/**/*.css"</code>），导致消费方引入样式时报错。建议发布前用 <code>npm pack --dry-run</code> 预览将要包含的文件列表。</p>
+  </div>
+</div>
+
+<!-- ==================== sideEffects ==================== -->
+<h2>四、Tree-shaking 控制字段</h2>
+
+<div class="field-card">
+  <h3>
+    <code>sideEffects</code>
+    <span class="field-tag tag-treeshake">Tree-shaking</span>
+  </h3>
+
+  <p>告诉 bundler（Webpack、Rollup 等）：这个包里的模块是否有"副作用"。所谓副作用，是指模块被 import 时除了导出变量之外产生的效果——比如修改全局对象、注入 CSS、注册 polyfill 等。</p>
+
+  <pre><code>// 场景 1：纯工具库，没有任何副作用
+{
+  "sideEffects": false
+}
+
+// 场景 2：组件库，CSS 文件有副作用
+{
+  "sideEffects": [
+    "./dist/**/*.css",
+    "./dist/**/styles.js"
+  ]
+}
+
+// 场景 3：所有文件都有副作用（保守策略）
+{
+  "sideEffects": true
+}</code></pre>
+
+  <p>这个字段的重要性在于：当消费方的 bundler 开启 tree-shaking 时，如果某个 import 的模块所在包声明了 <code>"sideEffects": false</code>，且该模块的导出值没有被使用，bundler 就会<strong>整个跳过</strong>这个模块。这通常是你想要的行为——但如果有副作用文件（比如 CSS 注入），它也会被跳过，导致样式丢失。</p>
+
+  <div class="callout callout-analogy">
+    <p>前端类比：想象你在整理书架（tree-shaking）。<code>sideEffects: false</code> 相当于告诉整理者"每本书都是独立的，没在看的都可以收走"。但如果某本书里夹了一张便签纸会掉出来（副作用），你就需要标记 <code>"sideEffects": ["便签书"]</code>，告诉整理者"这本要特殊处理"。</p>
+  </div>
+
+  <table class="resolution-table">
+    <thead>
+      <tr><th>设置值</th><th>含义</th><th>适用场景</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>false</code></td>
+        <td>所有模块均无副作用</td>
+        <td>纯逻辑工具库（无 CSS、无全局修改）</td>
+      </tr>
+      <tr>
+        <td>文件路径数组</td>
+        <td>列出的文件有副作用，其余无</td>
+        <td>组件库（CSS 文件有副作用）</td>
+      </tr>
+      <tr>
+        <td><code>true</code></td>
+        <td>所有模块都有副作用</td>
+        <td>保守策略，不推荐（等于放弃 tree-shaking）</td>
+      </tr>
+      <tr>
+        <td>未设置</td>
+        <td>bundler 假设所有模块都有副作用</td>
+        <td>默认行为，安全但 tree-shaking 效果差</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="callout callout-pitfall">
+    <p><strong>常见错误：</strong>组件库设置 <code>"sideEffects": false</code> 但忘了 CSS 文件有副作用——消费方引入组件后样式全部丢失。解决方案：使用数组形式显式声明 CSS 文件路径。<code>sideEffects: false</code> 只适合纯 JS/TS 工具包。</p>
+  </div>
+</div>
+
+<!-- ==================== 依赖声明 ==================== -->
+<h2>五、依赖声明字段</h2>
+
+<div class="field-card">
+  <h3>
+    <code>dependencies</code> vs <code>devDependencies</code> vs <code>peerDependencies</code>
+  </h3>
+
+  <p>这是组件库开发者最容易混淆的三个字段。它们的区别在于"谁来安装"和"谁在使用"：</p>
+
+  <table class="resolution-table">
+    <thead>
+      <tr><th>字段</th><th>谁安装</th><th>谁运行</th><th>是否打包进产物</th><th>典型用途</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>dependencies</code></td>
+        <td>npm install 时自动安装</td>
+        <td>你的包运行时</td>
+        <td><span class="check">✓</span> 是</td>
+        <td>你的包内部使用的工具库（如 lodash-es）</td>
+      </tr>
+      <tr>
+        <td><code>devDependencies</code></td>
+        <td>仅开发时安装</td>
+        <td>仅开发/构建时</td>
+        <td><span class="cross">✗</span> 否</td>
+        <td>构建工具、测试框架、类型定义</td>
+      </tr>
+      <tr>
+        <td><code>peerDependencies</code></td>
+        <td>消费方负责安装</td>
+        <td>消费方运行时</td>
+        <td><span class="cross">✗</span> 否（由消费方提供）</td>
+        <td>React、Vue 等框架依赖</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <pre><code>{
+  "dependencies": {
+    "lodash-es": "^4.17.21"       // 你的包内部使用，会跟随安装
+  },
+  "devDependencies": {
+    "tsdown": "^1.0.0",           // 构建工具，只在开发时用
+    "typescript": "^5.7.0",       // 编译器，只在开发时用
+    "@types/react": "^19.0.0"     // 类型定义，只在开发时用
+  },
+  "peerDependencies": {
+    "react": ">=18.0.0",          // 由消费方提供，你不能自带一份
+    "react-dom": ">=18.0.0"
+  },
+  "peerDependenciesMeta": {
+    "react-dom": {
+      "optional": true             // 标记为可选（如 SSR 场景不需要）
+    }
+  }
+}</code></pre>
+
+  <div class="callout callout-analogy">
+    <p>前端类比：用 React 组件来理解——<code>dependencies</code> 是组件内部 <code>useState</code> 管理的状态（自己管）；<code>devDependencies</code> 是开发时的 <code>console.log</code>（上线后不需要）；<code>peerDependencies</code> 是组件的 <code>props</code>（必须由父组件/消费方提供，组件自己不能定义默认值）。</p>
+  </div>
+
+  <div class="callout callout-pitfall">
+    <p><strong>组件库最常见的错误：</strong>把 <code>react</code> 放在 <code>dependencies</code> 里。这会导致消费方的项目中出现两个 React 实例——你的包自带一份，消费方自己有一份。结果就是 Hooks 报错"Invalid hook call"。React、Vue 这类框架依赖<strong>必须</strong>放在 <code>peerDependencies</code> 中。</p>
+  </div>
+</div>
+
+<!-- ==================== 完整解析流程图 ==================== -->
+<h2>六、消费方 import 解析流程</h2>
+
+<p>当消费方执行 <code>import { Button } from '@my-org/components'</code> 时，打包工具按以下流程决定加载哪个文件：</p>
+
+<div class="mermaid">
+graph TD
+  A["消费方: import from '@my-org/components'"] --> B{"包有 exports 字段?"}
+  B -- "有" --> C["匹配 exports 中的 '.' 条件"]
+  C --> D{"当前环境?"}
+  D -- "TypeScript" --> E["读取 types 条件"]
+  D -- "ESM import" --> F["读取 import 条件"]
+  D -- "CJS require" --> G["读取 require 条件"]
+  D -- "其他" --> H["读取 default 条件"]
+  B -- "没有" --> I{"bundler 支持 module?"}
+  I -- "是" --> J["读取 module 字段"]
+  I -- "否" --> K["读取 main 字段"]
+</div>
+
+<p>这个流程图解释了为什么 <code>exports</code> 中的条件顺序很重要——TypeScript 只检查第一个匹配的条件。如果你的 <code>exports</code> 是 <code>{ "import": ..., "types": ... }</code>，TypeScript 会匹配到 <code>import</code> 然后去找对应的 <code>.d.ts</code>（找不到），而不会继续检查 <code>types</code> 条件。</p>
+
+<!-- ==================== 实战模板 ==================== -->
+<h2>七、组件库 package.json 实战模板</h2>
+
+<p>下面是一个典型的组件库子包的完整 <code>package.json</code>，综合了上述所有字段：</p>
+
+<pre><code>{
+  "name": "@my-org/button",
+  "version": "1.2.0",
+  "description": "Button component for My Design System",
+  "type": "module",
+
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.mjs",
+      "require": "./dist/index.cjs"
+    },
+    "./styles": {
+      "import": "./dist/styles/index.css",
+      "default": "./dist/styles/index.css"
+    }
+  },
+
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.mjs",
+  "types": "./dist/index.d.ts",
+
+  "sideEffects": [
+    "./dist/styles/**"
+  ],
+
+  "files": [
+    "dist",
+    "README.md",
+    "CHANGELOG.md"
+  ],
+
+  "peerDependencies": {
+    "react": ">=18.0.0",
+    "react-dom": ">=18.0.0"
+  },
+
+  "dependencies": {
+    "@my-org/tokens": "workspace:*",
+    "@my-org/utils": "workspace:*"
+  },
+
+  "devDependencies": {
+    "tsdown": "^1.0.0",
+    "typescript": "^5.7.0",
+    "@types/react": "^19.0.0"
+  },
+
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  }
+}</code></pre>
+
+<div class="callout callout-deep">
+  <p><strong>逐行解读：</strong></p>
+  <p><code>"type": "module"</code> 让包内 <code>.js</code> 文件默认被视为 ESM。配合 <code>exports</code> 中的条件导出，同时提供 ESM 和 CJS 入口。<code>sideEffects</code> 只标记 CSS 文件有副作用，其余 JS 模块允许 bundler tree-shake。<code>workspace:*</code> 让 monorepo 内的包互相引用时使用本地软链接，发布时自动替换为实际版本号。<code>publishConfig.access: "public"</code> 允许发布 scoped 包到公共 npm registry。</p>
+</div>
+
+<!-- ==================== 速查对照表 ==================== -->
+<h2>八、一页速查对照表</h2>
+
+<table class="resolution-table">
+  <thead>
+    <tr><th>字段</th><th>作用</th><th>谁读取它</th><th>组件库必填?</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>name</code></td><td>包名</td><td>npm registry</td><td><span class="check">✓</span></td></tr>
+    <tr><td><code>version</code></td><td>版本号</td><td>npm registry</td><td><span class="check">✓</span></td></tr>
+    <tr><td><code>exports</code></td><td>条件导出 + 访问控制</td><td>Node.js、bundler</td><td><span class="check">✓</span> 强烈推荐</td></tr>
+    <tr><td><code>main</code></td><td>CJS 入口（兜底）</td><td>Node.js CJS</td><td><span class="check">✓</span> 兼容性需要</td></tr>
+    <tr><td><code>module</code></td><td>ESM 入口（非标准）</td><td>Webpack、Rollup、Vite</td><td><span class="check">✓</span> 兼容性需要</td></tr>
+    <tr><td><code>types</code></td><td>类型声明入口</td><td>TypeScript</td><td><span class="check">✓</span></td></tr>
+    <tr><td><code>imports</code></td><td>包内私有导入映射</td><td>Node.js、bundler</td><td><span class="dash">—</span> 可选</td></tr>
+    <tr><td><code>browser</code></td><td>浏览器入口/模块替换</td><td>Webpack、Rollup</td><td><span class="dash">—</span> 可选</td></tr>
+    <tr><td><code>sideEffects</code></td><td>tree-shaking 标记</td><td>Webpack、Rollup</td><td><span class="check">✓</span> 强烈推荐</td></tr>
+    <tr><td><code>files</code></td><td>发布文件白名单</td><td>npm publish</td><td><span class="check">✓</span> 强烈推荐</td></tr>
+    <tr><td><code>peerDependencies</code></td><td>消费方需提供的依赖</td><td>npm（警告）</td><td><span class="check">✓</span> 组件库必须</td></tr>
+    <tr><td><code>dependencies</code></td><td>运行时依赖</td><td>npm install</td><td><span class="check">✓</span> 如有</td></tr>
+    <tr><td><code>devDependencies</code></td><td>开发时依赖</td><td>npm install（开发环境）</td><td><span class="check">✓</span></td></tr>
+    <tr><td><code>publishConfig</code></td><td>发布配置</td><td>npm publish</td><td><span class="dash">—</span> 可选</td></tr>
+  </tbody>
+</table>
+
+<!-- Interactive Quiz -->
+<div class="quiz">
+  <h3>速查自测</h3>
+
+  <div class="quiz-question" data-answer="2">
+    <p>1. 当包同时定义了 <code>exports</code> 和 <code>module</code> 时，现代 bundler（Webpack 5+、Vite）会优先使用哪个？</p>
+    <ul class="quiz-options">
+      <li data-index="0"><code>module</code>，因为它是 ESM 专用字段</li>
+      <li data-index="1">两者同时使用，合并结果</li>
+      <li data-index="2"><code>exports</code> 中的 <code>import</code> 条件</li>
+      <li data-index="3"><code>main</code>，因为它是兜底字段</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question" data-answer="1">
+    <p>2. 组件库的 CSS 文件需要在哪个字段中声明？</p>
+    <ul class="quiz-options">
+      <li data-index="0"><code>"sideEffects": false</code></li>
+      <li data-index="1"><code>"sideEffects": ["./dist/**/*.css"]</code></li>
+      <li data-index="2"><code>"files": ["./dist/**/*.css"]</code> 就够了</li>
+      <li data-index="3">不需要声明，bundler 会自动处理</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question" data-answer="0">
+    <p>3. 在 <code>exports</code> 的条件对象中，<code>types</code> 应该放在什么位置？</p>
+    <ul class="quiz-options">
+      <li data-index="0">必须放在第一个位置</li>
+      <li data-index="1">放在最后一个位置</li>
+      <li data-index="2">放在 <code>import</code> 和 <code>require</code> 之间</li>
+      <li data-index="3">位置无所谓</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question" data-answer="2">
+    <p>4. 组件库的 <code>react</code> 依赖应该声明在哪里？</p>
+    <ul class="quiz-options">
+      <li data-index="0"><code>dependencies</code></li>
+      <li data-index="1"><code>devDependencies</code></li>
+      <li data-index="2"><code>peerDependencies</code></li>
+      <li data-index="3"><code>optionalDependencies</code></li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+</div>
+
+<script>
+document.querySelectorAll('.quiz-question').forEach(function(question) {
+  var correctIndex = question.getAttribute('data-answer');
+  var options = question.querySelectorAll('.quiz-options li');
+  var feedback = question.querySelector('.quiz-feedback');
+
+  options.forEach(function(option) {
+    option.addEventListener('click', function() {
+      options.forEach(function(o) { o.classList.remove('correct', 'wrong'); });
+
+      var selectedIndex = option.getAttribute('data-index');
+
+      if (selectedIndex === correctIndex) {
+        option.classList.add('correct');
+        feedback.textContent = '正确！';
+        feedback.className = 'quiz-feedback show correct-fb';
+      } else {
+        option.classList.add('wrong');
+        options[parseInt(correctIndex)].classList.add('correct');
+        feedback.textContent = '不对，看看正确答案高亮的那个选项。';
+        feedback.className = 'quiz-feedback show wrong-fb';
+      }
+    });
+  });
+});
+</script>
+
+<div class="lesson-footer">
+  <p><strong>参考资料：</strong></p>
+  <p><a href="https://nodejs.org/api/packages.html">Node.js 官方文档 - Packages</a></p>
+  <p><a href="https://www.typescriptlang.org/docs/handbook/modules/reference.html#package-json-exports">TypeScript - Package JSON Exports</a></p>
+  <p><a href="https://tsdown.dev/">tsdown 官方文档</a></p>
+  <p><a href="https://webpack.js.org/guides/tree-shaking/">Webpack - Tree Shaking</a></p>
+</div>
+
+<div class="lesson-nav">
+  <a href="0001-panorama-and-roadmap.html">← 上一课：全景图与路线图</a>
+  <a href="../ROADMAP.md">查看完整路线图 →</a>
+</div>
+
+<p style="margin-top: var(--space-xl); padding: var(--space-md); background: var(--accent-light); border-radius: 8px; font-family: var(--font-ui); font-size: 0.9rem; color: var(--accent-dark);">
+  <strong>有疑问？</strong> 随时向 agent 提问，他是你的老师，可以帮你澄清任何不清楚的概念。
+</p>
+
+</body>
+</html>

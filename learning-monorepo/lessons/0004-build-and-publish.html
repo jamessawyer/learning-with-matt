@@ -1,0 +1,810 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>L3 - 构建与发布</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <script>mermaid.initialize({ startOnLoad: true, theme: 'base', themeVariables: { primaryColor: '#dcfce7', primaryTextColor: '#15803d', primaryBorderColor: '#16a34a', lineColor: '#16a34a', secondaryColor: '#f0fdf4', tertiaryColor: '#ecfdf5' } });</script>
+</head>
+<body>
+
+<div class="lesson-meta">
+  <span>第四课</span>
+  <span>预计阅读：35 分钟</span>
+  <span>Level 3 核心</span>
+  <span>含动手实操</span>
+</div>
+
+<div class="progress-bar">
+  <div class="progress-step active"></div>
+  <div class="progress-step active"></div>
+  <div class="progress-step active"></div>
+  <div class="progress-step active"></div>
+  <div class="progress-step"></div>
+  <div class="progress-step"></div>
+</div>
+
+<h1>L3 - 构建与发布</h1>
+
+<p>L1 让你的 monorepo 有了骨架，L2 让神经系统运转起来。L3 要解决一个更实际的问题：<strong>让你的包能被别人安装使用</strong>。这涉及三件事：用 tsdown 构建出正确的产物格式（ESM + CJS + 类型声明），用 <code>exports</code> 字段给消费方指路，用 Changesets 管理版本和发布。前端类比：如果 L1-L2 是盖好了工厂，L3 就是让产品上线销售——包装、贴标签、发货。</p>
+
+<div class="mermaid">
+graph LR
+  src["src/index.ts"]
+  tsdown["tsdown 构建"]
+  esm["dist/index.js"]
+  cjs["dist/index.cjs"]
+  dts["dist/index.d.ts"]
+
+  src --> tsdown
+  tsdown --> esm
+  tsdown --> cjs
+  tsdown --> dts
+</div>
+
+<!-- ==================== 第一部分 ==================== -->
+<h2>一、库构建 vs 应用构建</h2>
+
+<p>这是很多前端开发者转做组件库时最容易混淆的点。应用构建（你平时用 Webpack/Vite 做的事）和库构建的目标完全不同：</p>
+
+<table>
+  <thead>
+    <tr><th>维度</th><th>应用构建</th><th>库构建</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>目标</td>
+      <td>打成一个可部署的 bundle</td>
+      <td>输出可被 import 的模块文件</td>
+    </tr>
+    <tr>
+      <td>产物</td>
+      <td>HTML + JS bundle + CSS</td>
+      <td>.js（ESM）+ .cjs（CJS）+ .d.ts（类型）</td>
+    </tr>
+    <tr>
+      <td>依赖处理</td>
+      <td>全部打包进 bundle</td>
+      <td>保留 import 语句，依赖由消费方提供</td>
+    </tr>
+    <tr>
+      <td>Tree-shaking</td>
+      <td>可选优化</td>
+      <td>必须支持——消费方只用到部分功能</td>
+    </tr>
+    <tr>
+      <td>代码分割</td>
+      <td>按路由/组件懒加载</td>
+      <td>保留模块结构，让消费方自行打包</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="callout callout-analogy">
+  <p>前端类比：应用构建像打包行李——所有东西塞一个箱子，到了目的地再拿出来。库构建像整理书架——每本书独立摆放，读者按需取用。你不需要把整本书的内容都塞进读者的脑子里，只需要把书放到书架上，让读者自己翻。</p>
+</div>
+
+<p>这意味着组件库的构建工具有几个核心职责：保留 ESM 的 <code>import/export</code> 语句（让消费方的打包工具能 Tree-shaking）；同时输出 CJS 格式（兼容 Node.js 的 <code>require()</code>）；生成 <code>.d.ts</code> 类型声明（让 TypeScript 消费方能获得类型提示）；把 <code>peerDependencies</code>（如 React）标记为外部依赖，不打包进产物。</p>
+
+<!-- ==================== 第二部分 ==================== -->
+<h2>二、tsdown 实战</h2>
+
+<p>tsdown 是基于 Rolldown（Rust 实现的 Rollup）的零配置 TypeScript 库打包工具，由 Vue 团队推出。它已被 oxc、Linear、Vite+、Supabase、Sentry 等大型项目采用，是 2026 年库构建的首选。相比基于 esbuild 的 tsup，tsdown 底层使用 Rust 实现，构建性能更强，且与 Vite+ 生态深度整合。</p>
+
+<h3>2.1 安装</h3>
+
+<pre><code># 在每个需要构建的子包中安装
+pnpm --filter @my-org/utils add -D tsdown</code></pre>
+
+<div class="callout callout-tip">
+  <p>tsdown 也可以安装在根目录的 <code>devDependencies</code> 中，供所有子包共用一份二进制。但每个子包的 <code>scripts.build</code> 仍然需要独立声明，因为 Turborepo 是按包粒度执行任务的。</p>
+</div>
+
+<h3>2.2 基本配置</h3>
+
+<p>以 <code>@my-org/utils</code> 为例：</p>
+
+<pre><code>// packages/utils/tsdown.config.ts
+import { defineConfig } from 'tsdown'
+
+export default defineConfig({
+  entry: ['src/index.ts'],
+  format: ['esm', 'cjs'],       // 同时输出 ESM 和 CJS
+  dts: true,                     // 生成 .d.ts 类型声明
+  clean: true,                   // 构建前清空 dist
+  sourcemap: true,
+  external: ['react', 'vue'],    // 不打包 peerDependencies
+})</code></pre>
+
+<p>这个配置看起来简单，但它做了很多事。让我们逐一拆解每个选项的含义和为什么需要它：</p>
+
+<table>
+  <thead>
+    <tr><th>选项</th><th>作用</th><th>为什么需要</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>entry</code></td>
+      <td>入口文件</td>
+      <td>告诉 tsdown 从哪里开始打包。支持多入口，比如 <code>{ main: 'src/index.ts', button: 'src/button.ts' }</code></td>
+    </tr>
+    <tr>
+      <td><code>format</code></td>
+      <td>输出格式</td>
+      <td><code>esm</code> 给现代打包工具用，<code>cjs</code> 给 Node.js 的 <code>require()</code> 用。双格式确保最大兼容性</td>
+    </tr>
+    <tr>
+      <td><code>dts</code></td>
+      <td>生成类型声明</td>
+      <td>消费方用 TypeScript 时能获得类型提示和检查。设为 <code>true</code> 会使用 rolldown-plugin-dts</td>
+    </tr>
+    <tr>
+      <td><code>clean</code></td>
+      <td>构建前清空 dist</td>
+      <td>避免旧产物残留导致版本混乱</td>
+    </tr>
+    <tr>
+      <td><code>sourcemap</code></td>
+      <td>生成 sourcemap</td>
+      <td>消费方调试时能定位到源码行号</td>
+    </tr>
+    <tr>
+      <td><code>external</code></td>
+      <td>标记外部依赖</td>
+      <td>React、Vue 这类 peerDependency 不应被打包进产物，否则会出现"两个 React 实例"的幽灵 bug</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3>2.3 构建产物</h3>
+
+<p>执行 <code>pnpm --filter @my-org/utils build</code> 后，<code>dist/</code> 目录的产物结构：</p>
+
+<pre><code>packages/utils/dist/
+├── index.js          # ESM 格式（给 import 用）
+├── index.js.map      # ESM sourcemap
+├── index.cjs         # CJS 格式（给 require 用）
+├── index.cjs.map     # CJS sourcemap
+├── index.d.ts        # 类型声明
+└── index.d.ts.map    # 类型声明 sourcemap</code></pre>
+
+<p>看看 ESM 产物长什么样——注意 <code>react</code> 被保留为外部 import：</p>
+
+<pre><code>// packages/utils/dist/index.js（简化版）
+import { useState, useCallback } from 'react';
+
+function useCounter(initial = 0) {
+  const [count, setCount] = useState(initial);
+  const increment = useCallback(() => setCount(c => c + 1), []);
+  const decrement = useCallback(() => setCount(c => c - 1), []);
+  return { count, increment, decrement };
+}
+
+export { useCounter };
+//# sourceMappingURL=index.js.map</code></pre>
+
+<div class="callout callout-deep">
+  <p>为什么 <code>react</code> 必须保留为外部 import？假设你把 React 打包进了 utils 的产物，消费方的应用也有一份 React。运行时就会有两个 React 实例——React 的 Hooks 依赖内部状态（fiber 节点），两个实例意味着两套状态，Hooks 会直接报错："Invalid hook call"。所以 React、Vue 这类框架必须通过 <code>external</code> 排除，让消费方提供唯一实例。</p>
+</div>
+
+<h3>2.4 在 package.json 中声明 build 脚本</h3>
+
+<pre><code>// packages/utils/package.json
+{
+  "name": "@my-org/utils",
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "build": "tsdown",
+    "dev": "tsdown --watch"
+  },
+  "devDependencies": {
+    "tsdown": "^0.12.0"
+  },
+  "peerDependencies": {
+    "react": ">=18"
+  },
+  "peerDependenciesMeta": {
+    "react": { "optional": true }
+  }
+}</code></pre>
+
+<p><code>"type": "module"</code> 告诉 Node.js 把 <code>.js</code> 文件当作 ESM 处理。这是 2026 年的默认选择——如果你的包不需要支持非常老的 Node.js 版本，永远设为 <code>module</code>。</p>
+
+<p><code>dev: tsdown --watch</code> 在开发时监听文件变化自动重新构建，配合文档站或 Storybook 开发时非常有用。</p>
+
+<!-- ==================== 第三部分 ==================== -->
+<h2>三、exports 字段：包的"门面"</h2>
+
+<p>构建产物出来了，下一步是告诉消费方"从哪里 import 什么"。这就是 <code>package.json</code> 的 <code>exports</code> 字段——它是包的入口路由表。</p>
+
+<h3>3.1 基本用法</h3>
+
+<pre><code>// packages/utils/package.json
+{
+  "name": "@my-org/utils",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    }
+  }
+}</code></pre>
+
+<p>当消费方写 <code>import { useCounter } from '@my-org/utils'</code> 时，Node.js / 打包工具会查询 <code>exports["."]</code>，根据当前环境选择对应的文件：ESM 环境走 <code>import</code>，CJS 环境走 <code>require</code>，TypeScript 走 <code>types</code>。</p>
+
+<div class="callout callout-pitfall">
+  <p><strong>关键顺序：</strong><code>types</code> 必须放在 <code>exports</code> 条件对象的<strong>第一个</strong>。TypeScript 按顺序匹配条件，如果 <code>types</code> 不在最前面，TypeScript 可能匹配到 <code>import</code> 或 <code>require</code> 的 JS 文件，导致类型丢失。这是 TypeScript 的硬性要求，不是建议。</p>
+</div>
+
+<h3>3.2 多入口导出</h3>
+
+<p>组件库经常需要"子路径导入"——消费方不想 import 整个库，只想 import 某个组件或工具：</p>
+
+<pre><code>// 消费方期望的导入方式
+import { Button } from '@my-org/components'
+import { useCounter } from '@my-org/utils'
+import { formatColor } from '@my-org/utils/color'</code></pre>
+
+<p>要实现 <code>@my-org/utils/color</code> 这种子路径导入，需要在 <code>exports</code> 中声明多个入口：</p>
+
+<pre><code>{
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    },
+    "./color": {
+      "types": "./dist/color.d.ts",
+      "import": "./dist/color.js",
+      "require": "./dist/color.cjs"
+    },
+    "./package.json": "./package.json"
+  }
+}</code></pre>
+
+<p><code>"./package.json"</code> 这个入口看起来奇怪，但很多工具（如 npm、pnpm、一些打包工具）会读取包的 <code>package.json</code>。如果不显式导出，在 Node.js 的 strict mode 下会报 <code>ERR_PACKAGE_PATH_NOT_EXPORTED</code>。</p>
+
+<div class="callout callout-deep">
+  <p><strong>exports 的"围墙花园"效应：</strong>一旦 <code>exports</code> 字段存在，消费方<strong>只能</strong>通过你声明的路径导入。也就是说，如果没声明 <code>"./color"</code>，消费方写 <code>import ... from '@my-org/utils/color'</code> 会直接报错——即使 <code>dist/color.js</code> 文件存在。这与没有 <code>exports</code> 时的行为完全不同（没有 <code>exports</code> 时，任何文件路径都可以被访问）。所以 <code>exports</code> 既是路由表，也是防火墙。</p>
+</div>
+
+<h3>3.3 完整的 package.json 模板</h3>
+
+<p>把 L3 到目前为止的知识整合，一个组件库子包的完整 <code>package.json</code>：</p>
+
+<pre><code>// packages/utils/package.json（完整版）
+{
+  "name": "@my-org/utils",
+  "version": "1.0.0",
+  "description": "Utility functions for my-design system",
+  "type": "module",
+  "license": "MIT",
+
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    },
+    "./package.json": "./package.json"
+  },
+
+  "files": ["dist"],
+
+  "sideEffects": false,
+
+  "scripts": {
+    "build": "tsdown",
+    "dev": "tsdown --watch",
+    "typecheck": "tsc --noEmit",
+    "clean": "rm -rf dist"
+  },
+
+  "peerDependencies": {
+    "react": ">=18"
+  },
+  "peerDependenciesMeta": {
+    "react": { "optional": true }
+  },
+
+  "devDependencies": {
+    "tsdown": "^0.12.0",
+    "typescript": "^5.7.0",
+    "@types/react": "^18.3.0"
+  },
+
+  "publishConfig": {
+    "access": "public"
+  }
+}</code></pre>
+
+<p>几个你可能注意到但前面没讲过的字段：</p>
+
+<table>
+  <thead>
+    <tr><th>字段</th><th>作用</th><th>说明</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>files</code></td>
+      <td>控制 npm publish 包含哪些文件</td>
+      <td>只发布 <code>dist/</code>，不包含 <code>src/</code>、<code>tsconfig.json</code> 等开发文件。减小包体积</td>
+    </tr>
+    <tr>
+      <td><code>sideEffects</code></td>
+      <td>声明包是否有副作用</td>
+      <td><code>false</code> 告诉打包工具"可以安全 Tree-shake"。如果有 CSS 或全局 polyfill，需要改为数组：<code>["*.css"]</code></td>
+    </tr>
+    <tr>
+      <td><code>publishConfig.access</code></td>
+      <td>npm 发布访问级别</td>
+      <td><code>"public"</code> 表示公开包。如果是 scoped 包（<code>@my-org/xxx</code>），npm 默认是 restricted，必须显式设为 public</td>
+    </tr>
+    <tr>
+      <td><code>peerDependenciesMeta</code></td>
+      <td>peerDependency 的元信息</td>
+      <td><code>"optional": true</code> 表示这个 peerDep 不是必须的。utils 包可能在非 React 环境也能用</td>
+    </tr>
+  </tbody>
+</table>
+
+<!-- ==================== 第四部分 ==================== -->
+<h2>四、peerDependencies 深入</h2>
+
+<p>peerDependencies 是组件库最容易出错的依赖类型。让我们彻底搞清楚三种依赖的区别：</p>
+
+<table>
+  <thead>
+    <tr><th>类型</th><th>含义</th><th>谁安装</th><th>典型场景</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>dependencies</code></td>
+      <td>运行时必须的依赖</td>
+      <td>npm 自动安装</td>
+      <td>lodash、date-fns 这类工具库</td>
+    </tr>
+    <tr>
+      <td><code>devDependencies</code></td>
+      <td>开发时用的依赖</td>
+      <td>开发者安装，消费方不安装</td>
+      <td>TypeScript、tsdown、测试工具</td>
+    </tr>
+    <tr>
+      <td><code>peerDependencies</code></td>
+      <td>"我希望消费方提供的依赖"</td>
+      <td>消费方安装</td>
+      <td>react、vue、react-dom</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3>4.1 为什么 React 必须是 peerDependency</h3>
+
+<p>这个问题值得用一个反例来说明。假设你把 React 放在了 <code>dependencies</code> 里：</p>
+
+<pre><code>// 错误示范
+{
+  "dependencies": {
+    "react": "^18.3.0"    // 错误！
+  }
+}</code></pre>
+
+<p>消费方的应用也有一份 <code>"react": "^18.3.0"</code>。npm 安装后，node_modules 里可能出现两份 React：</p>
+
+<pre><code>node_modules/
+├── react                     # 消费方的 React（v18.3.1）
+├── @my-org/
+│   └── components/
+│       └── node_modules/
+│           └── react         # 组件库的 React（v18.3.0）—— 版本不同！</code></pre>
+
+<p>两个 React 实例意味着两个 fiber 树。当你的组件在 <code>useEffect</code> 里操作 DOM，React A 创建的 DOM 节点对 React B 来说是不可见的——Hooks 规则会被打破，应用直接崩溃。</p>
+
+<div class="callout callout-analogy">
+  <p>前端类比：peerDependency 就像酒店要求客人自带牙刷——酒店（消费方应用）提供住宿环境，但牙刷（React）是客人自己的。如果酒店也发一支牙刷（dependencies 里装 React），客人就会有两支牙刷，不知道该用哪支。更糟糕的是，两支牙刷可能型号不同（版本不同），导致不兼容。</p>
+</div>
+
+<h3>4.2 正确的依赖声明</h3>
+
+<pre><code>// packages/components/package.json
+{
+  "dependencies": {
+    // 只有"你自己的"工具库才放这里
+    // 比如你写了一个内部工具函数，不想单独发包
+  },
+  "devDependencies": {
+    "tsdown": "^0.12.0",
+    "@types/react": "^18.3.0"   // 类型声明放 devDependencies
+  },
+  "peerDependencies": {
+    "react": ">=18",             // 消费方必须提供 React 18+
+    "react-dom": ">=18"          // 消费方必须提供 ReactDOM 18+
+  }
+}</code></pre>
+
+<div class="callout callout-tip">
+  <p><strong>@types/react 放哪里？</strong>放 <code>devDependencies</code>。因为类型声明只在开发时需要（TypeScript 编译时），运行时不需要。消费方自己安装 <code>@types/react</code>。注意 <code>@types/react</code> 不应该放在 <code>peerDependencies</code> 中——它是 <code>react</code> 的开发时配套，不是运行时依赖。</p>
+</div>
+
+<!-- ==================== 第五部分 ==================== -->
+<h2>五、Changesets 版本管理</h2>
+
+<p>当 monorepo 有 10 个包时，最头疼的问题来了：改了一行代码，哪些包该升版本号？升 major、minor 还是 patch？CHANGELOG 怎么写？手动管理这些是一场噩梦。Changesets 把这个流程自动化了。</p>
+
+<h3>5.1 Changesets 的工作流</h3>
+
+<div class="mermaid">
+graph TD
+  dev["开发者改代码"]
+  changeset["运行 pnpm changeset"]
+  write["写变更描述 markdown"]
+  pr["随 PR 提交"]
+  version["pnpm changeset version"]
+  publish["pnpm changeset publish"]
+  npm["发布到 npm"]
+
+  dev --> changeset
+  changeset --> write
+  write --> pr
+  pr --> version
+  version --> publish
+  publish --> npm
+</div>
+
+<p>整个流程分四步，我们逐步走一遍。</p>
+
+<h3>5.2 第一步：安装 Changesets</h3>
+
+<pre><code># 在根目录安装
+pnpm add -Dw @changesets/cli
+
+# 初始化配置
+pnpm changeset init</code></pre>
+
+<p><code>changeset init</code> 会在根目录创建 <code>.changeset/</code> 目录和 <code>.changeset/config.json</code> 配置文件：</p>
+
+<pre><code>// .changeset/config.json
+{
+  "$schema": "https://unpkg.com/@changesets/config/schema.json",
+  "changelog": "@changesets/cli/changelog",
+  "commit": false,
+  "fixed": [],
+  "linked": [],
+  "access": "public",
+  "baseBranch": "main",
+  "updateInternalDependencies": "patch",
+  "ignore": []
+}</code></pre>
+
+<p>几个关键配置项：</p>
+
+<table>
+  <thead>
+    <tr><th>配置</th><th>含义</th><th>建议值</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>access</code></td>
+      <td>发布访问级别</td>
+      <td><code>"public"</code>（开源包）或 <code>"restricted"</code>（私有包）</td>
+    </tr>
+    <tr>
+      <td><code>baseBranch</code></td>
+      <td>主分支名</td>
+      <td><code>"main"</code>，Changesets 用它来计算版本差异</td>
+    </tr>
+    <tr>
+      <td><code>updateInternalDependencies</code></td>
+      <td>内部依赖的版本更新策略</td>
+      <td><code>"patch"</code>——当被依赖包升级时，消费方至少升 patch</td>
+    </tr>
+    <tr>
+      <td><code>ignore</code></td>
+      <td>不参与版本管理的包</td>
+      <td>文档站等不需要发布的包：<code>["@my-org/docs"]</code></td>
+    </tr>
+  </tbody>
+</table>
+
+<h3>5.3 第二步：写 changeset</h3>
+
+<p>每次改了代码准备提 PR 时，运行：</p>
+
+<pre><code>pnpm changeset</code></pre>
+
+<p>交互式命令行会问你三个问题：</p>
+
+<pre><code>$ pnpm changeset
+
+? Which packages would you like to create a changeset for?
+  ❯ ◉ @my-org/utils       # 选择受影响的包
+    ◯ @my-org/components
+    ◯ @my-org/tokens
+
+? What kind of change is this for @my-org/utils?
+  ❯ patch    # 选择版本类型
+    minor
+    major
+
+? Please provide a summary of the changes:
+  > Fix useCounter initial value not respecting parameter  # 写描述</code></pre>
+
+<p>这会在 <code>.changeset/</code> 目录下生成一个随机命名的 markdown 文件：</p>
+
+<pre><code>// .changeset/fix-counter-initial.md
+---
+"@my-org/utils": patch
+---
+
+Fix useCounter initial value not respecting parameter</code></pre>
+
+<p>这个文件<strong>必须随 PR 一起提交</strong>到仓库。它不是临时文件——它是版本管理的"选票"。</p>
+
+<h3>5.4 第三步：执行版本更新</h3>
+
+<p>当积累了一些 changeset 文件后，准备发版时运行：</p>
+
+<pre><code>pnpm changeset version</code></pre>
+
+<p>这个命令会做三件事：</p>
+
+<pre><code># 1. 读取所有 .changeset/*.md 文件
+# 2. 根据版本类型更新 package.json 的 version
+#    @my-org/utils: 1.0.0 → 1.0.1（patch）
+# 3. 更新依赖它的包的 package.json
+#    @my-org/components 的 dependencies 中 @my-org/utils 版本同步更新
+# 4. 把变更写入各包的 CHANGELOG.md
+# 5. 删除已处理的 .changeset/*.md 文件（config.json 保留）</code></pre>
+
+<p>然后你提交这些变更，创建一个"Version Packages"的 PR：</p>
+
+<pre><code>git add .
+git commit -m "chore: version packages"
+git push</code></pre>
+
+<div class="callout callout-deep">
+  <p><strong>Changesets 的"级联升级"：</strong>假设你升级了 <code>@my-org/tokens</code> 的 minor 版本（1.0.0 → 1.1.0），而 <code>@my-org/utils</code> 依赖了 tokens。Changesets 会自动把 utils 也升一个 patch 版本（1.0.0 → 1.0.1），因为它的依赖变了。这就是 <code>updateInternalDependencies: "patch"</code> 的作用——确保消费方总能拿到最新的内部依赖。</p>
+</div>
+
+<h3>5.5 第四步：发布到 npm</h3>
+
+<pre><code># 先登录 npm（如果还没登录）
+npm login
+
+# 发布所有已版本化的包
+pnpm changeset publish</code></pre>
+
+<p>这个命令会：</p>
+
+<pre><code># 1. 对每个 version 已更新但还没发布的包执行 npm publish
+# 2. 给发布的包打 git tag（如 @my-org/utils@1.0.1）
+# 3. 创建 git commit 记录发布</code></pre>
+
+<p>最后推送代码和 tags：</p>
+
+<pre><code>git push --follow-tags</code></pre>
+
+<div class="callout callout-pitfall">
+  <p><strong>常见错误：</strong>发布 scoped 包（<code>@my-org/xxx</code>）时忘记设置 <code>publishConfig.access: "public"</code>。npm 默认 scoped 包是 private 的，如果没有付费的 npm 组织账号，发布会失败。另外，发布前确保 <code>npm login</code> 成功——CI 环境中需要配置 <code>NPM_TOKEN</code>。</p>
+</div>
+
+<!-- ==================== 第六部分 ==================== -->
+<h2>六、完整构建发布流程</h2>
+
+<p>把 tsdown 构建、exports 配置、Changesets 发布串起来，一个完整的开发-发布循环是这样的：</p>
+
+<pre><code># ===== 开发阶段 =====
+
+# 1. 写代码
+vim packages/utils/src/useCounter.ts
+
+# 2. 本地构建验证
+pnpm --filter @my-org/utils build
+# 检查 dist/ 产物是否正确
+
+# 3. 写 changeset
+pnpm changeset
+# 选择受影响的包、版本类型、写描述
+
+# 4. 提交 PR（包含代码变更 + changeset 文件）
+git add .
+git commit -m "feat(utils): add useCounter hook"
+git push
+
+# ===== 发版阶段（合并到 main 后） =====
+
+# 5. 执行版本更新
+pnpm changeset version
+# 自动更新版本号 + 生成 CHANGELOG
+
+# 6. 提交版本变更
+git add .
+git commit -m "chore: version packages"
+git push
+
+# 7. 发布到 npm
+pnpm changeset publish
+git push --follow-tags</code></pre>
+
+<div class="callout callout-tip">
+  <p>在 L6 中，你会学到如何用 Changesets 的 GitHub Action 自动化第 5-7 步——合并到 main 后自动创建"Version Packages" PR，合并 PR 后自动发布到 npm。目前先手动走一遍流程，理解了原理再上自动化。</p>
+</div>
+
+<!-- ==================== 第七部分 ==================== -->
+<h2>七、验证：构建并发布一个包</h2>
+
+<p>让我们从头走一遍完整的流程，确保每个环节都能跑通：</p>
+
+<pre><code># 1. 构建 utils 包
+pnpm --filter @my-org/utils build
+
+# 2. 检查产物结构
+ls packages/utils/dist/
+# 应该有: index.js  index.cjs  index.d.ts（以及对应的 .map 文件）
+
+# 3. 验证 ESM 产物
+node -e "import('@my-org/utils').then(m => console.log(Object.keys(m)))"
+# 应该输出导出的函数列表
+
+# 4. 验证 CJS 产物
+node -e "const m = require('@my-org/utils'); console.log(Object.keys(m))"
+# 应该输出同样的导出列表
+
+# 5. 验证类型声明
+cd packages/utils && npx tsc --noEmit
+# 应该没有类型错误
+
+# 6. 模拟发版流程
+pnpm changeset        # 写一个 changeset
+pnpm changeset version  # 查看版本号是否更新
+# 检查 CHANGELOG.md 是否生成
+# 检查 package.json 的 version 是否变化
+
+# 7. 验证 package.json exports
+node -e "
+  const pkg = require('./packages/utils/package.json');
+  console.log('exports:', JSON.stringify(pkg.exports, null, 2));
+  console.log('sideEffects:', pkg.sideEffects);
+  console.log('files:', pkg.files);
+"</code></pre>
+
+<div class="callout callout-pitfall">
+  <p><strong>sideEffects 与 CSS：</strong>如果你的包里有 CSS 文件（比如组件样式），<code>"sideEffects": false</code> 会让打包工具把 CSS import 当作"无用代码"删掉。这时必须改为数组形式：<code>"sideEffects": ["*.css"]</code>，告诉打包工具"CSS 文件有副作用，不要删"。这是组件库最常踩的坑之一。</p>
+</div>
+
+<!-- ==================== 第八部分 ==================== -->
+<h2>八、L3 升级标准自查</h2>
+
+<div class="level-card">
+  <h3>L3 升级检查清单</h3>
+
+  <p><strong>概念层：</strong></p>
+  <p>能解释库构建和应用构建的区别——库保留模块结构、不打包依赖、输出多格式。</p>
+  <p>能解释 <code>exports</code> 字段的条件导出机制——<code>types</code> 必须在第一位。</p>
+  <p>能解释 <code>dependencies</code>、<code>devDependencies</code>、<code>peerDependencies</code> 的区别，以及为什么 React 必须是 peerDependency。</p>
+  <p>能解释 Changesets 的完整工作流——changeset → version → publish。</p>
+  <p>能解释 <code>sideEffects: false</code> 的含义以及什么时候不能用 <code>false</code>。</p>
+
+  <p><strong>实操层：</strong></p>
+  <p>用 tsdown 构建一个 TypeScript 工具包，输出 ESM + CJS + 类型声明。</p>
+  <p>配置 <code>exports</code> 字段，让消费方能正确 import（ESM / CJS / types）。</p>
+  <p>使用 Changesets 完成一次完整的版本发布流程。</p>
+  <p>能验证 ESM 和 CJS 产物都能正常工作。</p>
+</div>
+
+<div class="callout callout-tip">
+  <p>L3 完成后，你的包已经可以被别人安装使用了。下一课 L4 将进入质量门禁——Git 提交规范、Hooks 自动化、lint-staged、Changesets 与 PR 流程集成，让你的团队协作像正规军一样运转。</p>
+</div>
+
+<!-- Interactive Quiz -->
+<div class="quiz">
+  <h3>课后自测</h3>
+
+  <div class="quiz-question" data-answer="2">
+    <p>1. 库构建和应用构建的核心区别是什么？</p>
+    <ul class="quiz-options">
+      <li data-index="0">库构建用 TypeScript，应用构建用 JavaScript</li>
+      <li data-index="1">库构建更快，应用构建更慢</li>
+      <li data-index="2">库构建保留模块结构、不打包依赖；应用构建全部打成 bundle</li>
+      <li data-index="3">库构建只输出 ESM，应用构建只输出 CJS</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question" data-answer="1">
+    <p>2. <code>exports</code> 字段中，<code>types</code> 条件为什么必须放在第一位？</p>
+    <ul class="quiz-options">
+      <li data-index="0">这是 npm 的规范要求</li>
+      <li data-index="1">TypeScript 按顺序匹配条件，不在第一位会匹配到 JS 文件导致类型丢失</li>
+      <li data-index="2">为了让 ESM 优先加载</li>
+      <li data-index="3">这是 tsdown 的构建要求</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question" data-answer="3">
+    <p>3. 为什么 React 必须声明为 <code>peerDependencies</code> 而不是 <code>dependencies</code>？</p>
+    <ul class="quiz-options">
+      <li data-index="0">因为 React 太贵了，不应该包含在包里</li>
+      <li data-index="1">因为 <code>dependencies</code> 不支持 React</li>
+      <li data-index="2">因为 <code>peerDependencies</code> 的版本约束更宽松</li>
+      <li data-index="3">避免消费方出现两个 React 实例导致 Hooks 崩溃</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question" data-answer="0">
+    <p>4. Changesets 的 <code>changeset version</code> 命令会做什么？</p>
+    <ul class="quiz-options">
+      <li data-index="0">读取 changeset 文件，更新版本号，生成 CHANGELOG，删除已处理的 changeset</li>
+      <li data-index="1">直接把包发布到 npm</li>
+      <li data-index="2">创建一个新分支</li>
+      <li data-index="3">只更新 package.json 的版本号，不生成 CHANGELOG</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question" data-answer="2">
+    <p>5. 如果组件库包含 CSS 样式文件，<code>sideEffects</code> 应该怎么设置？</p>
+    <ul class="quiz-options">
+      <li data-index="0"><code>"sideEffects": false</code>——CSS 不算副作用</li>
+      <li data-index="1">删除 <code>sideEffects</code> 字段</li>
+      <li data-index="2"><code>"sideEffects": ["*.css"]</code>——显式声明 CSS 有副作用</li>
+      <li data-index="3"><code>"sideEffects": true</code>——所有文件都有副作用</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+</div>
+
+<script>
+document.querySelectorAll('.quiz-question').forEach(function(question) {
+  var correctIndex = question.getAttribute('data-answer');
+  var options = question.querySelectorAll('.quiz-options li');
+  var feedback = question.querySelector('.quiz-feedback');
+
+  options.forEach(function(option) {
+    option.addEventListener('click', function() {
+      options.forEach(function(o) { o.classList.remove('correct', 'wrong'); });
+      var selectedIndex = option.getAttribute('data-index');
+      if (selectedIndex === correctIndex) {
+        option.classList.add('correct');
+        feedback.textContent = '正确！';
+        feedback.className = 'quiz-feedback show correct-fb';
+      } else {
+        option.classList.add('wrong');
+        options[parseInt(correctIndex)].classList.add('correct');
+        feedback.textContent = '不对，看看正确答案高亮的那个选项。';
+        feedback.className = 'quiz-feedback show wrong-fb';
+      }
+    });
+  });
+});
+</script>
+
+<div class="lesson-footer">
+  <p><strong>参考资料：</strong></p>
+  <p><a href="https://tsdown.dev/">tsdown 官方文档</a></p>
+  <p><a href="https://nodejs.org/api/packages.html">Node.js - Package.json 文档</a></p>
+  <p><a href="https://nodejs.org/api/packages.html#conditional-exports">Node.js - Conditional Exports</a></p>
+  <p><a href="https://github.com/changesets/changesets">Changesets 官方仓库</a></p>
+  <p><a href="https://docs.npmjs.com/cli/v10/using-npm/scope">npm - Scoped Packages</a></p>
+</div>
+
+<div class="lesson-nav">
+  <a href="0003-toolchain-skeleton.html">← 上一课：L2 工具链骨架</a>
+  <a href="../ROADMAP.md">查看完整路线图 →</a>
+</div>
+
+<p style="margin-top: var(--space-xl); padding: var(--space-md); background: var(--accent-light); border-radius: 8px; font-family: var(--font-ui); font-size: 0.9rem; color: var(--accent-dark);">
+  <strong>有疑问？</strong> 随时向 agent 提问，他是你的老师，可以帮你澄清任何不清楚的概念。
+</p>
+
+</body>
+</html>

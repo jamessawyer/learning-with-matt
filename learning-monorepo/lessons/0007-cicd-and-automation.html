@@ -1,0 +1,740 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>L6 - CI/CD 与发布自动化</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <script>mermaid.initialize({ startOnLoad: true, theme: 'base', themeVariables: { primaryColor: '#dcfce7', primaryTextColor: '#15803d', primaryBorderColor: '#16a34a', lineColor: '#16a34a', secondaryColor: '#f0fdf4', tertiaryColor: '#ecfdf5' } });</script>
+</head>
+<body>
+
+<div class="lesson-meta">
+  <span>第七课</span>
+  <span>预计阅读：35 分钟</span>
+  <span>Level 6 核心 · 毕业课</span>
+  <span>含动手实操</span>
+</div>
+
+<div class="progress-bar">
+  <div class="progress-step active"></div>
+  <div class="progress-step active"></div>
+  <div class="progress-step active"></div>
+  <div class="progress-step active"></div>
+  <div class="progress-step active"></div>
+  <div class="progress-step active"></div>
+</div>
+
+<h1>L6 - CI/CD 与发布自动化</h1>
+
+<p>这是最后一课。L1-L5 让你从零搭建了一个完整的 monorepo 组件库——有架构、有工具链、有质量门禁、有文档。L6 解决"最后一公里"：<strong>让从代码提交到 npm 发布的全过程自动化</strong>，不再依赖人肉操作。同时，我们会展望 Vite+ 方向——前端工具链的"大一统"未来。</p>
+
+<div class="mermaid">
+graph LR
+  code["代码提交"]
+  pr["PR 检查"]
+  merge["合并到 main"]
+  version["自动版本"]
+  publish["自动发布"]
+  docs["文档站部署"]
+
+  code --> pr
+  pr --> merge
+  merge --> version
+  version --> publish
+  version --> docs
+</div>
+
+<!-- ==================== 第一部分 ==================== -->
+<h2>一、GitHub Actions 工作流全景</h2>
+
+<p>一个完整的组件库 CI/CD 包含三条工作流，各自独立但协同工作：</p>
+
+<table>
+  <thead>
+    <tr><th>工作流</th><th>触发时机</th><th>职责</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>PR Check</td>
+      <td>PR 创建/更新时</td>
+      <td>lint + typecheck + test + changeset 检查</td>
+    </tr>
+    <tr>
+      <td>Release</td>
+      <td>push 到 main 时</td>
+      <td>自动创建 Version PR 或发布到 npm</td>
+    </tr>
+    <tr>
+      <td>Docs Deploy</td>
+      <td>push 到 main 时</td>
+      <td>构建并部署文档站到 GitHub Pages / Vercel</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3>1.1 PR Check 工作流</h3>
+
+<p>每个 PR 必须通过所有检查才能合并。这是质量门禁的最后一道防线。</p>
+
+<pre><code># .github/workflows/pr-check.yml
+name: PR Check
+
+on:
+  pull_request:
+    branches: [main]
+
+# 并发控制：同一 PR 的新 push 会取消旧的运行
+concurrency:
+  group: pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: Code Quality
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # Changesets 需要完整 git 历史
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'pnpm'
+
+      - run: pnpm install --frozen-lockfile
+
+      # 并行执行检查（Turborepo 会自动优化）
+      - name: Lint
+        run: pnpm lint
+
+      - name: Type Check
+        run: pnpm typecheck
+
+      - name: Test
+        run: pnpm test
+
+      - name: Format Check
+        run: pnpm format:check
+
+  changeset:
+    name: Changeset Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'pnpm'
+
+      - run: pnpm install --frozen-lockfile
+
+      # 检查 PR 是否包含 changeset
+      - name: Check for changeset
+        run: pnpm changeset status --since=origin/main</code></pre>
+
+<div class="callout callout-deep">
+  <p><strong>concurrency 的作用：</strong>当你在一个 PR 上连续 push 多次时，每次 push 都会触发一次 CI。concurrency 配置确保同一 PR 只运行最新一次的 CI，旧的运行会被自动取消。这节省 CI 时间（GitHub 免费账户每月 2000 分钟），也避免旧结果覆盖新结果。</p>
+</div>
+
+<h3>1.2 Release 工作流</h3>
+
+<p>这是自动化的核心——Changesets 的 GitHub Action 监听 main 分支，自动完成版本管理和发布。</p>
+
+<pre><code># .github/workflows/release.yml
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: release
+  cancel-in-progress: false   # 发版不能中断
+
+jobs:
+  release:
+    name: Release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write         # 需要写权限来创建 PR 和 tag
+      pull-requests: write    # 需要写权限来创建 Version PR
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'pnpm'
+          registry-url: 'https://registry.npmjs.org'
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+
+      - name: Create Release Pull Request or Publish
+        id: changesets
+        uses: changesets/action@v1
+        with:
+          # 当 Version PR 被合并后，执行发布
+          publish: pnpm changeset publish
+          # 创建/更新 Version PR 的命令
+          version: pnpm changeset version
+          # Version PR 的标题
+          title: 'chore: version packages'
+          # Version PR 的 commit message
+          commit: 'chore: version packages'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}</code></pre>
+
+<p>这个 Action 的工作流程：</p>
+
+<div class="mermaid">
+graph TD
+  push["push to main"]
+  has_changeset{"有未处理的 changeset?"}
+  create_pr["创建 Version Packages PR"]
+  wait["等待 PR 被 review 和合并"]
+  publish["changeset publish"]
+  npm["发布到 npm"]
+  tag["创建 git tag"]
+  done["完成"]
+
+  push --> has_changeset
+  has_changeset -->|是| create_pr
+  has_changeset -->|否| done
+  create_pr --> wait
+  wait --> publish
+  publish --> npm
+  npm --> tag
+  tag --> done
+</div>
+
+<div class="callout callout-tip">
+  <p><strong>为什么需要"Version Packages" PR 而不是直接发布？</strong>因为发版是一个需要人工确认的动作。Version PR 让团队有机会 review 版本号变更是否正确、CHANGELOG 是否合理。如果自动发布，一个错误的 <code>major</code> 版本可能影响所有消费方。PR 是最后一道安全阀。</p>
+</div>
+
+<h3>1.3 文档站部署工作流</h3>
+
+<pre><code># .github/workflows/docs-deploy.yml
+name: Docs Deploy
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'apps/docs/**'        # 只有文档变更时触发
+      - 'packages/components/**'  # 组件变更也可能影响文档
+
+jobs:
+  deploy:
+    name: Deploy Docs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'pnpm'
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+
+      # 构建文档站
+      - name: Build Docs
+        run: pnpm --filter @my-org/docs build
+
+      # 部署到 GitHub Pages
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: apps/docs/.vitepress/dist
+
+      - uses: actions/deploy-pages@v4</code></pre>
+
+<!-- ==================== 第二部分 ==================== -->
+<h2>二、npm 发布权限管理</h2>
+
+<h3>2.1 Access Token 类型</h3>
+
+<p>npm 的 token 分为几种，权限和用途不同：</p>
+
+<table>
+  <thead>
+    <tr><th>Token 类型</th><th>权限</th><th>用途</th><th>有效期</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Granular Access Token</td>
+      <td>细粒度（可选 Read/Write）</td>
+      <td>CI 发布（推荐）</td>
+      <td>可自定义，最长 1 年</td>
+    </tr>
+    <tr>
+      <td>Classic Token</td>
+      <td>全量（Read + Write）</td>
+      <td>本地开发</td>
+      <td>不过期（不推荐）</td>
+    </tr>
+    <tr>
+      <td>Automation Token</td>
+      <td>Write only</td>
+      <td>CI/CD 自动化</td>
+      <td>不过期</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="callout callout-pitfall">
+  <p><strong>CI 中必须使用 Granular Access Token，并设置过期提醒。</strong>Classic Token 权限过大（能删除包、转移所有权），一旦泄露后果严重。Automation Token 虽然不过期，但 Granular Token 可以限定只写入特定 scope（如 <code>@my-org</code>），更安全。</p>
+  <p>建议：每 90 天轮换一次 CI token，在团队日历中设置提醒。</p>
+</div>
+
+<h3>2.2 在 GitHub Secrets 中配置</h3>
+
+<p>在 GitHub 仓库的 Settings → Secrets and variables → Actions 中添加：</p>
+
+<pre><code>NPM_TOKEN=npm_xxxxxxxxxxxxxxxx</code></pre>
+
+<p>这个 token 在 Release 工作流中通过 <code>${{ secrets.NPM_TOKEN }}</code> 引用。GitHub Actions 会自动遮蔽日志中的 secret 值。</p>
+
+<h3>2.3 2FA 与 Provenance</h3>
+
+<p>npm 组织可以要求所有发布者启用 2FA。在 CI 中，这通过 token 实现（token 本身就是 2FA 的替代）。另外，npm 支持 Provenance（来源证明）——证明发布的包确实来自声明的 CI 工作流，没有被篡改。</p>
+
+<pre><code># 在 Changesets Action 中启用 provenance
+- name: Publish
+  uses: changesets/action@v1
+  with:
+    publish: pnpm changeset publish
+  env:
+    GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+    # 启用 provenance（需要 npm 支持）
+    NPM_CONFIG_PROVENANCE: 'true'</code></pre>
+
+<!-- ==================== 第三部分 ==================== -->
+<h2>三、Turborepo Remote Cache</h2>
+
+<p>L2 中我们学过 Turborepo 的本地缓存——同一台机器上，源文件没变就 cache hit。但在团队协作中，每个开发者克隆仓库后都要重新构建所有包。Remote Cache 解决这个问题：CI 构建的缓存上传到远程服务器，其他开发者直接下载，跳过构建。</p>
+
+<h3>3.1 工作原理</h3>
+
+<div class="mermaid">
+graph TD
+  local["本地 turbo build"]
+  hash["计算包哈希"]
+  check{"远程缓存命中?"}
+  download["下载缓存产物"]
+  build["实际构建"]
+  upload["上传到远程缓存"]
+  skip["跳过构建"]
+
+  local --> hash
+  hash --> check
+  check -->|是| download
+  check -->|否| build
+  build --> upload
+  download --> skip
+</div>
+
+<h3>3.2 配置 Vercel Remote Cache</h3>
+
+<p>Turborepo 的 Remote Cache 由 Vercel 提供（免费层支持）。配置步骤：</p>
+
+<pre><code># 1. 登录 Vercel（需要账号）
+npx turbo login
+
+# 2. 链接到 Vercel 项目
+npx turbo link
+
+# 3. 完成！后续 turbo build 自动使用 Remote Cache</code></pre>
+
+<p>在 CI 中，需要设置 <code>TURBO_TOKEN</code> 和 <code>TURBO_TEAM</code>：</p>
+
+<pre><code># .github/workflows/pr-check.yml
+# 在 steps 中添加环境变量
+env:
+  TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+  TURBO_TEAM: ${{ secrets.TURBO_TEAM }}</code></pre>
+
+<div class="callout callout-deep">
+  <p><strong>Remote Cache 的价值量化：</strong>假设你的 monorepo 有 20 个包，完整构建需要 5 分钟。没有 Remote Cache 时，每个开发者每天构建 3 次 = 15 分钟/天。10 人团队 = 150 分钟/天。有 Remote Cache 后，大部分构建 cache hit，实际构建时间降到 1-2 分钟/天/人。10 人团队节省约 130 分钟/天 ≈ 每月 43 小时。这就是 Turborepo 的 ROI。</p>
+</div>
+
+<h3>3.3 自托管 Remote Cache（可选）</h3>
+
+<p>如果不想依赖 Vercel，可以自托管 Remote Cache。Turborepo 支持通过 <code>turbo-registry</code> 或自定义 API 实现。但对于大多数团队，Vercel 的免费层完全够用。</p>
+
+<!-- ==================== 第四部分 ==================== -->
+<h2>四、完整的 CI/CD 全景图</h2>
+
+<p>把所有工作流串起来，一个完整的开发-发布周期是这样的：</p>
+
+<div class="mermaid">
+graph TD
+  dev["开发者本地开发"]
+  commit["git commit（hooks 检查）"]
+  push["git push"]
+  pr["创建 PR"]
+  ci["PR Check 工作流"]
+  ci_pass{"CI 通过?"}
+  review["Code Review"]
+  merge["合并到 main"]
+  release["Release 工作流"]
+  has_cs{"有 changeset?"}
+  vpr["创建 Version PR"]
+  vmerge["Version PR 合并"]
+  publish["发布到 npm"]
+  docs["Docs Deploy 工作流"]
+  deploy["文档站上线"]
+
+  dev --> commit
+  commit --> push
+  push --> pr
+  pr --> ci
+  ci --> ci_pass
+  ci_pass -->|是| review
+  ci_pass -->|否| dev
+  review --> merge
+  merge --> release
+  release --> has_cs
+  has_cs -->|是| vpr
+  has_cs -->|否| docs
+  vpr --> vmerge
+  vmerge --> publish
+  publish --> docs
+  docs --> deploy
+</div>
+
+<p>每个环节都是自动化的——开发者只需要关注写代码和提 PR，其余的交给 CI/CD。</p>
+
+<!-- ==================== 第五部分 ==================== -->
+<h2>五、Vite+ 方向：前端工具链的大一统</h2>
+
+<p>尤雨溪团队正在推进 Vite+ 项目，目标是统一前端工具链。这是 2025-2026 年最值得关注的方向。</p>
+
+<h3>5.1 Vite+ 的组成</h3>
+
+<table>
+  <thead>
+    <tr><th>工具</th><th>替代</th><th>语言</th><th>状态</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Rolldown</td>
+      <td>Rollup / esbuild</td>
+      <td>Rust</td>
+      <td>Alpha（Vite 6 已集成）</td>
+    </tr>
+    <tr>
+      <td>OXC</td>
+      <td>ESLint / Babel</td>
+      <td>Rust</td>
+      <td>稳定（v1.x）</td>
+    </tr>
+    <tr>
+      <td>oxfmt</td>
+      <td>Prettier</td>
+      <td>Rust</td>
+      <td>刚发布，未稳定</td>
+    </tr>
+    <tr>
+      <td>tsdown</td>
+      <td>tsup / rollup-plugin-dts</td>
+      <td>TypeScript + Rust</td>
+      <td>稳定（v0.12+）</td>
+    </tr>
+    <tr>
+      <td>Vite</td>
+      <td>Webpack / Parcel</td>
+      <td>TypeScript + Rust</td>
+      <td>成熟（v6+）</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3>5.2 为什么值得关注</h3>
+
+<p>前端工具链长期碎片化——Webpack 打包、Babel 转译、ESLint 检查、Prettier 格式化、Rollup 构建库、tsc 检查类型。每个工具都是独立的 Node.js 进程，各自解析 AST，各自消耗内存。Vite+ 的目标是用 Rust 实现所有核心工具，共享一个解析器，统一工具链。</p>
+
+<div class="mermaid">
+graph LR
+  subgraph old [当前工具链]
+    webpack["Webpack"]
+    babel["Babel"]
+    eslint["ESLint"]
+    prettier["Prettier"]
+    rollup["Rollup"]
+    tsc["tsc"]
+  end
+
+  subgraph new ["Vite+ 工具链"]
+    vite["Vite"]
+    rolldown["Rolldown"]
+    oxc["OXC"]
+    oxfmt["oxfmt"]
+    tsdown2["tsdown"]
+  end
+
+  old -->|统一替代| new
+</div>
+
+<h3>5.3 作为组件库开发者的决策</h3>
+
+<div class="callout callout-trend">
+  <p><strong>当前建议：关注但暂不全盘采用。</strong>具体来说：</p>
+  <p>可以用的：tsdown（已稳定，本课程已采用）、OXC/oxlint（已稳定，可做补充检查）。</p>
+  <p>继续观望的：oxfmt（未稳定，继续用 Prettier）、Rolldown 作为 Vite 内部引擎（Vite 6 已集成，无需额外操作）。</p>
+  <p>不建议的：用 Rolldown 直接替代 Rollup 配置（API 还在变化）、用 oxfmt 替代 Prettier（格式化结果不完全一致）。</p>
+  <p>核心原则：生产项目用稳定工具，开发项目尝试新工具。组件库是生产项目，稳定性优先。</p>
+</div>
+
+<!-- ==================== 第六部分 ==================== -->
+<h2>六、完整文件一览</h2>
+
+<p>经过 L1-L6，你的 monorepo 的完整结构：</p>
+
+<pre><code>my-design/
+├── pnpm-workspace.yaml          # L1: workspace 声明
+├── package.json                  # 全局配置 + scripts + hooks
+├── .npmrc                        # L1: pnpm 配置
+├── turbo.json                    # L2: Turborepo 编排
+├── tsconfig.base.json            # L2: TS 公共配置
+├── tsconfig.json                 # L2: IDE 全局视图
+├── eslint.config.js              # L2: ESLint flat config
+├── .prettierrc                   # L2: Prettier 配置
+├── .prettierignore
+├── lint-staged.config.js         # L4: 暂存文件检查
+├── commitlint.config.js          # L4: commit message 校验
+├── .oxlintrc.json                # L4: oxlint 配置（可选）
+├── .gitignore
+│
+├── .changeset/
+│   └── config.json               # L3: Changesets 配置
+│
+├── .github/
+│   └── workflows/
+│       ├── pr-check.yml          # L6: PR 检查
+│       ├── release.yml           # L6: 自动发版
+│       └── docs-deploy.yml       # L6: 文档站部署
+│
+├── packages/
+│   ├── tokens/                   # L5: 设计变量层
+│   │   ├── src/
+│   │   │   ├── colors.ts
+│   │   │   ├── spacing.ts
+│   │   │   ├── typography.ts
+│   │   │   ├── theme.ts
+│   │   │   └── index.ts
+│   │   ├── tsdown.config.ts
+│   │   ├── tsconfig.json
+│   │   └── package.json          # @my-org/tokens
+│   │
+│   ├── core/                     # L5: 行为层（headless）
+│   │   ├── src/
+│   │   │   ├── dialog/useDialog.ts
+│   │   │   ├── dropdown/useDropdown.ts
+│   │   │   └── index.ts
+│   │   ├── tsdown.config.ts
+│   │   ├── tsconfig.json
+│   │   └── package.json          # @my-org/core
+│   │
+│   └── components/               # L5: 组件层（styled）
+│       ├── src/
+│       │   ├── button/
+│       │   │   ├── Button.tsx
+│       │   │   ├── Button.css.ts
+│       │   │   └── index.ts
+│       │   ├── dialog/
+│       │   │   ├── Dialog.tsx
+│       │   │   ├── Dialog.css.ts
+│       │   │   └── index.ts
+│       │   └── index.ts
+│       ├── tsdown.config.ts
+│       ├── tsconfig.json
+│       └── package.json          # @my-org/components
+│
+└── apps/
+    ├── docs/                     # L5: VitePress 文档站
+    │   └── ...
+    └── storybook/                # L5: Storybook 开发环境
+        └── ...</code></pre>
+
+<!-- ==================== 第七部分 ==================== -->
+<h2>七、验证：端到端自动化</h2>
+
+<pre><code># 1. 本地验证完整流程
+pnpm install
+pnpm build              # Turborepo 按依赖顺序构建
+pnpm lint               # oxlint 快速检查
+pnpm typecheck          # TypeScript 类型检查
+pnpm test               # 运行测试
+pnpm format:check       # Prettier 格式检查
+
+# 2. 验证 git hooks
+echo "const x = 1" >> packages/utils/src/test.ts
+git add packages/utils/src/test.ts
+git commit -m "bad commit"          # 应该被 commitlint 拒绝
+git commit -m "chore: add test"     # 应该通过 hooks 检查
+
+# 3. 模拟发版流程
+pnpm changeset                      # 写一个 changeset
+pnpm changeset version              # 更新版本号
+pnpm changeset publish              # 发布到 npm（需要 npm login）
+
+# 4. 验证 CI 工作流
+# 在 GitHub 上创建 PR，观察 CI 是否自动运行
+# 合并 PR 后，观察 Release 工作流是否创建 Version PR
+
+# 5. 验证 Remote Cache（可选）
+npx turbo login
+npx turbo link
+pnpm build                          # 第一次：cache miss
+pnpm build                          # 第二次：本地 cache hit
+# 在另一台机器克隆仓库，pnpm build 应该远程 cache hit</code></pre>
+
+<!-- ==================== 第八部分 ==================== -->
+<h2>八、毕业标志自查</h2>
+
+<div class="level-card">
+  <h3>L6 毕业检查清单</h3>
+
+  <p><strong>概念层：</strong></p>
+  <p>能画出完整的 CI/CD 流程图——从代码提交到 npm 发布到文档站部署。</p>
+  <p>能解释 Changesets GitHub Action 的工作流程——Version PR 的创建和发布时机。</p>
+  <p>能解释 Turborepo Remote Cache 的原理和价值——跨机器共享构建缓存。</p>
+  <p>能对比 Vite+ 工具链的组成部分，说出每个工具替代了什么。</p>
+  <p>能评估 oxlint/oxfmt/Vite+ 的成熟度，做出合理的工具链选型决策。</p>
+
+  <p><strong>实操层：</strong></p>
+  <p>从零搭建一个完整的 monorepo 组件库项目，包含 tokens、core、components 三层架构。</p>
+  <p>配置完整的 CI/CD 流水线：PR 检查 → 自动版本管理 → npm 发布 → 文档站部署。</p>
+  <p>编写一份团队级的组件库工程化规范文档。</p>
+  <p>能向团队成员解释 Monorepo 架构的核心原理。</p>
+</div>
+
+<div class="callout callout-tip">
+  <p>恭喜你完成了全部六级学习！从 L1 的 pnpm workspace 到 L6 的 CI/CD 自动化，你已经具备了独立搭建生产级组件库工程化体系的能力。接下来，把这些知识应用到一个真实项目中——没有什么比实战更好的学习了。</p>
+</div>
+
+<!-- Interactive Quiz -->
+<div class="quiz">
+  <h3>课后自测</h3>
+
+  <div class="quiz-question" data-answer="1">
+    <p>1. Changesets GitHub Action 在什么时候发布到 npm？</p>
+    <ul class="quiz-options">
+      <li data-index="0">每次 push 到 main 时直接发布</li>
+      <li data-index="1">当"Version Packages" PR 被合并后</li>
+      <li data-index="2">当 PR 创建时</li>
+      <li data-index="3">当 CI 检查通过时</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question" data-answer="2">
+    <p>2. Turborepo Remote Cache 解决的核心问题是什么？</p>
+    <ul class="quiz-options">
+      <li data-index="0">让构建更快</li>
+      <li data-index="1">让代码更安全</li>
+      <li data-index="2">跨机器共享构建缓存，避免每个开发者重复构建</li>
+      <li data-index="3">自动修复构建错误</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question" data-answer="0">
+    <p>3. Vite+ 项目中，哪个工具负责替代 ESLint？</p>
+    <ul class="quiz-options">
+      <li data-index="0">OXC（oxlint）</li>
+      <li data-index="1">Rolldown</li>
+      <li data-index="2">tsdown</li>
+      <li data-index="3">oxfmt</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question" data-answer="3">
+    <p>4. CI 中应该使用什么类型的 npm token？</p>
+    <ul class="quiz-options">
+      <li data-index="0">Classic Token（权限最大）</li>
+      <li data-index="1">不需要 token，CI 自动有权限</li>
+      <li data-index="2">Automation Token（不过期）</li>
+      <li data-index="3">Granular Access Token（细粒度权限，可设过期时间）</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question" data-answer="1">
+    <p>5. 为什么"Version Packages" PR 需要人工 review 而不是自动合并？</p>
+    <ul class="quiz-options">
+      <li data-index="0">因为 GitHub 不允许自动合并</li>
+      <li data-index="1">因为需要确认版本号变更和 CHANGELOG 是否合理，避免错误的 major 版本影响消费方</li>
+      <li data-index="2">因为 Changesets 不支持自动合并</li>
+      <li data-index="3">因为自动合并会导致 git 冲突</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+</div>
+
+<script>
+document.querySelectorAll('.quiz-question').forEach(function(question) {
+  var correctIndex = question.getAttribute('data-answer');
+  var options = question.querySelectorAll('.quiz-options li');
+  var feedback = question.querySelector('.quiz-feedback');
+
+  options.forEach(function(option) {
+    option.addEventListener('click', function() {
+      options.forEach(function(o) { o.classList.remove('correct', 'wrong'); });
+      var selectedIndex = option.getAttribute('data-index');
+      if (selectedIndex === correctIndex) {
+        option.classList.add('correct');
+        feedback.textContent = '正确！';
+        feedback.className = 'quiz-feedback show correct-fb';
+      } else {
+        option.classList.add('wrong');
+        options[parseInt(correctIndex)].classList.add('correct');
+        feedback.textContent = '不对，看看正确答案高亮的那个选项。';
+        feedback.className = 'quiz-feedback show wrong-fb';
+      }
+    });
+  });
+});
+</script>
+
+<div class="lesson-footer">
+  <p><strong>参考资料：</strong></p>
+  <p><a href="https://docs.github.com/en/actions">GitHub Actions 文档</a></p>
+  <p><a href="https://github.com/changesets/changesets/blob/main/docs/automating-changesets.md">Changesets CI 自动化</a></p>
+  <p><a href="https://turbo.build/repo/docs/ci">Turborepo CI 配置</a></p>
+  <p><a href="https://turbo.build/repo/docs/core-concepts/remote-caching">Turborepo Remote Cache</a></p>
+  <p><a href="https://docs.npmjs.com/about-access-tokens">npm Access Tokens 文档</a></p>
+  <p><a href="https://vite.dev/">Vite 官方网站</a></p>
+  <p><a href="https://oxc.rs/">OXC 项目官网</a></p>
+  <p><a href="https://tsdown.dev/">tsdown 官方文档</a></p>
+</div>
+
+<div class="lesson-nav">
+  <a href="0006-component-library-architecture.html">← 上一课：L5 组件库架构</a>
+  <a href="../ROADMAP.md">查看完整路线图 →</a>
+</div>
+
+<p style="margin-top: var(--space-xl); padding: var(--space-md); background: var(--accent-light); border-radius: 8px; font-family: var(--font-ui); font-size: 0.9rem; color: var(--accent-dark);">
+  <strong>恭喜毕业！</strong> 你已经完成了全部六级学习。现在，把这些知识应用到真实项目中吧。有任何疑问，随时回来复习或向 agent 提问。
+</p>
+
+</body>
+</html>

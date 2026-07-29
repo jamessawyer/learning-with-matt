@@ -1,0 +1,727 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>L1 - 理解 Monorepo 与 pnpm Workspace</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <script>mermaid.initialize({ startOnLoad: true, theme: 'base', themeVariables: { primaryColor: '#dcfce7', primaryTextColor: '#15803d', primaryBorderColor: '#16a34a', lineColor: '#16a34a', secondaryColor: '#f0fdf4', tertiaryColor: '#ecfdf5' } });</script>
+</head>
+<body>
+
+<div class="lesson-meta">
+  <span>第二课</span>
+  <span>预计阅读：22 分钟</span>
+  <span>Level 1 核心</span>
+  <span>含动手实操</span>
+</div>
+
+<div class="progress-bar">
+  <div class="progress-step active"></div>
+  <div class="progress-step active"></div>
+  <div class="progress-step"></div>
+  <div class="progress-step"></div>
+  <div class="progress-step"></div>
+  <div class="progress-step"></div>
+</div>
+
+<h1>L1 - 理解 Monorepo 与 pnpm Workspace</h1>
+
+<p>上一课建立了全景认知，这一课进入 L1 的核心——彻底搞懂 pnpm workspace 的工作原理，并动手搭建一个组件库 monorepo 骨架。学完这课，你应该能回答三个问题：pnpm workspace 到底做了什么？<code>workspace:*</code> 背后发生了什么？根 <code>package.json</code> 和子包 <code>package.json</code> 的职责边界在哪？</p>
+
+<!-- ==================== 第一部分 ==================== -->
+<h2>一、pnpm workspace 到底做了什么？</h2>
+
+<p>在上一课我们说过，Monorepo 是"用一个仓库管理多个可独立发布的包"。但光有目录结构不够——你还需要一种机制让 pnpm 知道"哪些目录下的 package.json 属于同一个 workspace"。这就是 <code>pnpm-workspace.yaml</code> 的作用。</p>
+
+<h3>1.1 pnpm-workspace.yaml：workspace 的"户口本"</h3>
+
+<p>这个文件放在仓库根目录，告诉 pnpm "以下目录中的每一个都是一个独立的包"：</p>
+
+<pre><code># pnpm-workspace.yaml
+packages:
+  - 'packages/*'       # packages 下的每个子目录都是一个包
+  - 'apps/*'           # apps 下的每个子目录也是一个包
+  - '!packages/legacy' # 排除特定目录（感叹号表示排除）</code></pre>
+
+<p>前端类比：如果 monorepo 是一个 npm org（比如 <code>@ant-design</code>），那 <code>pnpm-workspace.yaml</code> 就是这个 org 的成员列表——它声明"谁属于这个组织"。</p>
+
+<div class="callout callout-deep">
+  <p><strong>关键理解：</strong><code>packages/*</code> 是 glob 模式，不是字面路径。它意味着"packages 目录下的每个直接子目录"。如果 <code>packages/components/</code> 里有一个 <code>package.json</code>，那它就是一个 workspace 包。但 <code>packages/components/src/</code> 里即使有 <code>package.json</code> 也不会被识别——因为 glob 只匹配一层。</p>
+</div>
+
+<h3>1.2 workspace 的依赖解析机制</h3>
+
+<p>当你在 monorepo 根目录运行 <code>pnpm install</code> 时，pnpm 做了三件事：</p>
+
+<div class="mermaid">
+graph TD
+  A["pnpm install"] --> B["读取 pnpm-workspace.yaml"]
+  B --> C["收集所有 workspace 包"]
+  C --> D["构建依赖图"]
+  D --> E["统一安装所有依赖"]
+  E --> F["创建 symlink"]
+</div>
+
+<p>其中第 6 步"创建 symlink"是最关键的。当包 A 的 <code>dependencies</code> 中引用了包 B（通过 <code>workspace:*</code>），pnpm 不会从 npm 下载包 B，而是在 <code>node_modules/@my-org/b</code> 创建一个指向 <code>packages/b</code> 的<strong>软链接</strong>（symlink）。这意味着你在包 B 中改了代码，包 A 立刻就能用到最新版本——不需要重新安装、不需要发布。</p>
+
+<div class="callout callout-analogy">
+  <p>前端类比：这就像 React 的 <code>useRef</code>——symlink 不创建副本，它创建一个"引用"。包 A 通过 <code>node_modules</code> 访问包 B 时，实际上直接读的是包 B 的源码目录。改源文件 = 改引用指向的内容，不需要重新渲染（重新安装）。</p>
+</div>
+
+<h3>1.3 workspace:* 协议的完整生命周期</h3>
+
+<p><code>workspace:*</code> 在开发和发布时的行为完全不同。理解这个差异是避免版本问题的关键：</p>
+
+<table>
+  <thead>
+    <tr><th>阶段</th><th>行为</th><th>实际效果</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>开发时</strong>（pnpm install）</td>
+      <td>创建 symlink 到本地包</td>
+      <td>包 A 引用的是本地 <code>packages/b</code> 目录</td>
+    </tr>
+    <tr>
+      <td><strong>发布时</strong>（pnpm publish）</td>
+      <td>自动替换为实际版本号</td>
+      <td><code>"@my-org/b": "workspace:*"</code> 变成 <code>"@my-org/b": "^1.2.0"</code></td>
+    </tr>
+  </tbody>
+</table>
+
+<p>这个"发布时自动替换"的行为是 pnpm 的魔法——它确保发布到 npm 的包不会包含 <code>workspace:*</code> 这个无效的版本号，而是替换为被引用包的实际版本。</p>
+
+<div class="callout callout-pitfall">
+  <p><strong>常见错误：</strong>用 <code>file:</code> 或 <code>link:</code> 协议代替 <code>workspace:*</code>。它们的行为不同：<code>file:</code> 会把包<strong>复制</strong>进 <code>node_modules</code>（不是 symlink），发布时也不会自动替换版本号。<code>link:</code> 创建 symlink 但发布时同样不替换。只有 <code>workspace:*</code> 同时具备"开发时 symlink + 发布时自动替换"两个特性。</p>
+</div>
+
+<!-- ==================== 第二部分 ==================== -->
+<h2>二、目录结构：packages/ 与 apps/ 的分工</h2>
+
+<p>一个组件库 monorepo 的典型目录结构如下。注意 <code>packages/</code> 和 <code>apps/</code> 的分工——这是 monorepo 架构的核心约定：</p>
+
+<pre><code>my-design/                          # 仓库根目录
+├── pnpm-workspace.yaml             # workspace 声明
+├── package.json                    # 根配置（全局脚本 + devDependencies）
+├── .npmrc                          # pnpm 行为配置
+├── .gitignore
+│
+├── packages/                       # 可发布的 npm 包
+│   ├── tokens/                     # @my-org/tokens - 设计变量
+│   │   ├── package.json
+│   │   └── src/
+│   │       ├── colors.ts
+│   │       ├── spacing.ts
+│   │       └── index.ts
+│   │
+│   ├── utils/                      # @my-org/utils - 工具函数
+│   │   ├── package.json
+│   │   └── src/
+│   │       ├── clsx.ts
+│   │       └── index.ts
+│   │
+│   └── components/                 # @my-org/components - 组件库
+│       ├── package.json
+│       └── src/
+│           ├── Button/
+│           │   ├── Button.tsx
+│           │   └── index.ts
+│           └── index.ts
+│
+└── apps/                           # 不可发布的应用
+    └── docs/                       # 文档站（VitePress / Storybook）
+        ├── package.json
+        └── src/
+            └── ...</code></pre>
+
+<div class="callout callout-deep">
+  <p><strong>packages/ vs apps/ 的本质区别：</strong></p>
+  <p><code>packages/</code> 下的包会被发布到 npm——它们是"产品"。每个包都有 <code>name</code>（以 <code>@my-org/</code> 开头）、<code>version</code>、<code>exports</code>、<code>files</code> 等发布相关字段。</p>
+  <p><code>apps/</code> 下的应用不会被发布——它们是"工具"。文档站、Playground、测试应用都属于 apps。它们的 <code>package.json</code> 通常有 <code>"private": true</code> 来防止意外发布。</p>
+</div>
+
+<h3>2.1 包之间的依赖关系</h3>
+
+<p>组件库的包之间有清晰的层级依赖。用 Mermaid 表示：</p>
+
+<div class="mermaid">
+graph BT
+  tokens["@my-org/tokens"]
+  utils["@my-org/utils"]
+  components["@my-org/components"]
+  docs["apps/docs"]
+
+  utils --> tokens
+  components --> tokens
+  components --> utils
+  docs --> components
+</div>
+
+<p>前端类比：这就像 React 组件的依赖链——<code>Button</code> 组件依赖 <code>useTheme</code> hook，<code>useTheme</code> 依赖 <code>tokens</code> 常量。在 monorepo 中，这种依赖通过 <code>workspace:*</code> 表达。</p>
+
+<p>具体到 <code>package.json</code>：</p>
+
+<pre><code>// packages/components/package.json
+{
+  "name": "@my-org/components",
+  "version": "0.1.0",
+  "dependencies": {
+    "@my-org/tokens": "workspace:*",
+    "@my-org/utils": "workspace:*"
+  },
+  "peerDependencies": {
+    "react": ">=18.0.0",
+    "react-dom": ">=18.0.0"
+  }
+}</code></pre>
+
+<!-- ==================== 第三部分 ==================== -->
+<h2>三、根 package.json 与子包 package.json 的职责边界</h2>
+
+<p>这是 L1 最容易混淆的点。记住一个原则：<strong>根 package.json 管"全局"，子包 package.json 管"自己"</strong>。</p>
+
+<h3>3.1 根 package.json：全局配置中心</h3>
+
+<pre><code>// 根目录 package.json
+{
+  "name": "my-design",
+  "private": true,                    // 根包不发布
+  "packageManager": "pnpm@10.0.0",   // 锁定 pnpm 版本
+
+  "scripts": {
+    "build": "pnpm -r run build",     // 递归执行所有子包的 build
+    "dev": "pnpm -r run dev",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "clean": "pnpm -r exec rm -rf dist"
+  },
+
+  "devDependencies": {
+    "typescript": "^5.7.0",           // 全局 TypeScript
+    "eslint": "^9.0.0",              // 全局 ESLint
+    "prettier": "^3.4.0",            // 全局 Prettier
+    "@changesets/cli": "^2.27.0"     // 版本管理工具
+  }
+}</code></pre>
+
+<h3>3.2 子包 package.json：独立的 npm 包</h3>
+
+<pre><code>// packages/utils/package.json
+{
+  "name": "@my-org/utils",
+  "version": "0.1.0",
+  "type": "module",
+
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.mjs",
+      "require": "./dist/index.cjs"
+    }
+  },
+
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.mjs",
+  "types": "./dist/index.d.ts",
+
+  "sideEffects": false,
+
+  "files": ["dist", "README.md"],
+
+  "scripts": {
+    "build": "tsdown",
+    "dev": "tsdown --watch"
+  },
+
+  "dependencies": {
+    "@my-org/tokens": "workspace:*"
+  },
+
+  "devDependencies": {
+    "tsdown": "^1.0.0"
+  }
+}</code></pre>
+
+<h3>3.3 职责边界速查</h3>
+
+<table>
+  <thead>
+    <tr><th>内容</th><th>放在根 package.json</th><th>放在子包 package.json</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>TypeScript、ESLint、Prettier</td>
+      <td><span class="check">✓</span> devDependencies</td>
+      <td><span class="cross">✗</span> 不重复安装</td>
+    </tr>
+    <tr>
+      <td>tsdown（构建工具）</td>
+      <td><span class="dash">—</span> 可以放根</td>
+      <td><span class="check">✓</span> 也可以放子包</td>
+    </tr>
+    <tr>
+      <td>React、Vue（运行时框架）</td>
+      <td><span class="cross">✗</span> 绝不放这里</td>
+      <td><span class="check">✓</span> peerDependencies</td>
+    </tr>
+    <tr>
+      <td>lodash-es 等工具库</td>
+      <td><span class="cross">✗</span></td>
+      <td><span class="check">✓</span> dependencies（谁用谁声明）</td>
+    </tr>
+    <tr>
+      <td>Changesets CLI</td>
+      <td><span class="check">✓</span> devDependencies</td>
+      <td><span class="cross">✗</span> 全局只需一份</td>
+    </tr>
+    <tr>
+      <td>全局脚本（build-all、lint-all）</td>
+      <td><span class="check">✓</span> scripts</td>
+      <td><span class="cross">✗</span></td>
+    </tr>
+    <tr>
+      <td>包专属脚本（build、dev）</td>
+      <td><span class="cross">✗</span></td>
+      <td><span class="check">✓</span> scripts</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="callout callout-pitfall">
+  <p><strong>常见错误：</strong>把 React 放在根 <code>package.json</code> 的 <code>dependencies</code> 中。这会导致所有子包共享同一个 React 实例——但通过 <code>node_modules</code> 提升机制，某些子包可能解析到不同版本的 React。正确做法：React 放在每个需要它的子包的 <code>peerDependencies</code> 中，开发时在子包的 <code>devDependencies</code> 中也放一份（用于类型检查和测试）。</p>
+</div>
+
+<!-- ==================== 第四部分 ==================== -->
+<h2>四、.npmrc：最容易被忽略的"幽灵 bug 制造者"</h2>
+
+<p>pnpm 的依赖提升（hoisting）行为与 npm/yarn 不同。pnpm 默认创建严格的 <code>node_modules</code> 结构——只有 <code>package.json</code> 中声明的依赖才会出现在 <code>node_modules</code> 中。这在 monorepo 中经常导致"明明安装了却找不到模块"的问题。</p>
+
+<pre><code># .npmrc
+shamefully-hoist=true</code></pre>
+
+<p>这一行配置让 pnpm 采用"最大提升"策略——把所有依赖提升到根目录的 <code>node_modules</code> 中。行为与 npm/yarn 的默认行为一致。</p>
+
+<div class="callout callout-analogy">
+  <p>前端类比：pnpm 默认的严格模式就像 CSS 的 <code>containment</code>——每个包的 <code>node_modules</code> 是独立的"包含块"，只能看到自己声明的依赖。设置 <code>shamefully-hoist=true</code> 就像去掉 containment，让所有依赖都从根目录"继承"下来。</p>
+</div>
+
+<h3>4.1 什么时候需要 shamefully-hoist？</h3>
+
+<p>以下场景几乎都需要设置：</p>
+
+<p>使用 TypeScript 的 <code>paths</code> 别名时——<code>tsc</code> 在解析模块时不走 pnpm 的 symlink，而是直接在 <code>node_modules</code> 中查找。如果依赖没有被提升，<code>tsc</code> 会报"找不到模块"。</p>
+
+<p>使用某些不兼容 pnpm 严格模式的工具时——比如旧版 Jest（&lt;29）、某些 ESLint 插件、Storybook 的某些版本。它们假设依赖在 <code>node_modules</code> 根目录中，但 pnpm 严格模式下依赖在更深层。</p>
+
+<div class="callout callout-trend">
+  <p><strong>2026 现状：</strong>随着工具链对 pnpm 的兼容越来越好（TypeScript 5.x、ESLint 9.x、Vite 6.x 都已原生支持），<code>shamefully-hoist=true</code> 的使用场景在减少。但在组件库项目中，为了避免各种工具的兼容问题，它仍然是最省心的选择。更精细的控制可以用 <code>public-hoist-pattern</code> 只提升特定包。</p>
+</div>
+
+<!-- ==================== 第五部分 ==================== -->
+<h2>五、动手实操：搭建你的第一个 Monorepo</h2>
+
+<p>理论够了，来动手。以下步骤会创建一个最小的组件库 monorepo 骨架。</p>
+
+<h3>步骤 1：创建项目骨架</h3>
+
+<pre><code># 创建根目录
+mkdir my-design && cd my-design
+
+# 初始化根 package.json
+pnpm init
+
+# 创建 workspace 声明
+cat > pnpm-workspace.yaml << 'EOF'
+packages:
+  - 'packages/*'
+  - 'apps/*'
+EOF
+
+# 创建 .npmrc
+echo "shamefully-hoist=true" > .npmrc
+
+# 创建目录结构
+mkdir -p packages/tokens/src
+mkdir -p packages/utils/src
+mkdir -p packages/components/src
+mkdir -p apps/docs</code></pre>
+
+<h3>步骤 2：配置根 package.json</h3>
+
+<pre><code>// 根目录 package.json（在 pnpm init 生成的基础上修改）
+{
+  "name": "my-design",
+  "private": true,
+  "scripts": {
+    "build": "pnpm -r run build",
+    "dev": "pnpm -r run dev",
+    "clean": "pnpm -r exec rm -rf dist"
+  }
+}</code></pre>
+
+<h3>步骤 3：创建 tokens 包</h3>
+
+<pre><code>// packages/tokens/package.json
+{
+  "name": "@my-org/tokens",
+  "version": "0.1.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": ["dist"],
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsdown",
+    "dev": "tsdown --watch"
+  },
+  "devDependencies": {
+    "tsdown": "^1.0.0",
+    "typescript": "^5.7.0"
+  }
+}</code></pre>
+
+<pre><code>// packages/tokens/src/colors.ts
+export const colors = {
+  primary: '#16a34a',
+  secondary: '#22c55e',
+  danger: '#dc2626',
+  warning: '#f59e0b',
+  text: '#1f2937',
+  background: '#ffffff',
+} as const
+
+export type ColorToken = keyof typeof colors</code></pre>
+
+<pre><code>// packages/tokens/src/spacing.ts
+export const spacing = {
+  xs: '4px',
+  sm: '8px',
+  md: '16px',
+  lg: '24px',
+  xl: '32px',
+} as const
+
+export type SpacingToken = keyof typeof spacing</code></pre>
+
+<pre><code>// packages/tokens/src/index.ts
+export { colors } from './colors'
+export type { ColorToken } from './colors'
+export { spacing } from './spacing'
+export type { SpacingToken } from './spacing'</code></pre>
+
+<h3>步骤 4：创建 utils 包（依赖 tokens）</h3>
+
+<pre><code>// packages/utils/package.json
+{
+  "name": "@my-org/utils",
+  "version": "0.1.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": ["dist"],
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsdown",
+    "dev": "tsdown --watch"
+  },
+  "dependencies": {
+    "@my-org/tokens": "workspace:*"
+  },
+  "devDependencies": {
+    "tsdown": "^1.0.0",
+    "typescript": "^5.7.0"
+  }
+}</code></pre>
+
+<pre><code>// packages/utils/src/clsx.ts
+import { colors, type ColorToken } from '@my-org/tokens'
+
+/**
+ * 根据 token 名获取颜色值
+ * 这就是 monorepo 的价值——utils 直接 import tokens，不需要发 npm
+ */
+export function getColor(token: ColorToken): string {
+  return colors[token]
+}
+
+/**
+ * 合并 className（简化版）
+ */
+export function clsx(...classes: (string | undefined | false)[]): string {
+  return classes.filter(Boolean).join(' ')
+}</code></pre>
+
+<pre><code>// packages/utils/src/index.ts
+export { getColor, clsx } from './clsx'</code></pre>
+
+<h3>步骤 5：安装依赖并验证</h3>
+
+<pre><code># 在根目录执行
+pnpm install</code></pre>
+
+<p>这一步，pnpm 会：</p>
+
+<ol>
+  <li>读取 <code>pnpm-workspace.yaml</code>，发现 3 个包（tokens、utils，以及空的 docs）</li>
+  <li>分析依赖关系：utils 依赖 tokens（通过 <code>workspace:*</code>）</li>
+  <li>在 <code>packages/utils/node_modules/@my-org/tokens</code> 创建指向 <code>packages/tokens</code> 的 symlink</li>
+  <li>安装所有 devDependencies</li>
+</ol>
+
+<p>验证 symlink 是否创建成功：</p>
+
+<pre><code># 查看 utils 的 node_modules
+ls -la packages/utils/node_modules/@my-org/
+# 应该看到：tokens -> ../../../tokens （这是一个 symlink）</code></pre>
+
+<h3>步骤 6：构建并验证 import</h3>
+
+<pre><code># 先构建 tokens（utils 依赖它）
+pnpm --filter @my-org/tokens build
+
+# 再构建 utils
+pnpm --filter @my-org/utils build
+
+# 或者一次性构建所有包（按依赖顺序）
+pnpm build</code></pre>
+
+<div class="callout callout-tip">
+  <p><strong>注意构建顺序：</strong>因为 utils 依赖 tokens，所以必须先构建 tokens 再构建 utils。目前我们是手动控制顺序。在 L2 引入 Turborepo 后，它会自动分析依赖图并按正确顺序构建。</p>
+</div>
+
+<p>验证 import 是否工作：</p>
+
+<pre><code>// test.mjs（在根目录创建，临时测试用）
+import { getColor, clsx } from '@my-org/utils'
+
+console.log(getColor('primary'))  // 输出: #16a34a
+console.log(clsx('btn', undefined, 'btn-primary'))  // 输出: btn btn-primary</code></pre>
+
+<pre><code># 运行测试
+node test.mjs</code></pre>
+
+<p>如果看到正确的输出，恭喜你——你的第一个 monorepo workspace 已经跑通了！</p>
+
+<!-- ==================== 第六部分 ==================== -->
+<h2>六、workspace 协议变体</h2>
+
+<p><code>workspace:*</code> 不是唯一的 workspace 协议。pnpm 提供了三种变体，适用于不同场景：</p>
+
+<table>
+  <thead>
+    <tr><th>协议</th><th>含义</th><th>发布时替换为</th><th>使用场景</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>workspace:*</code></td>
+      <td>任意版本</td>
+      <td>当前实际版本号（如 <code>1.2.0</code>）</td>
+      <td>最常用，开发时始终用本地包</td>
+    </tr>
+    <tr>
+      <td><code>workspace:~</code></td>
+      <td>同 minor 版本</td>
+      <td><code>~1.2.0</code>（允许 patch 更新）</td>
+      <td>希望发布后消费方只接受 patch 更新</td>
+    </tr>
+    <tr>
+      <td><code>workspace:^</code></td>
+      <td>同 major 版本</td>
+      <td><code>^1.2.0</code>（允许 minor + patch 更新）</td>
+      <td>希望发布后消费方接受 minor 更新</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="callout callout-tip">
+  <p><strong>组件库推荐：</strong>对于组件库内部的包互相引用（components 依赖 tokens、utils），统一使用 <code>workspace:*</code>。因为组件库的所有包通常协同发版，版本号始终一致，不需要精细的版本范围控制。</p>
+</div>
+
+<!-- ==================== 第七部分 ==================== -->
+<h2>七、pnpm 常用命令速查</h2>
+
+<p>在 monorepo 中，pnpm 提供了强大的过滤能力。以下是最常用的命令模式：</p>
+
+<table>
+  <thead>
+    <tr><th>命令</th><th>作用</th><th>类比</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>pnpm --filter @my-org/utils build</code></td>
+      <td>只在 utils 包中执行 build</td>
+      <td>React 的 <code>key</code> 定位到特定组件</td>
+    </tr>
+    <tr>
+      <td><code>pnpm --filter "@my-org/*" build</code></td>
+      <td>在所有 @my-org 开头的包中执行 build</td>
+      <td>CSS 的属性选择器</td>
+    </tr>
+    <tr>
+      <td><code>pnpm -r run build</code></td>
+      <td>递归在所有子包中执行 build</td>
+      <td>React 的 <code>Children.map</code></td>
+    </tr>
+    <tr>
+      <td><code>pnpm --filter @my-org/utils... build</code></td>
+      <td>构建 utils 及其所有依赖包</td>
+      <td>组件的依赖链渲染</td>
+    </tr>
+    <tr>
+      <td><code>pnpm --filter "./packages/*" lint</code></td>
+      <td>按目录模式匹配执行</td>
+      <td>glob 选择器</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="callout callout-deep">
+  <p><strong><code>--filter pkg...</code> 的三个点：</strong>注意 <code>@my-org/utils...</code> 末尾的三个点。这表示"utils 以及 utils 依赖的所有 workspace 包"。如果你只写 <code>@my-org/utils</code>（没有三个点），就只在 utils 一个包中执行。三个点让你自动包含上游依赖——在构建时特别有用，因为你需要先构建依赖包。</p>
+</div>
+
+<!-- ==================== 第八部分 ==================== -->
+<h2>八、L1 升级标准自查</h2>
+
+<p>在进入 L2 之前，确认你能独立完成以下任务：</p>
+
+<div class="level-card">
+  <h3>L1 升级检查清单</h3>
+
+  <p><strong>概念层：</strong></p>
+  <p>能口述 monorepo 的三个优势（代码共享、原子提交、统一规范）和两个代价（仓库体积、CI 复杂度）。</p>
+  <p>能解释 <code>workspace:*</code> 在开发时和发布时的行为差异。</p>
+  <p>能说出 <code>packages/</code> 和 <code>apps/</code> 的区别——前者发布到 npm，后者是内部应用。</p>
+  <p>能解释为什么需要 <code>shamefully-hoist=true</code>。</p>
+
+  <p><strong>实操层：</strong></p>
+  <p>能从零创建一个 pnpm workspace，包含至少两个子包。</p>
+  <p>能让一个子包通过 <code>workspace:*</code> 引用另一个子包，并验证 import 正常工作。</p>
+  <p>能使用 <code>pnpm --filter</code> 在特定子包中执行命令。</p>
+  <p>能正确区分根 <code>package.json</code> 和子包 <code>package.json</code> 各自该放什么。</p>
+</div>
+
+<div class="callout callout-tip">
+  <p>如果以上任何一条你不确定，回到对应章节重新看一遍。L1 的内容不多，但它是后续所有级别的地基——workspace 不理解透，L2 的 Turborepo 和 ESLint 配置会处处碰壁。</p>
+</div>
+
+<!-- Interactive Quiz -->
+<div class="quiz">
+  <h3>课后自测</h3>
+
+  <div class="quiz-question" data-answer="1">
+    <p>1. <code>pnpm-workspace.yaml</code> 中的 <code>packages: ['packages/*']</code> 表示什么？</p>
+    <ul class="quiz-options">
+      <li data-index="0">只包含 packages 目录本身</li>
+      <li data-index="1">packages 下的每个直接子目录都是一个独立的包</li>
+      <li data-index="2">packages 下的所有文件都是包</li>
+      <li data-index="3">创建一个名为 packages 的 npm 包</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question" data-answer="2">
+    <p>2. <code>workspace:*</code> 在 <code>pnpm publish</code> 时会发生什么？</p>
+    <ul class="quiz-options">
+      <li data-index="0">保持 <code>workspace:*</code> 不变发布到 npm</li>
+      <li data-index="1">发布失败，因为 workspace:* 不是合法版本号</li>
+      <li data-index="2">自动替换为被引用包的实际版本号</li>
+      <li data-index="3">替换为 latest tag</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question" data-answer="3">
+    <p>3. 根 <code>package.json</code> 中应该放什么？</p>
+    <ul class="quiz-options">
+      <li data-index="0">React 等运行时依赖</li>
+      <li data-index="1">每个子包共用的业务代码</li>
+      <li data-index="2">全局 devDependencies（TypeScript、ESLint）和全局脚本</li>
+      <li data-index="3">所有子包的 dependencies 汇总</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question" data-answer="1">
+    <p>4. <code>shamefully-hoist=true</code> 的作用是什么？</p>
+    <ul class="quiz-options">
+      <li data-index="0">让 pnpm 安装速度更快</li>
+      <li data-index="1">把所有依赖提升到根 node_modules，兼容不识别 pnpm 严格模式的工具</li>
+      <li data-index="2">禁止子包安装自己的依赖</li>
+      <li data-index="3">让所有子包共享同一个 node_modules</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question" data-answer="0">
+    <p>5. <code>pnpm --filter @my-org/utils... build</code> 中三个点的含义是什么？</p>
+    <ul class="quiz-options">
+      <li data-index="0">构建 utils 以及 utils 依赖的所有 workspace 包</li>
+      <li data-index="1">只在 utils 中执行，三个点没有特殊含义</li>
+      <li data-index="2">构建 utils 以及依赖 utils 的所有包</li>
+      <li data-index="3">并行构建所有包</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+</div>
+
+<script>
+document.querySelectorAll('.quiz-question').forEach(function(question) {
+  var correctIndex = question.getAttribute('data-answer');
+  var options = question.querySelectorAll('.quiz-options li');
+  var feedback = question.querySelector('.quiz-feedback');
+
+  options.forEach(function(option) {
+    option.addEventListener('click', function() {
+      options.forEach(function(o) { o.classList.remove('correct', 'wrong'); });
+
+      var selectedIndex = option.getAttribute('data-index');
+
+      if (selectedIndex === correctIndex) {
+        option.classList.add('correct');
+        feedback.textContent = '正确！';
+        feedback.className = 'quiz-feedback show correct-fb';
+      } else {
+        option.classList.add('wrong');
+        options[parseInt(correctIndex)].classList.add('correct');
+        feedback.textContent = '不对，看看正确答案高亮的那个选项。';
+        feedback.className = 'quiz-feedback show wrong-fb';
+      }
+    });
+  });
+});
+</script>
+
+<div class="lesson-footer">
+  <p><strong>参考资料：</strong></p>
+  <p><a href="https://pnpm.io/workspaces">pnpm Workspaces 官方文档</a></p>
+  <p><a href="https://pnpm.io/cli/filter">pnpm --filter 命令文档</a></p>
+  <p><a href="https://pnpm.io/npmrc">pnpm .npmrc 配置文档</a></p>
+  <p><a href="https://juejin.cn/post/7641040900308123663">一口气讲清楚 Monorepo、Turborepo、pnpm、Changesets</a></p>
+</div>
+
+<div class="lesson-nav">
+  <a href="0001-panorama-and-roadmap.html">← 上一课：全景图</a>
+  <a href="0001a-package-json-cheatsheet.html">速查表：package.json →</a>
+</div>
+
+<p style="margin-top: var(--space-xl); padding: var(--space-md); background: var(--accent-light); border-radius: 8px; font-family: var(--font-ui); font-size: 0.9rem; color: var(--accent-dark);">
+  <strong>有疑问？</strong> 随时向 agent 提问，他是你的老师，可以帮你澄清任何不清楚的概念。
+</p>
+
+</body>
+</html>

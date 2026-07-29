@@ -1,0 +1,1059 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>L5 - 组件库架构设计</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <script>mermaid.initialize({ startOnLoad: true, theme: 'base', themeVariables: { primaryColor: '#dcfce7', primaryTextColor: '#15803d', primaryBorderColor: '#16a34a', lineColor: '#16a34a', secondaryColor: '#f0fdf4', tertiaryColor: '#ecfdf5' } });</script>
+</head>
+<body>
+
+<div class="lesson-meta">
+  <span>第六课</span>
+  <span>预计阅读：38 分钟</span>
+  <span>Level 5 核心</span>
+  <span>含动手实操</span>
+</div>
+
+<div class="progress-bar">
+  <div class="progress-step active"></div>
+  <div class="progress-step active"></div>
+  <div class="progress-step active"></div>
+  <div class="progress-step active"></div>
+  <div class="progress-step active"></div>
+  <div class="progress-step active"></div>
+</div>
+
+<h1>L5 - 组件库架构设计</h1>
+
+<p>L1-L4 解决了工程化问题——monorepo 能跑、能构建、能发布、能协作。L5 进入组件库的核心领域：<strong>怎么设计一个可复用、可主题化、可维护的组件库架构</strong>。这是整个学习路线中最考验设计思维的一课。Ant Design、Radix UI、Chakra UI 的架构决策，你在这课后都能理解。</p>
+
+<div class="mermaid">
+graph TD
+  subgraph L5 [L5 组件库架构]
+    tokens["tokens 层：设计变量"]
+    core["core 层：无样式行为"]
+    components["components 层：带样式组件"]
+  end
+
+  tokens --> core
+  tokens --> components
+  core --> components
+</div>
+
+<!-- ==================== 第一部分 ==================== -->
+<h2>一、三层架构：tokens → core → components</h2>
+
+<p>一个生产级组件库通常有三层。这不是过度设计——每一层解决一个独立的问题，层与层之间职责清晰。</p>
+
+<h3>1.1 tokens 层：设计变量</h3>
+
+<p>tokens 层是纯数据——颜色、间距、字号、圆角、阴影、动画时长。它不包含任何逻辑或样式，只是一组命名常量。前端类比：就像 CSS 变量（Custom Properties），但 tokens 是框架无关的——React 和 Vue 组件都能用。</p>
+
+<pre><code>// packages/tokens/src/colors.ts
+export const colors = {
+  // 语义化颜色
+  primary: '#1677ff',
+  success: '#52c41a',
+  warning: '#faad14',
+  error: '#ff4d4f',
+
+  // 中性色阶
+  gray: {
+    50: '#fafafa',
+    100: '#f5f5f5',
+    200: '#e8e8e8',
+    300: '#d9d9d9',
+    400: '#bfbfbf',
+    500: '#8c8c8c',
+    600: '#595959',
+    700: '#434343',
+    800: '#262626',
+    900: '#141414',
+  },
+
+  // 功能色
+  text: {
+    primary: '#141414',
+    secondary: '#595959',
+    disabled: '#bfbfbf',
+  },
+  bg: {
+    default: '#ffffff',
+    secondary: '#fafafa',
+    tertiary: '#f5f5f5',
+  },
+} as const</code></pre>
+
+<pre><code>// packages/tokens/src/spacing.ts
+export const spacing = {
+  xs: '4px',
+  sm: '8px',
+  md: '12px',
+  lg: '16px',
+  xl: '24px',
+  '2xl': '32px',
+  '3xl': '48px',
+} as const
+
+// packages/tokens/src/typography.ts
+export const typography = {
+  fontSize: {
+    xs: '12px',
+    sm: '14px',
+    base: '16px',
+    lg: '18px',
+    xl: '20px',
+    '2xl': '24px',
+  },
+  lineHeight: {
+    tight: '1.25',
+    normal: '1.5',
+    relaxed: '1.75',
+  },
+  fontWeight: {
+    normal: '400',
+    medium: '500',
+    semibold: '600',
+    bold: '700',
+  },
+} as const</code></pre>
+
+<div class="callout callout-analogy">
+  <p>前端类比：tokens 就像 Design System 中的"设计变量"——Figma 里的 Color Styles、Spacing Values。设计师在 Figma 中修改 primary 色值，所有用到这个变量的组件自动更新。代码中的 tokens 起同样的作用——修改一个值，整个组件库的视觉风格跟着变。</p>
+</div>
+
+<h3>1.2 core 层：无样式的行为层（headless）</h3>
+
+<p>core 层处理组件的"行为"——键盘导航、焦点管理、ARIA 属性、状态机。它<strong>不输出任何样式</strong>，只输出逻辑和 DOM 属性。前端类比：就像 React 的 <code>useReducer</code> + <code>useRef</code>——只管状态和 DOM 引用，不管外观。</p>
+
+<p>以 Dialog（弹窗）为例，core 层需要处理的行为：</p>
+
+<pre><code>// packages/core/src/dialog/useDialog.ts
+import { useState, useCallback, useEffect, useRef } from 'react'
+
+interface UseDialogOptions {
+  defaultOpen?: boolean
+  onOpenChange?: (open: boolean) => void
+  // 无障碍：关闭时焦点回到触发元素
+  restoreFocus?: boolean
+}
+
+interface DialogState {
+  open: boolean
+  triggerRef: React.RefObject&lt;HTMLElement&gt;
+  contentRef: React.RefObject&lt;HTMLElement&gt;
+  // 返回给 DOM 的属性（消费方需要展开到元素上）
+  getTriggerProps: () => Record&lt;string, unknown&gt;
+  getContentProps: () => Record&lt;string, unknown&gt;
+  getTitleProps: () => Record&lt;string, unknown&gt;
+}
+
+export function useDialog(options: UseDialogOptions = {}): DialogState {
+  const { defaultOpen = false, onOpenChange, restoreFocus = true } = options
+  const [open, setOpen] = useState(defaultOpen)
+  const triggerRef = useRef&lt;HTMLElement&gt;(null)
+  const contentRef = useRef&lt;HTMLElement&gt;(null)
+
+  const handleOpen = useCallback(() => {
+    setOpen(true)
+    onOpenChange?.(true)
+  }, [onOpenChange])
+
+  const handleClose = useCallback(() => {
+    setOpen(false)
+    onOpenChange?.(false)
+    // 无障碍：关闭时焦点回到触发元素
+    if (restoreFocus) {
+      triggerRef.current?.focus()
+    }
+  }, [onOpenChange, restoreFocus])
+
+  // 键盘导航：Escape 关闭
+  useEffect(() => {
+    if (!open) return
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') handleClose()
+    }
+    document.addEventListener('keydown', handleKeyDown)
+    return () => document.removeEventListener('keydown', handleKeyDown)
+  }, [open, handleClose])
+
+  // 焦点陷阱：Tab 键在弹窗内循环
+  useEffect(() => {
+    if (!open || !contentRef.current) return
+    const focusableElements = contentRef.current.querySelectorAll(
+      'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+    )
+    // ... 焦点陷阱逻辑
+  }, [open])
+
+  return {
+    open,
+    triggerRef,
+    contentRef,
+    getTriggerProps: () => ({
+      ref: triggerRef,
+      'aria-haspopup': 'dialog',
+      'aria-expanded': open,
+      onClick: handleOpen,
+    }),
+    getContentProps: () => ({
+      ref: contentRef,
+      role: 'dialog',
+      'aria-modal': true,
+      tabIndex: -1,
+    }),
+    getTitleProps: () => ({
+      id: 'dialog-title',
+    }),
+  }
+}</code></pre>
+
+<p>注意这段代码做了什么和没做什么：它处理了键盘导航（Escape 关闭）、焦点管理（回到触发元素、焦点陷阱）、ARIA 属性（<code>role="dialog"</code>、<code>aria-modal</code>、<code>aria-haspopup</code>）。但它<strong>没有写一行 CSS</strong>——弹窗长什么样、动画怎么做，完全由 components 层决定。</p>
+
+<h3>1.3 components 层：tokens + core 的组合</h3>
+
+<p>components 层把 tokens（视觉变量）和 core（行为逻辑）组合成带样式的可用组件：</p>
+
+<pre><code>// packages/components/src/dialog/Dialog.tsx
+import { useDialog } from '@my-org/core/dialog'
+import { colors, spacing, typography } from '@my-org/tokens'
+
+interface DialogProps {
+  title: string
+  children: React.ReactNode
+  trigger: React.ReactNode
+  onOpenChange?: (open: boolean) => void
+}
+
+export function Dialog({ title, children, trigger, onOpenChange }: DialogProps) {
+  const { open, getTriggerProps, getContentProps, getTitleProps } = useDialog({
+    onOpenChange,
+  })
+
+  return (
+    &lt;&gt;
+      &lt;button {...getTriggerProps()}&gt;{trigger}&lt;/button&gt;
+      {open && (
+        &lt;div style={{
+          position: 'fixed',
+          inset: 0,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          backgroundColor: 'rgba(0, 0, 0, 0.5)',
+          zIndex: 1000,
+        }}&gt;
+          &lt;div
+            {...getContentProps()}
+            style={{
+              background: colors.bg.default,
+              borderRadius: '8px',
+              padding: spacing.xl,
+              maxWidth: '480px',
+              width: '90%',
+              boxShadow: '0 8px 32px rgba(0, 0, 0, 0.12)',
+              fontSize: typography.fontSize.base,
+            }}
+          &gt;
+            &lt;h2 {...getTitleProps()} style={{
+              fontSize: typography.fontSize.xl,
+              fontWeight: typography.fontWeight.semibold,
+              marginBottom: spacing.md,
+              color: colors.text.primary,
+            }}&gt;
+              {title}
+            &lt;/h2&gt;
+            &lt;div style={{ color: colors.text.secondary }}&gt;
+              {children}
+            &lt;/div&gt;
+          &lt;/div&gt;
+        &lt;/div&gt;
+      )}
+    &lt;/&gt;
+  )
+}</code></pre>
+
+<p>这里用了 inline style 演示 tokens 的引用方式。实际项目中你会用 CSS-in-JS 或 CSS Modules（下一节讨论样式方案选型）。</p>
+
+<div class="callout callout-deep">
+  <p><strong>为什么要分三层？</strong>因为每层解决不同的问题，变更频率不同。tokens 由设计师维护，改颜色不改逻辑。core 由架构师维护，改交互不改外观。components 由前端开发维护，组合 tokens + core 产出可用组件。如果三层混在一起，改一个颜色可能影响交互逻辑，改一个 ARIA 属性可能影响样式——这就是"耦合"带来的痛苦。</p>
+</div>
+
+<!-- ==================== 第二部分 ==================== -->
+<h2>二、样式方案选型</h2>
+
+<p>组件库的样式方案是最大的架构决策——一旦选定，切换成本极高。2025-2026 年的主流选择有四种：</p>
+
+<table>
+  <thead>
+    <tr><th>方案</th><th>代表工具</th><th>运行时</th><th>类型安全</th><th>主题化</th><th>适合场景</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>CSS-in-JS（零运行时）</td>
+      <td>vanilla-extract、Panda CSS</td>
+      <td>无（构建时生成 CSS）</td>
+      <td>完全类型安全</td>
+      <td>CSS 变量切换主题</td>
+      <td>生产级组件库首选</td>
+    </tr>
+    <tr>
+      <td>CSS Modules</td>
+      <td>Vite/Webpack 内置</td>
+      <td>无</td>
+      <td>部分（class 名类型检查）</td>
+      <td>CSS 变量配合</td>
+      <td>简单组件库、已有 CSS 积累</td>
+    </tr>
+    <tr>
+      <td>Tailwind CSS</td>
+      <td>Tailwind</td>
+      <td>无（构建时生成）</td>
+      <td>弱（class 字符串）</td>
+      <td>需要 tailwindcss plugin</td>
+      <td>消费方也用 Tailwind 时</td>
+    </tr>
+    <tr>
+      <td>纯 CSS + CSS 变量</td>
+      <td>原生 CSS</td>
+      <td>无</td>
+      <td>无</td>
+      <td>CSS 变量原生支持</td>
+      <td>极简组件库、框架无关</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3>2.1 为什么零运行时 CSS-in-JS 是首选</h3>
+
+<p>传统 CSS-in-JS（styled-components、Emotion）有运行时开销——每次渲染都在 JS 中计算样式并注入 CSS。对于组件库来说，这意味着消费方的应用要承担额外的 bundle 体积和运行时性能损耗。</p>
+
+<p>零运行时方案（vanilla-extract、Panda CSS）在构建时就生成 CSS 文件，运行时零开销。前端类比：就像 SSR vs CSR——构建时生成 vs 运行时生成，前者首屏更快。</p>
+
+<h3>2.2 vanilla-extract 示例</h3>
+
+<pre><code>// packages/components/src/button/Button.css.ts
+import { style, globalStyle } from '@vanilla-extract/css'
+import { colors, spacing, typography } from '@my-org/tokens'
+
+export const base = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  border: 'none',
+  borderRadius: '6px',
+  fontWeight: typography.fontWeight.medium,
+  cursor: 'pointer',
+  transition: 'all 0.2s',
+
+  // 使用 tokens 引用
+  padding: `${spacing.sm} ${spacing.lg}`,
+  fontSize: typography.fontSize.sm,
+  backgroundColor: colors.primary,
+  color: '#ffffff',
+
+  ':hover': {
+    opacity: 0.85,
+  },
+  ':disabled': {
+    opacity: 0.5,
+    cursor: 'not-allowed',
+  },
+})
+
+export const variantOutline = style({
+  backgroundColor: 'transparent',
+  border: `1px solid ${colors.primary}`,
+  color: colors.primary,
+})
+
+export const sizeLg = style({
+  padding: `${spacing.md} ${spacing.xl}`,
+  fontSize: typography.fontSize.base,
+})</code></pre>
+
+<pre><code>// packages/components/src/button/Button.tsx
+import * as styles from './Button.css'
+
+interface ButtonProps extends React.ButtonHTMLAttributes&lt;HTMLButtonElement&gt; {
+  variant?: 'solid' | 'outline'
+  size?: 'sm' | 'lg'
+}
+
+export function Button({
+  variant = 'solid',
+  size = 'sm',
+  className,
+  ...props
+}: ButtonProps) {
+  return (
+    &lt;button
+      className={[
+        styles.base,
+        variant === 'outline' && styles.variantOutline,
+        size === 'lg' && styles.sizeLg,
+        className,
+      ].filter(Boolean).join(' ')}
+      {...props}
+    /&gt;
+  )
+}</code></pre>
+
+<h3>2.3 Tailwind 在组件库中的问题</h3>
+
+<div class="callout callout-pitfall">
+  <p><strong>Tailwind 作为组件库样式方案的陷阱：</strong>如果你的组件库用 Tailwind 写，消费方也必须安装和配置 Tailwind。这相当于把工具链选择强加给消费方。更严重的是，Tailwind 的 class 名在构建时生成，组件库和消费方的 Tailwind 配置可能冲突（比如自定义颜色名不同）。</p>
+  <p>例外：如果消费方也用 Tailwind，且你提供 Tailwind plugin 而非直接依赖，这是可以接受的。但这增加了维护成本。</p>
+</div>
+
+<h3>2.4 选型建议</h3>
+
+<table>
+  <thead>
+    <tr><th>场景</th><th>推荐方案</th><th>理由</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>生产级组件库（对外发布）</td>
+      <td>vanilla-extract / Panda CSS</td>
+      <td>零运行时、类型安全、主题化友好</td>
+    </tr>
+    <tr>
+      <td>内部组件库（团队自用）</td>
+      <td>CSS Modules</td>
+      <td>简单直接、学习成本低</td>
+    </tr>
+    <tr>
+      <td>消费方也用 Tailwind</td>
+      <td>Tailwind + tailwind plugin</td>
+      <td>风格统一，但需处理配置冲突</td>
+    </tr>
+    <tr>
+      <td>框架无关的轻量库</td>
+      <td>纯 CSS + CSS 变量</td>
+      <td>零依赖、任何框架都能用</td>
+    </tr>
+  </tbody>
+</table>
+
+<!-- ==================== 第三部分 ==================== -->
+<h2>三、Headless 组件模式</h2>
+
+<p>Headless 组件是 core 层的具体实现模式——只提供逻辑和 ARIA 属性，不提供任何样式。消费方拿到一个"功能完整但外观空白"的组件，自己写样式。</p>
+
+<h3>3.1 代表项目</h3>
+
+<table>
+  <thead>
+    <tr><th>项目</th><th>框架</th><th>特点</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Radix UI</td>
+      <td>React</td>
+      <td>最成熟的 headless 组件库，API 设计优秀</td>
+    </tr>
+    <tr>
+      <td>Headless UI</td>
+      <td>React / Vue</td>
+      <td>Tailwind 团队出品，与 Tailwind 配合最佳</td>
+    </tr>
+    <tr>
+      <td>Ark UI</td>
+      <td>React / Vue / Solid</td>
+      <td>Zag.js 状态机驱动，多框架支持</td>
+    </tr>
+    <tr>
+      <td>React Aria</td>
+      <td>React</td>
+      <td>Adobe 出品，无障碍支持最全面</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3>3.2 Headless vs Styled：什么时候分开</h3>
+
+<p>如果你的组件库同时需要 headless 版本和 styled 版本，<strong>一定要分包发布</strong>：</p>
+
+<pre><code>my-design/
+├── packages/
+│   ├── tokens/           # 设计变量
+│   ├── core/             # headless 组件（@my-org/core）
+│   ├── components/       # styled 组件（@my-org/components）
+│   └── react/            # 可选：React 特定适配层</code></pre>
+
+<div class="callout callout-pitfall">
+  <p><strong>不要在一个包里用 if 判断是否应用样式。</strong>比如 <code>&lt;Dialog styled={true}&gt;</code> 这种设计会让 Tree-shaking 失效——即使消费方只用 headless 版本，styled 版本的样式代码也会被打包。分包发布让消费方按需选择，互不影响。</p>
+</div>
+
+<h3>3.3 消费方如何使用 headless 组件</h3>
+
+<pre><code>// 消费方：用 @my-org/core 的 headless Dialog + 自己的样式
+import { useDialog } from '@my-org/core/dialog'
+import './my-custom-dialog.css'
+
+function MyCustomDialog({ title, children, trigger }) {
+  const { open, getTriggerProps, getContentProps, getTitleProps } = useDialog()
+
+  return (
+    &lt;&gt;
+      &lt;button {...getTriggerProps()} className="my-trigger"&gt;
+        {trigger}
+      &lt;/button&gt;
+      {open && (
+        &lt;div className="my-overlay"&gt;
+          &lt;div {...getContentProps()} className="my-dialog"&gt;
+            &lt;h2 {...getTitleProps()} className="my-dialog-title"&gt;
+              {title}
+            &lt;/h2&gt;
+            &lt;div className="my-dialog-body"&gt;{children}&lt;/div&gt;
+          &lt;/div&gt;
+        &lt;/div&gt;
+      )}
+    &lt;/&gt;
+  )
+}</code></pre>
+
+<p>消费方获得了完整的交互逻辑（键盘导航、焦点管理、ARIA），同时完全控制样式。这就是 headless 模式的价值——行为和外观彻底分离。</p>
+
+<div class="callout callout-analogy">
+  <p>前端类比：headless 组件就像 React Native 的 <code>View</code> + <code>style</code>——逻辑和样式天然分离。<code>View</code> 提供布局能力（类似 core 层），<code>style</code> 由开发者自己写（类似 components 层）。React Native 从第一天就遵循了这个模式，组件库也应该如此。</p>
+</div>
+
+<!-- ==================== 第四部分 ==================== -->
+<h2>四、Design Tokens 深入</h2>
+
+<p>tokens 不只是"一组常量"——好的 tokens 设计决定了组件库的可主题化能力。</p>
+
+<h3>4.1 三层 tokens 架构</h3>
+
+<p>成熟的 Design Tokens 通常分三层：</p>
+
+<table>
+  <thead>
+    <tr><th>层级</th><th>命名方式</th><th>示例</th><th>说明</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Global tokens</td>
+      <td>色板/原始值</td>
+      <td><code>blue-500: '#1677ff'</code></td>
+      <td>原始色值，不含语义</td>
+    </tr>
+    <tr>
+      <td>Alias tokens</td>
+      <td>语义化命名</td>
+      <td><code>color-primary: '{blue-500}'</code></td>
+      <td>引用 global tokens，包含语义</td>
+    </tr>
+    <tr>
+      <td>Component tokens</td>
+      <td>组件级命名</td>
+      <td><code>button-bg-primary: '{color-primary}'</code></td>
+      <td>组件特有，引用 alias tokens</td>
+    </tr>
+  </tbody>
+</table>
+
+<pre><code>// packages/tokens/src/theme.ts
+
+// Global tokens — 原始色板
+const globalTokens = {
+  blue: { 50: '#e6f4ff', 100: '#bae0ff', 500: '#1677ff', 600: '#0958d9' },
+  green: { 50: '#f6ffed', 500: '#52c41a', 600: '#389e0d' },
+  red: { 50: '#fff2f0', 500: '#ff4d4f', 600: '#cf1322' },
+  gray: { 50: '#fafafa', 100: '#f5f5f5', 500: '#8c8c8c', 900: '#141414' },
+} as const
+
+// Alias tokens — 语义化（支持主题切换）
+const lightTheme = {
+  colorPrimary: globalTokens.blue[500],
+  colorSuccess: globalTokens.green[500],
+  colorError: globalTokens.red[500],
+  textPrimary: globalTokens.gray[900],
+  textSecondary: globalTokens.gray[500],
+  bgDefault: '#ffffff',
+  bgSecondary: globalTokens.gray[50],
+}
+
+const darkTheme = {
+  colorPrimary: globalTokens.blue[500],
+  colorSuccess: globalTokens.green[500],
+  colorError: globalTokens.red[500],
+  textPrimary: '#ffffff',
+  textSecondary: globalTokens.gray[500],
+  bgDefault: '#141414',
+  bgSecondary: globalTokens.gray[900],
+}</code></pre>
+
+<h3>4.2 主题切换的实现</h3>
+
+<p>主题切换的核心思路：用 CSS 变量作为中间层，切换主题就是切换 CSS 变量的值。</p>
+
+<pre><code>// 构建时生成的 CSS 变量
+:root,
+[data-theme="light"] {
+  --color-primary: #1677ff;
+  --color-success: #52c41a;
+  --color-error: #ff4d4f;
+  --text-primary: #141414;
+  --bg-default: #ffffff;
+}
+
+[data-theme="dark"] {
+  --color-primary: #1677ff;
+  --color-success: #52c41a;
+  --color-error: #ff4d4f;
+  --text-primary: #ffffff;
+  --bg-default: #141414;
+}</code></pre>
+
+<pre><code>// 组件中引用 CSS 变量（而不是硬编码颜色）
+// Button.css.ts
+export const base = style({
+  // 错误示范：硬编码颜色
+  // backgroundColor: '#1677ff',
+
+  // 正确示范：引用 CSS 变量
+  backgroundColor: 'var(--color-primary)',
+  color: '#ffffff',
+})</code></pre>
+
+<div class="callout callout-pitfall">
+  <p><strong>Design Tokens 硬编码是组件库最常见的技术债。</strong>如果组件内部直接写 <code>color: #1677ff</code>，主题定制就不可能——消费方无法覆盖这个颜色。所有颜色、间距、字号必须通过 token 引用（CSS 变量或 JS 常量）。这是 Ant Design 5.0 重构时最大的教训之一。</p>
+</div>
+
+<!-- ==================== 第五部分 ==================== -->
+<h2>五、文档站搭建</h2>
+
+<p>组件库的文档分两类：开发时的组件预览（Storybook）和对外的 API 文档（VitePress）。</p>
+
+<h3>5.1 Storybook：组件开发环境</h3>
+
+<p>Storybook 为每个组件创建一个"Story"——可以在浏览器中交互查看不同状态。适合开发阶段快速迭代组件。</p>
+
+<pre><code>// packages/components/src/button/Button.stories.tsx
+import type { Meta, StoryObj } from '@storybook/react'
+import { Button } from './Button'
+
+const meta: Meta&lt;typeof Button&gt; = {
+  title: 'Components/Button',
+  component: Button,
+  argTypes: {
+    variant: {
+      control: 'select',
+      options: ['solid', 'outline'],
+    },
+    size: {
+      control: 'select',
+      options: ['sm', 'lg'],
+    },
+    disabled: { control: 'boolean' },
+    loading: { control: 'boolean' },
+  },
+}
+
+export default meta
+type Story = StoryObj&lt;typeof Button&gt;
+
+export const Default: Story = {
+  args: { children: 'Button' },
+}
+
+export const Outline: Story = {
+  args: { children: 'Outline', variant: 'outline' },
+}
+
+export const Loading: Story = {
+  args: { children: 'Loading...', loading: true },
+}
+
+export const Disabled: Story = {
+  args: { children: 'Disabled', disabled: true },
+}</code></pre>
+
+<p>运行 Storybook 后，你可以在浏览器中看到 Button 的所有状态：Default、Outline、Loading、Disabled，并实时调整 props。</p>
+
+<h3>5.2 VitePress：对外文档站</h3>
+
+<p>VitePress 适合写面向使用者的 API 文档、使用指南、设计规范。Ant Design 的官网就是类似方案。</p>
+
+<pre><code># apps/docs 目录结构
+apps/docs/
+├── .vitepress/
+│   └── config.ts        # VitePress 配置
+├── guide/
+│   ├── getting-started.md
+│   └── theming.md
+├── components/
+│   ├── button.md
+│   └── dialog.md
+└── index.md</code></pre>
+
+<pre><code>// apps/docs/components/button.md
+---
+title: Button 按钮
+---
+
+# Button 按钮
+
+按钮用于触发一个操作。
+
+## 代码演示
+
+&lt;!-- 嵌入 Storybook 的 iframe 或实时预览 --&gt;
+
+## API
+
+| 属性 | 类型 | 默认值 | 说明 |
+|------|------|--------|------|
+| variant | `'solid' \| 'outline'` | `'solid'` | 按钮样式变体 |
+| size | `'sm' \| 'lg'` | `'sm'` | 按钮尺寸 |
+| loading | `boolean` | `false` | 加载状态 |
+| disabled | `boolean` | `false` | 禁用状态 |</code></pre>
+
+<h3>5.3 Storybook vs VitePress：不要试图用一套工具覆盖所有场景</h3>
+
+<div class="callout callout-deep">
+  <p><strong>两套文档的维护成本确实高，但它们的受众不同。</strong>Storybook 面向组件开发者（包括你自己团队），强调交互预览和快速迭代。VitePress 面向组件消费方，强调 API 文档和使用指南。</p>
+  <p>建议的工作流：开发阶段在 Storybook 中预览和调试组件 → 稳定后在 VitePress 中编写面向使用者的文档。VitePress 中可以嵌入 Storybook 的实时预览 iframe，让文档站也有交互能力。</p>
+</div>
+
+<!-- ==================== 第六部分 ==================== -->
+<h2>六、完整架构一览</h2>
+
+<p>经过 L5，你的 monorepo 的组件库部分应该是这样的：</p>
+
+<pre><code>my-design/
+├── packages/
+│   ├── tokens/                    # 设计变量层
+│   │   ├── src/
+│   │   │   ├── colors.ts          # 颜色 tokens
+│   │   │   ├── spacing.ts         # 间距 tokens
+│   │   │   ├── typography.ts      # 字体 tokens
+│   │   │   ├── theme.ts           # 主题定义（light/dark）
+│   │   │   └── index.ts           # 统一导出
+│   │   ├── tsdown.config.ts
+│   │   └── package.json           # @my-org/tokens
+│   │
+│   ├── core/                      # 行为层（headless）
+│   │   ├── src/
+│   │   │   ├── dialog/
+│   │   │   │   └── useDialog.ts   # Dialog 行为逻辑
+│   │   │   ├── dropdown/
+│   │   │   │   └── useDropdown.ts
+│   │   │   └── index.ts
+│   │   ├── tsdown.config.ts
+│   │   └── package.json           # @my-org/core
+│   │
+│   └── components/                # 组件层（styled）
+│       ├── src/
+│       │   ├── button/
+│       │   │   ├── Button.tsx     # 组件实现
+│       │   │   ├── Button.css.ts  # vanilla-extract 样式
+│       │   │   └── index.ts
+│       │   ├── dialog/
+│       │   │   ├── Dialog.tsx     # 组合 core + tokens
+│       │   │   ├── Dialog.css.ts
+│       │   │   └── index.ts
+│       │   └── index.ts           # 统一导出
+│       ├── tsdown.config.ts
+│       └── package.json           # @my-org/components
+│
+├── apps/
+│   ├── docs/                      # VitePress 文档站
+│   │   └── ...
+│   └── storybook/                 # Storybook 开发环境
+│       └── ...
+│
+└── turbo.json                     # 构建顺序：tokens → core → components</code></pre>
+
+<div class="mermaid">
+graph TD
+  tokens["@my-org/tokens"]
+  core["@my-org/core"]
+  components["@my-org/components"]
+  storybook["Storybook"]
+  vitepress["VitePress 文档站"]
+
+  core -->|依赖| tokens
+  components -->|依赖| tokens
+  components -->|依赖| core
+  storybook -->|开发预览| components
+  vitepress -->|API 文档| components
+</div>
+
+<!-- ==================== 第七部分 ==================== -->
+<h2>七、实操：设计一个 Button 组件</h2>
+
+<p>让我们从头走一遍三层架构的实现过程。</p>
+
+<h3>步骤 1：定义 tokens</h3>
+
+<pre><code>// packages/tokens/src/button-tokens.ts
+export const buttonTokens = {
+  padding: {
+    sm: '6px 16px',
+    lg: '10px 24px',
+  },
+  fontSize: {
+    sm: '14px',
+    lg: '16px',
+  },
+  borderRadius: '6px',
+  transition: 'all 0.2s ease',
+} as const</code></pre>
+
+<h3>步骤 2：实现 core 行为（如果需要）</h3>
+
+<p>Button 的行为比较简单，不需要专门的 core hook。复杂组件（Dialog、Dropdown、Tabs）才需要。</p>
+
+<h3>步骤 3：实现 styled 组件</h3>
+
+<pre><code>// packages/components/src/button/Button.tsx
+import { colors, spacing, typography } from '@my-org/tokens'
+import { buttonTokens } from '@my-org/tokens/button'
+import { forwardRef } from 'react'
+import './Button.css'
+
+interface ButtonProps extends React.ButtonHTMLAttributes&lt;HTMLButtonElement&gt; {
+  variant?: 'solid' | 'outline' | 'ghost'
+  size?: 'sm' | 'lg'
+  loading?: boolean
+}
+
+export const Button = forwardRef&lt;HTMLButtonElement, ButtonProps&gt;(
+  ({ variant = 'solid', size = 'sm', loading = false, children, className, disabled, ...props }, ref) => {
+    const classes = [
+      'myd-button',
+      `myd-button--${variant}`,
+      `myd-button--${size}`,
+      loading && 'myd-button--loading',
+      className,
+    ].filter(Boolean).join(' ')
+
+    return (
+      &lt;button
+        ref={ref}
+        className={classes}
+        disabled={disabled || loading}
+        {...props}
+      &gt;
+        {loading && &lt;span className="myd-button-spinner" aria-hidden="true" /&gt;}
+        {children}
+      &lt;/button&gt;
+    )
+  }
+)
+
+Button.displayName = 'Button'</code></pre>
+
+<pre><code>/* packages/components/src/button/Button.css */
+.myd-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--spacing-sm, 8px);
+  border: none;
+  border-radius: 6px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  font-family: inherit;
+  line-height: 1.5;
+}
+
+/* 变体 */
+.myd-button--solid {
+  background-color: var(--color-primary, #1677ff);
+  color: #ffffff;
+}
+.myd-button--solid:hover:not(:disabled) {
+  opacity: 0.85;
+}
+
+.myd-button--outline {
+  background-color: transparent;
+  border: 1px solid var(--color-primary, #1677ff);
+  color: var(--color-primary, #1677ff);
+}
+
+.myd-button--ghost {
+  background-color: transparent;
+  color: var(--color-primary, #1677ff);
+}
+
+/* 尺寸 */
+.myd-button--sm {
+  padding: 6px 16px;
+  font-size: 14px;
+}
+.myd-button--lg {
+  padding: 10px 24px;
+  font-size: 16px;
+}
+
+/* 状态 */
+.myd-button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.myd-button--loading {
+  position: relative;
+  pointer-events: none;
+}
+
+.myd-button-spinner {
+  width: 1em;
+  height: 1em;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: myd-spin 0.6s linear infinite;
+}
+
+@keyframes myd-spin {
+  to { transform: rotate(360deg); }
+}</code></pre>
+
+<div class="callout callout-tip">
+  <p>注意 CSS 中使用了 <code>var(--color-primary, #1677ff)</code> 的写法——CSS 变量优先，fallback 值兜底。这样消费方可以通过覆盖 CSS 变量实现主题定制，而不覆盖变量时也能正常显示。</p>
+</div>
+
+<!-- ==================== 第八部分 ==================== -->
+<h2>八、L5 升级标准自查</h2>
+
+<div class="level-card">
+  <h3>L5 升级检查清单</h3>
+
+  <p><strong>概念层：</strong></p>
+  <p>能画出三层架构图（tokens → core → components），解释每层的职责和变更频率。</p>
+  <p>能解释 headless 组件模式的价值——行为和外观分离，消费方控制样式。</p>
+  <p>能对比 CSS-in-JS（零运行时）、CSS Modules、Tailwind、纯 CSS 四种方案在组件库场景的优劣。</p>
+  <p>能解释为什么 Design Tokens 不能硬编码——必须通过 CSS 变量引用。</p>
+  <p>能解释 Storybook 和 VitePress 各自的定位和受众。</p>
+
+  <p><strong>实操层：</strong></p>
+  <p>设计一个三层组件库架构，画出依赖关系图。</p>
+  <p>实现一个 Button 组件，包含 headless 逻辑（loading、disabled 状态）和 styled 版本。</p>
+  <p>搭建 Storybook 开发环境，能预览 Button 的所有状态。</p>
+  <p>所有颜色、间距通过 tokens 引用，不硬编码。</p>
+</div>
+
+<div class="callout callout-tip">
+  <p>L5 完成后，你已经具备设计生产级组件库架构的能力。最后一课 L6 将进入 CI/CD 与发布自动化——让你的组件库从开发到上线全链路自动化。</p>
+</div>
+
+<!-- Interactive Quiz -->
+<div class="quiz">
+  <h3>课后自测</h3>
+
+  <div class="quiz-question" data-answer="2">
+    <p>1. 三层架构中，core 层的职责是什么？</p>
+    <ul class="quiz-options">
+      <li data-index="0">定义颜色、间距等设计变量</li>
+      <li data-index="1">组合 tokens 和 core 输出带样式的组件</li>
+      <li data-index="2">处理键盘导航、焦点管理、ARIA 属性等行为逻辑</li>
+      <li data-index="3">搭建文档站和 Storybook</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question" data-answer="1">
+    <p>2. 为什么零运行时 CSS-in-JS 比传统 CSS-in-JS 更适合组件库？</p>
+    <ul class="quiz-options">
+      <li data-index="0">因为零运行时方案写起来更快</li>
+      <li data-index="1">因为构建时生成 CSS，运行时零开销，不增加消费方 bundle 体积</li>
+      <li data-index="0">因为零运行时方案支持更多 CSS 特性</li>
+      <li data-index="3">因为零运行时方案不需要 TypeScript</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question" data-answer="0">
+    <p>3. Headless 组件模式的核心价值是什么？</p>
+    <ul class="quiz-options">
+      <li data-index="0">行为和外观彻底分离，消费方完全控制样式</li>
+      <li data-index="1">组件更小，加载更快</li>
+      <li data-index="2">不需要写 CSS</li>
+      <li data-index="3">只支持 React 框架</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question" data-answer="3">
+    <p>4. 为什么组件内部不能硬编码颜色值（如 <code>color: #1677ff</code>）？</p>
+    <ul class="quiz-options">
+      <li data-index="0">因为硬编码颜色在 TypeScript 中会报错</li>
+      <li data-index="1">因为硬编码颜色会导致 CSS 文件变大</li>
+      <li data-index="2">因为硬编码颜色不支持暗色模式</li>
+      <li data-index="3">因为硬编码让主题定制不可能——消费方无法覆盖这个颜色</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question" data-answer="2">
+    <p>5. Storybook 和 VitePress 各自的定位是什么？</p>
+    <ul class="quiz-options">
+      <li data-index="0">两者功能相同，选一个用就行</li>
+      <li data-index="1">Storybook 面向消费方写 API 文档，VitePress 面向开发者预览组件</li>
+      <li data-index="2">Storybook 面向开发者做组件交互预览，VitePress 面向消费方写 API 文档和使用指南</li>
+      <li data-index="3">两者都应该在开发阶段使用，不应该对外发布</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+</div>
+
+<script>
+document.querySelectorAll('.quiz-question').forEach(function(question) {
+  var correctIndex = question.getAttribute('data-answer');
+  var options = question.querySelectorAll('.quiz-options li');
+  var feedback = question.querySelector('.quiz-feedback');
+
+  options.forEach(function(option) {
+    option.addEventListener('click', function() {
+      options.forEach(function(o) { o.classList.remove('correct', 'wrong'); });
+      var selectedIndex = option.getAttribute('data-index');
+      if (selectedIndex === correctIndex) {
+        option.classList.add('correct');
+        feedback.textContent = '正确！';
+        feedback.className = 'quiz-feedback show correct-fb';
+      } else {
+        option.classList.add('wrong');
+        options[parseInt(correctIndex)].classList.add('correct');
+        feedback.textContent = '不对，看看正确答案高亮的那个选项。';
+        feedback.className = 'quiz-feedback show wrong-fb';
+      }
+    });
+  });
+});
+</script>
+
+<div class="lesson-footer">
+  <p><strong>参考资料：</strong></p>
+  <p><a href="https://vanilla-extract.style/">vanilla-extract 官方文档</a></p>
+  <p><a href="https:// panda-css.com/">Panda CSS 官方文档</a></p>
+  <p><a href="https://www.radix-ui.com/">Radix UI 官网</a></p>
+  <p><a href="https://headlessui.com/">Headless UI 官网</a></p>
+  <p><a href="https://ark-ui.com/">Ark UI 官网</a></p>
+  <p><a href="https://react-spectrum.adobe.com/react-aria/">React Aria 文档</a></p>
+  <p><a href="https://storybook.js.org/">Storybook 官方文档</a></p>
+  <p><a href="https://vitepress.dev/">VitePress 官方文档</a></p>
+  <p><a href="https://design-tokens.github.io/community-group/format/">Design Tokens W3C 规范</a></p>
+</div>
+
+<div class="lesson-nav">
+  <a href="0005-quality-gates-and-collaboration.html">← 上一课：L4 质量门禁</a>
+  <a href="../ROADMAP.md">查看完整路线图 →</a>
+</div>
+
+<p style="margin-top: var(--space-xl); padding: var(--space-md); background: var(--accent-light); border-radius: 8px; font-family: var(--font-ui); font-size: 0.9rem; color: var(--accent-dark);">
+  <strong>有疑问？</strong> 随时向 agent 提问，他是你的老师，可以帮你澄清任何不清楚的概念。
+</p>
+
+</body>
+</html>

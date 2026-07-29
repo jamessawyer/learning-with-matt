@@ -1,0 +1,622 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>L2 - 搭建工具链骨架</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <script>mermaid.initialize({ startOnLoad: true, theme: 'base', themeVariables: { primaryColor: '#dcfce7', primaryTextColor: '#15803d', primaryBorderColor: '#16a34a', lineColor: '#16a34a', secondaryColor: '#f0fdf4', tertiaryColor: '#ecfdf5' } });</script>
+</head>
+<body>
+
+<div class="lesson-meta">
+  <span>第三课</span>
+  <span>预计阅读：28 分钟</span>
+  <span>Level 2 核心</span>
+  <span>含动手实操</span>
+</div>
+
+<div class="progress-bar">
+  <div class="progress-step active"></div>
+  <div class="progress-step active"></div>
+  <div class="progress-step active"></div>
+  <div class="progress-step"></div>
+  <div class="progress-step"></div>
+  <div class="progress-step"></div>
+</div>
+
+<h1>L2 - 搭建工具链骨架</h1>
+
+<p>L1 让你理解了 monorepo 的骨架——pnpm workspace 把多个包连接在一起。但光有骨架还不够，你还需要"神经系统"来协调它们的工作。L2 的目标是搭建四套基础设施：TypeScript 分层配置（类型安全）、Turborepo（构建编排）、ESLint（代码质量）、Prettier（格式统一）。搭完这套骨架，你的 monorepo 就能像一个整体一样运转。</p>
+
+<div class="mermaid">
+graph LR
+  subgraph L2 [L2 工具链骨架]
+    ts[TypeScript 分层配置]
+    turbo[Turborepo 任务编排]
+    eslint[ESLint flat config]
+    prettier[Prettier 格式化]
+  end
+
+  ts --> turbo
+  turbo --> eslint
+  eslint --> prettier
+</div>
+
+<!-- ==================== 第一部分 ==================== -->
+<h2>一、TypeScript 配置分层</h2>
+
+<p>在 monorepo 中，每个子包都需要 TypeScript 配置。如果每个包都从零写一份 <code>tsconfig.json</code>，你会发现 90% 的配置是重复的——<code>strict: true</code>、<code>moduleResolution: "bundler"</code>、<code>target</code> 这些选项对所有包都一样。解决方案：配置继承。</p>
+
+<h3>1.1 tsconfig.base.json：公共配置的"基类"</h3>
+
+<p>在根目录创建一个 <code>tsconfig.base.json</code>，定义所有包共享的配置。前端类比：就像 CSS 中的 <code>body { font-family: ... }</code>——全局设定，每个元素自动继承，个别元素可以覆盖。</p>
+
+<pre><code>// tsconfig.base.json（根目录）
+{
+  "compilerOptions": {
+    // 严格模式——永远开启
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+
+    // 模块解析——2026 年的最佳选择
+    "moduleResolution": "bundler",
+    "module": "ESNext",
+    "target": "ES2020",
+
+    // 声明文件——库构建必须
+    "declaration": true,
+    "declarationMap": true,
+    "sourceMap": true,
+
+    // 互操作
+    "esModuleInterop": true,
+    "forceConsistentCasingInFileNames": true,
+    "skipLibCheck": true,
+
+    // 路径别名（可选，仅用于 IDE 跳转）
+    "paths": {
+      "@my-org/tokens": ["./packages/tokens/src"],
+      "@my-org/utils": ["./packages/utils/src"]
+    }
+  },
+  "exclude": ["node_modules", "dist"]
+}</code></pre>
+
+<h3>1.2 子包 tsconfig.json：继承 + 覆盖</h3>
+
+<p>每个子包通过 <code>extends</code> 继承基础配置，只覆盖自己特有的部分：</p>
+
+<pre><code>// packages/tokens/tsconfig.json
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "./dist",
+    "rootDir": "./src"
+  },
+  "include": ["src"]
+}
+
+// packages/components/tsconfig.json
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "./dist",
+    "rootDir": "./src",
+    "jsx": "react-jsx"        // 组件包特有的 JSX 配置
+  },
+  "include": ["src"]
+}</code></pre>
+
+<div class="callout callout-analogy">
+  <p>前端类比：<code>extends</code> 就像 CSS 的层叠——<code>tsconfig.base.json</code> 是 <code>body</code> 的全局样式，子包的 <code>tsconfig.json</code> 是特定 class 的覆盖。最终生效的配置是两者合并的结果，子包的值优先。</p>
+</div>
+
+<h3>1.3 根目录 tsconfig.json：IDE 的"全局视图"</h3>
+
+<p>根目录还需要一个 <code>tsconfig.json</code>，但它<strong>不用于编译</strong>，只用于让 IDE（VS Code）识别所有子包，提供全局类型检查和跳转：</p>
+
+<pre><code>// tsconfig.json（根目录，仅供 IDE 使用）
+{
+  "files": [],
+  "references": [
+    { "path": "./packages/tokens" },
+    { "path": "./packages/utils" },
+    { "path": "./packages/components" }
+  ]
+}</code></pre>
+
+<p><code>"files": []</code> 确保根 tsconfig 不编译任何文件。<code>references</code> 告诉 VS Code "这些目录都是 TypeScript 项目"，这样 IDE 就能跨包跳转类型。</p>
+
+<div class="callout callout-pitfall">
+  <p><strong>常见错误：</strong><code>paths</code> 别名在运行时不生效。TypeScript 的 <code>paths</code> 只做两件事：类型检查和 IDE 跳转。它<strong>不会</strong>修改运行时的模块解析路径。当你的代码 <code>import { colors } from '@my-org/tokens'</code> 被 tsdown 打包时，tsdown 会把它当作外部依赖保留（因为 tokens 在 <code>dependencies</code> 中声明了）。所以 <code>paths</code> 在 monorepo 中主要用于开发时的 IDE 体验，不影响构建产物。</p>
+</div>
+
+<!-- ==================== 第二部分 ==================== -->
+<h2>二、Turborepo 任务编排</h2>
+
+<p>L1 中我们手动控制构建顺序——先构建 tokens，再构建 utils。当包数量增多（10+ 个包），手动排序变得不可行。Turborepo 解决的核心问题是：<strong>自动分析包之间的依赖关系，按正确顺序执行任务，并缓存结果</strong>。</p>
+
+<h3>2.1 安装与基本配置</h3>
+
+<pre><code># 在根目录安装 Turborepo
+pnpm add -Dw turbo</code></pre>
+
+<p>然后在根目录创建 <code>turbo.json</code>：</p>
+
+<pre><code>// turbo.json
+{
+  "$schema": "https://turbo.build/schema.json",
+  "tasks": {
+    "build": {
+      "dependsOn": ["^build"],
+      "outputs": ["dist/**"]
+    },
+    "dev": {
+      "cache": false,
+      "persistent": true
+    },
+    "lint": {
+      "dependsOn": ["^build"]
+    },
+    "typecheck": {
+      "dependsOn": ["^build"]
+    },
+    "test": {
+      "dependsOn": ["build"]
+    }
+  }
+}</code></pre>
+
+<h3>2.2 核心概念：dependsOn 与 ^ 前缀</h3>
+
+<p><code>dependsOn: ["^build"]</code> 是 Turborepo 最关键的配置。这个 <code>^</code>（读作"帽号"）表示"先构建我的依赖包"。前端类比：就像 React 的组件渲染顺序——子组件的渲染依赖父组件传入的 props，Turborepo 的 <code>^build</code> 确保依赖包先于消费方构建。</p>
+
+<table>
+  <thead>
+    <tr><th>语法</th><th>含义</th><th>示例</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>"^build"</code></td>
+      <td>先构建当前包的所有 workspace 依赖</td>
+      <td>构建 utils 前，先构建 tokens</td>
+    </tr>
+    <tr>
+      <td><code>"build"</code>（无 ^）</td>
+      <td>当前包自己的 build 任务先完成</td>
+      <td>test 依赖自己的 build 完成</td>
+    </tr>
+    <tr>
+      <td><code>"^lint"</code></td>
+      <td>先 lint 依赖包（少见）</td>
+      <td>通常不需要</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3>2.3 构建依赖 DAG</h3>
+
+<p>Turborepo 读取所有子包的 <code>package.json</code>，分析 <code>workspace:*</code> 依赖关系，构建一个有向无环图（DAG），然后按拓扑序执行任务：</p>
+
+<div class="mermaid">
+graph LR
+  tokens["@my-org/tokens"]
+  utils["@my-org/utils"]
+  components["@my-org/components"]
+
+  utils -->|依赖| tokens
+  components -->|依赖| tokens
+  components -->|依赖| utils
+</div>
+
+<p>执行 <code>turbo build</code> 时的构建顺序：</p>
+
+<pre><code># 第一轮：构建没有依赖的包
+→ @my-org/tokens build     # tokens 没有 workspace 依赖，最先构建
+
+# 第二轮：构建依赖已就绪的包
+→ @my-org/utils build      # utils 依赖 tokens（已就绪）
+
+# 第三轮：构建所有依赖已就绪的包
+→ @my-org/components build # components 依赖 tokens + utils（都已就绪）</code></pre>
+
+<div class="callout callout-deep">
+  <p><strong>并行优化：</strong>如果 tokens 和另一个无关包（比如 <code>@my-org/icons</code>）没有依赖关系，Turborepo 会<strong>并行</strong>构建它们。这就是 Turborepo 的价值——不仅保证顺序正确，还能最大化并行度。</p>
+</div>
+
+<h3>2.4 缓存机制</h3>
+
+<p>Turborepo 的另一个核心能力是缓存。当你执行 <code>turbo build</code> 时，它会计算每个包的"哈希值"（基于源文件内容 + 依赖 + 环境变量）。如果哈希值与上次构建相同，Turborepo 直接恢复缓存产物，跳过实际构建。</p>
+
+<pre><code># 第一次构建
+$ turbo build
+@my-org/tokens:build: cache miss, building...
+@my-org/utils:build: cache miss, building...
+@my-org/components:build: cache miss, building...
+
+# 第二次构建（没有文件变化）
+$ turbo build
+@my-org/tokens:build: cache hit, replaying logs
+@my-org/utils:build: cache hit, replaying logs
+@my-org/components:build: cache hit, replaying logs</code></pre>
+
+<p>前端类比：这就像 React 的 <code>useMemo</code>——输入没变，直接返回缓存结果，跳过重新计算。Turborepo 的缓存粒度是"包 + 任务"级别，修改了 tokens 的源码只会让 tokens 的缓存失效，utils 和 components 如果源码没变，仍然命中缓存。</p>
+
+<div class="callout callout-pitfall">
+  <p><strong>常见错误：</strong><code>outputs</code> 配置不精确导致缓存失效或恢复错误。如果 <code>outputs: ["dist/**"]</code> 但实际产物在 <code>lib/</code> 目录，缓存恢复时找不到文件，每次都重新构建。确保 <code>outputs</code> 精确匹配你的构建产物路径。</p>
+</div>
+
+<h3>2.5 在根 package.json 中使用</h3>
+
+<pre><code>// 根 package.json
+{
+  "scripts": {
+    "build": "turbo build",
+    "dev": "turbo dev",
+    "lint": "turbo lint",
+    "typecheck": "turbo typecheck",
+    "test": "turbo test"
+  }
+}</code></pre>
+
+<p>现在运行 <code>pnpm build</code>，Turborepo 会自动按依赖顺序构建所有包，并缓存结果。</p>
+
+<!-- ==================== 第三部分 ==================== -->
+<h2>三、ESLint flat config</h2>
+
+<p>ESLint 9+ 使用 <code>eslint.config.js</code>（flat config）替代了旧的 <code>.eslintrc</code>。flat config 的核心变化：配置是一个导出的<strong>数组</strong>，每个元素是一个配置对象，按顺序应用。前端类比：就像 CSS 的选择器优先级——数组中后面的配置覆盖前面的，比旧的 <code>extends</code> + <code>overrides</code> 更直观。</p>
+
+<h3>3.1 安装依赖</h3>
+
+<pre><code># 在根目录安装 ESLint 及相关插件
+pnpm add -Dw eslint @typescript-eslint/parser @typescript-eslint/eslint-plugin</code></pre>
+
+<p>如果你的组件库使用 React：</p>
+
+<pre><code>pnpm add -Dw eslint-plugin-react-hooks eslint-plugin-react-refresh</code></pre>
+
+<p>如果使用 Vue：</p>
+
+<pre><code>pnpm add -Dw eslint-plugin-vue</code></pre>
+
+<h3>3.2 根目录 eslint.config.js</h3>
+
+<pre><code>// eslint.config.js（根目录）
+import js from '@eslint/js'
+import tseslint from 'typescript-eslint'
+import reactHooks from 'eslint-plugin-react-hooks'
+
+export default tseslint.config(
+  // 全局忽略
+  { ignores: ['**/dist/**', '**/node_modules/**', '**/*.js'] },
+
+  // 基础规则
+  js.configs.recommended,
+  ...tseslint.configs.recommended,
+
+  // React 组件包的额外规则
+  {
+    files: ['packages/components/**/*.tsx'],
+    plugins: { 'react-hooks': reactHooks },
+    rules: {
+      ...reactHooks.configs.recommended.rules,
+      'react-hooks/rules-of-hooks': 'error',
+      'react-hooks/exhaustive-deps': 'warn',
+    },
+  },
+
+  // 宽松规则：文档和测试文件
+  {
+    files: ['apps/**', '**/*.test.ts', '**/*.test.tsx'],
+    rules: {
+      '@typescript-eslint/no-explicit-any': 'off',
+    },
+  }
+)</code></pre>
+
+<div class="callout callout-deep">
+  <p><strong>flat config 的核心思维转变：</strong></p>
+  <p>旧配置（<code>.eslintrc</code>）的思维是"继承 + 覆盖"——<code>extends</code> 一个基础配置，用 <code>overrides</code> 按文件模式覆盖。新配置（<code>eslint.config.js</code>）的思维是"数组叠加"——每个配置对象按顺序应用，后面的覆盖前面的。<code>files</code> 字段决定配置对象作用于哪些文件，<code>ignores</code> 全局排除文件。</p>
+</div>
+
+<h3>3.3 在根 package.json 中添加脚本</h3>
+
+<pre><code>// 根 package.json scripts
+{
+  "scripts": {
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix"
+  }
+}</code></pre>
+
+<p>运行 <code>pnpm lint</code>，ESLint 会检查所有子包的文件——因为 flat config 是全局生效的，子包不需要自己的 ESLint 配置。</p>
+
+<div class="callout callout-pitfall">
+  <p><strong>常见错误：</strong>从 <code>.eslintrc</code> 迁移时混用两种配置格式。如果你根目录有 <code>eslint.config.js</code>，ESLint 9+ 会自动使用 flat config 模式，忽略任何 <code>.eslintrc</code> 文件。不要同时保留两种配置——删掉旧的 <code>.eslintrc</code>。</p>
+</div>
+
+<!-- ==================== 第四部分 ==================== -->
+<h2>四、Prettier 统一格式化</h2>
+
+<p>Prettier 的职责很简单：统一代码格式。缩进用空格还是 Tab？行尾要不要分号？字符串用单引号还是双引号？这些问题不应该在 code review 中争论——Prettier 自动决定。</p>
+
+<h3>4.1 安装与配置</h3>
+
+<pre><code># 在根目录安装
+pnpm add -Dw prettier</code></pre>
+
+<pre><code>// .prettierrc（根目录）
+{
+  "semi": false,
+  "singleQuote": true,
+  "tabWidth": 2,
+  "trailingComma": "all",
+  "printWidth": 100,
+  "arrowParens": "always",
+  "endOfLine": "lf"
+}</code></pre>
+
+<pre><code>// .prettierignore（根目录）
+dist
+node_modules
+*.min.js
+pnpm-lock.yaml</code></pre>
+
+<div class="callout callout-tip">
+  <p><strong>为什么 <code>semi: false</code>？</strong>这不是"分号好还是不好"的争论。在 ESM 优先的项目中（<code>"type": "module"</code>），省略分号可以减少 ASI（自动分号插入）带来的歧义。当然，如果你的团队习惯有分号，设成 <code>true</code> 也完全没问题——重要的是统一。</p>
+</div>
+
+<h3>4.2 添加脚本</h3>
+
+<pre><code>// 根 package.json scripts
+{
+  "scripts": {
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  }
+}</code></pre>
+
+<p><code>pnpm format</code> 格式化所有文件，<code>pnpm format:check</code> 只检查不修改（用于 CI）。</p>
+
+<h3>4.3 ESLint 与 Prettier 的协作</h3>
+
+<p>在 ESLint 8 时代，需要用 <code>eslint-config-prettier</code> 关闭所有与 Prettier 冲突的 ESLint 规则。在 ESLint 9 flat config 中，做法更简洁：</p>
+
+<pre><code>// eslint.config.js
+import prettierConfig from 'eslint-config-prettier'
+
+export default tseslint.config(
+  // ... 其他配置
+  prettierConfig   // 放在最后，关闭所有与 Prettier 冲突的规则
+)</code></pre>
+
+<p>原则：<strong>ESLint 管逻辑（未使用变量、Hook 规则），Prettier 管格式（缩进、引号、分号）</strong>。两者职责不重叠。</p>
+
+<!-- ==================== 第五部分 ==================== -->
+<h2>五、完整配置一览</h2>
+
+<p>经过 L2，你的 monorepo 根目录应该有以下文件：</p>
+
+<pre><code>my-design/
+├── pnpm-workspace.yaml       # L1: workspace 声明
+├── package.json               # 根配置（scripts + devDependencies）
+├── .npmrc                     # L1: pnpm 配置
+├── turbo.json                 # L2 新增: Turborepo 编排
+├── tsconfig.base.json         # L2 新增: TS 公共配置
+├── tsconfig.json              # L2 新增: IDE 全局视图
+├── eslint.config.js           # L2 新增: ESLint flat config
+├── .prettierrc                # L2 新增: Prettier 配置
+├── .prettierignore            # L2 新增: Prettier 忽略
+├── .gitignore
+│
+├── packages/
+│   ├── tokens/
+│   │   ├── tsconfig.json      # L2 新增: 继承 base
+│   │   ├── package.json
+│   │   └── src/
+│   ├── utils/
+│   │   ├── tsconfig.json      # L2 新增: 继承 base
+│   │   ├── package.json
+│   │   └── src/
+│   └── components/
+│       ├── tsconfig.json      # L2 新增: 继承 base + jsx
+│       ├── package.json
+│       └── src/
+│
+└── apps/
+    └── docs/
+        ├── tsconfig.json
+        ├── package.json
+        └── src/</code></pre>
+
+<h3>5.1 根 package.json 完整版</h3>
+
+<pre><code>{
+  "name": "my-design",
+  "private": true,
+  "packageManager": "pnpm@10.0.0",
+
+  "scripts": {
+    "build": "turbo build",
+    "dev": "turbo dev",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "typecheck": "turbo typecheck",
+    "test": "turbo test",
+    "clean": "turbo clean"
+  },
+
+  "devDependencies": {
+    "turbo": "^2.4.0",
+    "typescript": "^5.7.0",
+    "eslint": "^9.16.0",
+    "@eslint/js": "^9.16.0",
+    "typescript-eslint": "^8.18.0",
+    "eslint-config-prettier": "^9.1.0",
+    "prettier": "^3.4.0",
+    "eslint-plugin-react-hooks": "^5.1.0"
+  }
+}</code></pre>
+
+<!-- ==================== 第六部分 ==================== -->
+<h2>六、验证：让一切跑起来</h2>
+
+<p>配置完成后，依次验证每个工具是否正常工作：</p>
+
+<pre><code># 1. TypeScript 类型检查——所有子包通过
+pnpm typecheck
+# 或逐个检查
+pnpm --filter @my-org/tokens exec tsc --noEmit
+pnpm --filter @my-org/utils exec tsc --noEmit
+
+# 2. Turborepo 构建——按依赖顺序
+pnpm build
+# 观察输出：tokens 先构建，utils 其次，components 最后
+
+# 3. ESLint 检查
+pnpm lint
+# 应该没有错误（如果有，按提示修复）
+
+# 4. Prettier 格式化
+pnpm format
+# 所有文件被格式化
+
+# 5. 验证缓存
+pnpm build   # 第二次构建应该全部 cache hit</code></pre>
+
+<div class="callout callout-tip">
+  <p><strong>调试技巧：</strong>如果 Turborepo 的构建顺序不对，用 <code>turbo build --dry-run</code> 查看它计划的执行顺序和原因。如果 ESLint 没有检查到子包文件，用 <code>eslint . --debug 2>&1 | head -50</code> 查看它实际扫描的文件列表。</p>
+</div>
+
+<!-- ==================== 第七部分 ==================== -->
+<h2>七、L2 升级标准自查</h2>
+
+<div class="level-card">
+  <h3>L2 升级检查清单</h3>
+
+  <p><strong>概念层：</strong></p>
+  <p>能解释 <code>tsconfig.base.json</code> + <code>extends</code> 的继承机制，以及为什么需要根目录的 <code>tsconfig.json</code>（仅供 IDE）。</p>
+  <p>能解释 Turborepo 的 <code>dependsOn: ["^build"]</code> 含义——先构建 workspace 依赖包。</p>
+  <p>能解释 Turborepo 缓存的工作原理——基于源文件哈希，缓存命中时跳过构建。</p>
+  <p>能解释 ESLint flat config 与旧 <code>.eslintrc</code> 的核心区别——数组叠加 vs 继承覆盖。</p>
+
+  <p><strong>实操层：</strong></p>
+  <p>所有子包 <code>tsc --noEmit</code> 通过。</p>
+  <p><code>turbo build</code> 按正确顺序构建所有包，第二次构建全部 cache hit。</p>
+  <p><code>pnpm lint</code> 和 <code>pnpm format</code> 正常工作。</p>
+  <p>能画出三个包的构建依赖 DAG。</p>
+</div>
+
+<div class="callout callout-tip">
+  <p>L2 搭好后，你的 monorepo 已经是一个"能跑起来"的工程化项目。下一课 L3 将进入构建与发布——让你的包能被别人安装使用。</p>
+</div>
+
+<!-- Interactive Quiz -->
+<div class="quiz">
+  <h3>课后自测</h3>
+
+  <div class="quiz-question" data-answer="1">
+    <p>1. <code>tsconfig.base.json</code> 中的 <code>paths</code> 字段在什么时候生效？</p>
+    <ul class="quiz-options">
+      <li data-index="0">运行时模块解析</li>
+      <li data-index="1">TypeScript 类型检查和 IDE 跳转</li>
+      <li data-index="2">tsdown 构建时自动替换</li>
+      <li data-index="3">pnpm install 时</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question" data-answer="2">
+    <p>2. Turborepo 的 <code>dependsOn: ["^build"]</code> 中 <code>^</code> 的含义是什么？</p>
+    <ul class="quiz-options">
+      <li data-index="0">并行执行所有包的 build</li>
+      <li data-index="1">跳过 build，使用缓存</li>
+      <li data-index="2">先构建当前包的 workspace 依赖</li>
+      <li data-index="3">构建所有包，不管依赖关系</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question" data-answer="0">
+    <p>3. ESLint flat config 中，配置数组的顺序有什么意义？</p>
+    <ul class="quiz-options">
+      <li data-index="0">后面的配置覆盖前面的（类似 CSS 层叠）</li>
+      <li data-index="1">顺序没有意义，可以随意排列</li>
+      <li data-index="2">前面的配置优先级更高</li>
+      <li data-index="3">只有第一个配置生效</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question" data-answer="3">
+    <p>4. Turborepo 缓存命中时会发生什么？</p>
+    <ul class="quiz-options">
+      <li data-index="0">重新构建但跳过测试</li>
+      <li data-index="1">只构建修改过的文件</li>
+      <li data-index="2">从远程服务器下载缓存</li>
+      <li data-index="3">恢复缓存产物，跳过实际构建</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question" data-answer="1">
+    <p>5. 根目录的 <code>tsconfig.json</code>（含 <code>references</code>）的主要用途是什么？</p>
+    <ul class="quiz-options">
+      <li data-index="0">编译所有子包的代码</li>
+      <li data-index="1">让 IDE 识别所有子包，提供跨包类型检查和跳转</li>
+      <li data-index="2">替代 tsconfig.base.json</li>
+      <li data-index="3">配置 Turborepo 的构建顺序</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+</div>
+
+<script>
+document.querySelectorAll('.quiz-question').forEach(function(question) {
+  var correctIndex = question.getAttribute('data-answer');
+  var options = question.querySelectorAll('.quiz-options li');
+  var feedback = question.querySelector('.quiz-feedback');
+
+  options.forEach(function(option) {
+    option.addEventListener('click', function() {
+      options.forEach(function(o) { o.classList.remove('correct', 'wrong'); });
+      var selectedIndex = option.getAttribute('data-index');
+      if (selectedIndex === correctIndex) {
+        option.classList.add('correct');
+        feedback.textContent = '正确！';
+        feedback.className = 'quiz-feedback show correct-fb';
+      } else {
+        option.classList.add('wrong');
+        options[parseInt(correctIndex)].classList.add('correct');
+        feedback.textContent = '不对，看看正确答案高亮的那个选项。';
+        feedback.className = 'quiz-feedback show wrong-fb';
+      }
+    });
+  });
+});
+</script>
+
+<div class="lesson-footer">
+  <p><strong>参考资料：</strong></p>
+  <p><a href="https://www.typescriptlang.org/docs/handbook/project-references.html">TypeScript - Project References</a></p>
+  <p><a href="https://turbo.build/repo/docs">Turborepo 官方文档</a></p>
+  <p><a href="https://eslint.org/docs/latest/use/configure/">ESLint - Configuration Files</a></p>
+  <p><a href="https://typescript-eslint.io/getting-started">typescript-eslint 快速开始</a></p>
+  <p><a href="https://prettier.io/docs/en/configuration.html">Prettier 配置文档</a></p>
+</div>
+
+<div class="lesson-nav">
+  <a href="0002-monorepo-and-pnpm-workspace.html">← 上一课：L1 Monorepo 与 pnpm</a>
+  <a href="../ROADMAP.md">查看完整路线图 →</a>
+</div>
+
+<p style="margin-top: var(--space-xl); padding: var(--space-md); background: var(--accent-light); border-radius: 8px; font-family: var(--font-ui); font-size: 0.9rem; color: var(--accent-dark);">
+  <strong>有疑问？</strong> 随时向 agent 提问，他是你的老师，可以帮你澄清任何不清楚的概念。
+</p>
+
+</body>
+</html>
