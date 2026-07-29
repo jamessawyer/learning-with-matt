@@ -1,0 +1,875 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>第 13 课：Compose 高级特性 - Docker Mastery Course</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <script>
+    mermaid.initialize({ startOnLoad: true, theme: 'default' });
+  </script>
+  <style>
+    body { background-color: #fafbfc; }
+    
+    /* Quiz styles for lesson 13 */
+    .quiz {
+      background: #fff;
+      border: 1px solid #d0d7de;
+      border-radius: 12px;
+      padding: 24px;
+      margin: 32px 0;
+    }
+    .quiz h3 {
+      margin-top: 0;
+      font-size: 1.1rem;
+      color: #1a1a2e;
+    }
+    .quiz p {
+      margin-bottom: 16px;
+      line-height: 1.7;
+    }
+    .quiz-options {
+      margin: 16px 0;
+    }
+    .quiz-options label {
+      display: block;
+      padding: 12px 16px;
+      margin-bottom: 8px;
+      border: 1px solid #d0d7de;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: all 0.2s;
+      font-family: 'Inter', -apple-system, 'PingFang SC', sans-serif;
+      font-size: 0.92rem;
+      background: #fafbfc;
+    }
+    .quiz-options label:hover {
+      background: #ddf4ff;
+      border-color: #0969da;
+    }
+    .quiz-options input[type="radio"] {
+      margin-right: 8px;
+    }
+    .quiz button {
+      background: #0969da;
+      color: white;
+      border: none;
+      padding: 10px 20px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-family: 'Inter', -apple-system, 'PingFang SC', sans-serif;
+      font-size: 0.9rem;
+      margin-top: 12px;
+    }
+    .quiz button:hover {
+      background: #0550ae;
+    }
+    .quiz-result {
+      margin-top: 12px;
+      padding: 12px 16px;
+      border-radius: 6px;
+      font-family: 'Inter', -apple-system, 'PingFang SC', sans-serif;
+      font-size: 0.9rem;
+      display: none;
+    }
+    .quiz-result.success {
+      display: block;
+      background: #dcfce7;
+      color: #166534;
+      border: 1px solid #16a34a;
+    }
+    .quiz-result.error {
+      display: block;
+      background: #fee2e2;
+      color: #991b1b;
+      border: 1px solid #dc2626;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="container">
+      <h1>🐳 Docker Mastery Course</h1>
+      <nav>
+        <a href="0012-environment-config.html">← 第十二课</a>
+        <a href="../CURRICULUM.md">课程大纲</a>
+        <a href="0014-spring-boot-docker.html">第十四课 →</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <h1>第 13 课：Compose 高级特性</h1>
+    
+<div class="progress-bar">
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step active"></div>
+  <div class="progress-step"></div>
+  <div class="progress-step"></div>
+</div>
+
+    <div class="callout-info">
+      <p><strong>本课目标</strong>：掌握 Docker Compose 的高级功能，包括 profiles（按需启动服务）、override 文件机制、extends 配置复用、多平台构建，以及管理多环境配置的完整策略。</p>
+    </div>
+
+    <h2>一、Profiles：按需启动服务</h2>
+
+    <h3>1.1 为什么需要 Profiles？</h3>
+
+    <p>在大型微服务项目中，你可能有十几个服务，但开发时只需要启动其中几个。例如：</p>
+    <ul>
+      <li><strong>前端开发</strong>：只需要 frontend + api + mock-db，不需要消息队列、缓存等</li>
+      <li><strong>后端开发</strong>：只需要 api + db + redis，不需要 frontend</li>
+      <li><strong>数据分析</strong>：只需要 db + analytics-worker，不需要 web 服务</li>
+    </ul>
+
+    <p><strong>Profiles</strong> 允许你为服务打上标签，然后按需启动特定 profile 的服务。</p>
+
+    <h3>1.2 基本用法</h3>
+
+    <pre><code><span class="cmt"># docker-compose.yml</span>
+<span class="key">services</span>:
+  <span class="key">frontend</span>:
+    <span class="key">build</span>: <span class="val">./frontend</span>
+    <span class="key">ports</span>:
+      <span class="val">- "80:80"</span>
+    <span class="key">profiles</span>:
+      <span class="val">- frontend</span>  <span class="cmt"># 标记为 frontend profile</span>
+
+  <span class="key">api</span>:
+    <span class="key">build</span>: <span class="val">./api</span>
+    <span class="key">ports</span>:
+      <span class="val">- "3000:3000"</span>
+    <span class="cmt"># 没有 profiles，始终启动</span>
+
+  <span class="key">db</span>:
+    <span class="key">image</span>: <span class="val">postgres:15-alpine</span>
+    <span class="cmt"># 没有 profiles，始终启动</span>
+
+  <span class="key">redis</span>:
+    <span class="key">image</span>: <span class="val">redis:7-alpine</span>
+    <span class="key">profiles</span>:
+      <span class="val">- cache</span>  <span class="cmt"># 标记为 cache profile</span>
+
+  <span class="key">worker</span>:
+    <span class="key">build</span>: <span class="val">./worker</span>
+    <span class="key">profiles</span>:
+      <span class="val">- backend</span>  <span class="cmt"># 标记为 backend profile</span></code></pre>
+
+    <p><strong>启动命令</strong>：</p>
+
+    <pre><code><span class="cmt"># 只启动没有 profile 的服务（api + db）</span>
+<span class="fn">docker</span> <span class="kw">compose</span> <span class="kw">up</span>
+
+<span class="cmt"># 启动 api + db + frontend</span>
+<span class="fn">docker</span> <span class="kw">compose</span> <span class="flag">--profile</span> <span class="val">frontend</span> <span class="kw">up</span>
+
+<span class="cmt"># 启动 api + db + redis</span>
+<span class="fn">docker</span> <span class="kw">compose</span> <span class="flag">--profile</span> <span class="val">cache</span> <span class="kw">up</span>
+
+<span class="cmt"># 启动多个 profile</span>
+<span class="fn">docker</span> <span class="kw">compose</span> <span class="flag">--profile</span> <span class="val">frontend</span> <span class="flag">--profile</span> <span class="val">cache</span> <span class="kw">up</span>
+
+<span class="cmt"># 启动所有服务（包括所有 profile）</span>
+<span class="fn">docker</span> <span class="kw">compose</span> <span class="flag">--profile</span> <span class="val">*</span> <span class="kw">up</span></code></pre>
+
+    <div class="callout-analogy">
+      <p><strong>前端类比</strong>：Profiles 类似于 Vite 的 <code>--mode</code> 参数或 Webpack 的 <code>webpack.config.dev.js</code> vs <code>webpack.config.prod.js</code>。你可以根据不同的开发场景加载不同的模块组合。</p>
+    </div>
+
+    <h3>1.3 实际应用场景</h3>
+
+    <p><strong>场景 1：本地开发 vs CI/CD</strong></p>
+
+    <pre><code><span class="key">services</span>:
+  <span class="key">app</span>:
+    <span class="key">build</span>: <span class="val">.</span>
+  
+  <span class="key">test-runner</span>:
+    <span class="key">image</span>: <span class="val">cypress/included:latest</span>
+    <span class="key">profiles</span>:
+      <span class="val">- ci</span>  <span class="cmt"># 只在 CI 环境中启动</span>
+  
+  <span class="key">mock-server</span>:
+    <span class="key">image</span>: <span class="val">wiremock/wiremock</span>
+    <span class="key">profiles</span>:
+      <span class="val">- dev</span>  <span class="cmt"># 只在本地开发时启动</span></code></pre>
+
+    <p><strong>场景 2：可选的监控服务</strong></p>
+
+    <pre><code><span class="key">services</span>:
+  <span class="key">prometheus</span>:
+    <span class="key">image</span>: <span class="val">prom/prometheus</span>
+    <span class="key">profiles</span>:
+      <span class="val">- monitoring</span>
+  
+  <span class="key">grafana</span>:
+    <span class="key">image</span>: <span class="val">grafana/grafana</span>
+    <span class="key">profiles</span>:
+      <span class="val">- monitoring</span></code></pre>
+
+    <h2>二、Override 文件：docker-compose.override.yml</h2>
+
+    <h3>2.1 自动加载机制</h3>
+
+    <p>Docker Compose 会自动查找并合并以下文件（按顺序）：</p>
+    <ol>
+      <li><code>docker-compose.yml</code>（基础配置）</li>
+      <li><code>docker-compose.override.yml</code>（覆盖配置，自动加载）</li>
+    </ol>
+
+    <p>这意味着你可以在项目中维护一个<strong>基础配置</strong>和一个<strong>本地覆盖配置</strong>，无需每次手动指定多个文件。</p>
+
+    <h3>2.2 典型用法</h3>
+
+    <p><strong>docker-compose.yml（生产配置）</strong>：</p>
+
+    <pre><code><span class="key">services</span>:
+  <span class="key">api</span>:
+    <span class="key">build</span>: <span class="val">.</span>
+    <span class="key">ports</span>:
+      <span class="val">- "8080:8080"</span>
+    <span class="key">environment</span>:
+      <span class="key">NODE_ENV</span>: <span class="val">production</span>
+    <span class="key">restart</span>: <span class="val">unless-stopped</span></code></pre>
+
+    <p><strong>docker-compose.override.yml（开发覆盖）</strong>：</p>
+
+    <pre><code><span class="key">services</span>:
+  <span class="key">api</span>:
+    <span class="key">volumes</span>:
+      <span class="val">- ./src:/app/src</span>  <span class="cmt"># 热重载</span>
+    <span class="key">environment</span>:
+      <span class="key">NODE_ENV</span>: <span class="val">development</span>
+      <span class="key">DEBUG</span>: <span class="val">true</span>
+    <span class="key">ports</span>:
+      <span class="val">- "3000:3000"</span>  <span class="cmt"># 覆盖生产端口</span></code></pre>
+
+    <p>执行 <code>docker compose up</code> 时，两个文件会自动合并，最终配置为：</p>
+
+    <pre><code><span class="key">services</span>:
+  <span class="key">api</span>:
+    <span class="key">build</span>: <span class="val">.</span>
+    <span class="key">ports</span>:
+      <span class="val">- "3000:3000"</span>  <span class="cmt"># override 覆盖了基础配置</span>
+    <span class="key">volumes</span>:
+      <span class="val">- ./src:/app/src</span>  <span class="cmt"># override 新增</span>
+    <span class="key">environment</span>:
+      <span class="key">NODE_ENV</span>: <span class="val">development</span>  <span class="cmt"># override 覆盖了 production</span>
+      <span class="key">DEBUG</span>: <span class="val">true</span>  <span class="cmt"># override 新增</span>
+    <span class="key">restart</span>: <span class="val">unless-stopped</span>  <span class="cmt"># 保留基础配置</span></code></pre>
+
+    <div class="callout-warn">
+      <p><strong>注意</strong>：<code>docker-compose.override.yml</code> 应该加入 <code>.gitignore</code>，因为它是开发者个人的本地配置，不应该提交到版本控制。</p>
+    </div>
+
+    <h3>2.3 显式指定多个文件</h3>
+
+    <p>除了自动加载的 override 文件，你还可以手动指定多个 compose 文件进行合并：</p>
+
+    <pre><code><span class="cmt"># 基础 + staging 环境</span>
+<span class="fn">docker</span> <span class="kw">compose</span> \
+  <span class="flag">-f</span> <span class="val">docker-compose.yml</span> \
+  <span class="flag">-f</span> <span class="val">docker-compose.staging.yml</span> \
+  <span class="kw">up</span>
+
+<span class="cmt"># 基础 + 生产 + 监控</span>
+<span class="fn">docker</span> <span class="kw">compose</span> \
+  <span class="flag">-f</span> <span class="val">docker-compose.yml</span> \
+  <span class="flag">-f</span> <span class="val">docker-compose.prod.yml</span> \
+  <span class="flag">-f</span> <span class="val">docker-compose.monitoring.yml</span> \
+  <span class="kw">up</span> <span class="flag">-d</span></code></pre>
+
+    <p><strong>合并规则</strong>：</p>
+    <ul>
+      <li>后面的文件会覆盖前面文件的相同字段</li>
+      <li>列表类型（如 <code>volumes</code>、<code>ports</code>）会<strong>追加</strong>而不是覆盖</li>
+      <li>可以使用 <code>-</code> 前缀删除列表项（Compose v2.20+）</li>
+    </ul>
+
+    <h2>三、Extends：服务配置复用</h2>
+
+    <h3>3.1 避免重复配置</h3>
+
+    <p>如果你有多个相似的服务（例如多个 API 服务），它们的配置大部分相同，只有少数差异。使用 <code>extends</code> 可以避免重复：</p>
+
+    <pre><code><span class="cmt"># docker-compose.yml</span>
+<span class="key">services</span>:
+  <span class="key">api-base</span>:
+    <span class="key">image</span>: <span class="val">node:18-alpine</span>
+    <span class="key">working_dir</span>: <span class="val">/app</span>
+    <span class="key">environment</span>:
+      <span class="key">NODE_ENV</span>: <span class="val">production</span>
+    <span class="key">networks</span>:
+      <span class="val">- app-network</span>
+    <span class="key">restart</span>: <span class="val">unless-stopped</span>
+
+  <span class="key">user-api</span>:
+    <span class="key">extends</span>:
+      <span class="key">service</span>: <span class="val">api-base</span>
+    <span class="key">build</span>: <span class="val">./user-service</span>
+    <span class="key">ports</span>:
+      <span class="val">- "3001:3000"</span>
+
+  <span class="key">order-api</span>:
+    <span class="key">extends</span>:
+      <span class="key">service</span>: <span class="val">api-base</span>
+    <span class="key">build</span>: <span class="val">./order-service</span>
+    <span class="key">ports</span>:
+      <span class="val">- "3002:3000"</span>
+
+  <span class="key">payment-api</span>:
+    <span class="key">extends</span>:
+      <span class="key">service</span>: <span class="val">api-base</span>
+    <span class="key">build</span>: <span class="val">./payment-service</span>
+    <span class="key">ports</span>:
+      <span class="val">- "3003:3000"</span>
+    <span class="key">secrets</span>:
+      <span class="val">- stripe_key</span>
+
+<span class="key">networks</span>:
+  <span class="key">app-network</span>:
+
+<span class="key">secrets</span>:
+  <span class="key">stripe_key</span>:
+    <span class="key">file</span>: <span class="val">./secrets/stripe_key.txt</span></code></pre>
+
+    <p>这样，三个 API 服务共享了基础配置（镜像、工作目录、环境变量、网络、重启策略），只需定义各自的差异部分。</p>
+
+    <h3>3.2 跨文件 extends</h3>
+
+    <p>你还可以从另一个 compose 文件中继承配置：</p>
+
+    <pre><code><span class="cmt"># docker-compose.yml</span>
+<span class="key">services</span>:
+  <span class="key">api</span>:
+    <span class="key">extends</span>:
+      <span class="key">file</span>: <span class="val">common-services.yml</span>
+      <span class="key">service</span>: <span class="val">base-api</span>
+    <span class="key">build</span>: <span class="val">.</span></code></pre>
+
+    <pre><code><span class="cmt"># common-services.yml</span>
+<span class="key">services</span>:
+  <span class="key">base-api</span>:
+    <span class="key">image</span>: <span class="val">node:18-alpine</span>
+    <span class="key">working_dir</span>: <span class="val">/app</span>
+    <span class="key">environment</span>:
+      <span class="key">NODE_ENV</span>: <span class="val">production</span></code></pre>
+
+    <div class="callout-deep">
+      <p><strong>深入理解</strong>：<code>extends</code> 是在 Compose 解析阶段进行的文本级合并，不是运行时继承。最终生成的配置是一个扁平的结构，没有任何"继承链"的概念。</p>
+    </div>
+
+    <h2>四、构建与推送</h2>
+
+    <h3>4.1 Build 上下文</h3>
+
+    <p><strong>Build context</strong> 是 Docker 构建镜像时可以访问的文件集合。理解它对于优化构建速度和镜像大小至关重要。</p>
+
+    <pre><code><span class="cmt"># docker-compose.yml</span>
+<span class="key">services</span>:
+  <span class="key">api</span>:
+    <span class="key">build</span>:
+      <span class="key">context</span>: <span class="val">./api</span>  <span class="cmt"># 构建上下文目录</span>
+      <span class="key">dockerfile</span>: <span class="val">Dockerfile.prod</span>  <span class="cmt"># 指定 Dockerfile 名称</span>
+      <span class="key">args</span>:  <span class="cmt"># 构建参数</span>
+        <span class="key">NODE_VERSION</span>: <span class="val">18</span>
+        <span class="key">APP_VERSION</span>: <span class="val">1.2.3</span>
+      <span class="key">target</span>: <span class="val">production</span>  <span class="cmt"># 多阶段构建的目标阶段</span></code></pre>
+
+    <p><strong>关键点</strong>：</p>
+    <ul>
+      <li><code>context</code> 目录下的<strong>所有文件</strong>都会被发送到 Docker Daemon（即使 Dockerfile 中没有用到）</li>
+      <li>如果 context 很大（包含 node_modules、日志文件等），构建会很慢</li>
+      <li>使用 <code>.dockerignore</code> 排除不需要的文件</li>
+    </ul>
+
+    <p><strong>.dockerignore 示例</strong>：</p>
+
+    <pre><code><span class="cmt"># .dockerignore</span>
+node_modules
+npm-debug.log
+.git
+.gitignore
+README.md
+.env
+.dockerignore
+Dockerfile*
+docker-compose*.yml</code></pre>
+
+    <h3>4.2 多平台构建</h3>
+
+    <p>默认情况下，Docker 构建的镜像只适用于当前平台的架构（例如 linux/amd64）。如果你需要在 ARM 机器（如 Apple Silicon Mac）上运行，或在不同架构的服务器上部署，需要多平台构建。</p>
+
+    <pre><code><span class="cmt"># docker-compose.yml</span>
+<span class="key">services</span>:
+  <span class="key">api</span>:
+    <span class="key">build</span>:
+      <span class="key">context</span>: <span class="val">.</span>
+      <span class="key">platforms</span>:
+        <span class="val">- linux/amd64</span>
+        <span class="val">- linux/arm64</span></code></pre>
+
+    <p>这需要安装 <code>docker buildx</code>（Docker 20.10+ 已内置）：</p>
+
+    <pre><code><span class="cmt"># 创建 buildx builder</span>
+<span class="fn">docker</span> <span class="kw">buildx</span> <span class="kw">create</span> <span class="flag">--name</span> <span class="val">multiarch-builder</span> <span class="flag">--use</span>
+
+<span class="cmt"># 构建并推送到 registry</span>
+<span class="fn">docker</span> <span class="kw">compose</span> <span class="kw">build</span> <span class="flag">--push</span></code></pre>
+
+    <div class="mermaid">
+flowchart LR
+    A[Compose 文件] -->|指定 platforms| B[Buildx Builder]
+    B -->|构建| C[linux/amd64 镜像]
+    B -->|构建| D[linux/arm64 镜像]
+    C -->|推送| E[Docker Registry
+Manifest List]
+    D -->|推送| E
+    E -->|拉取| F[x86_64 服务器
+自动选择 amd64]
+    E -->|拉取| G[ARM 服务器
+自动选择 arm64]
+    
+    style A fill:#dbeafe,stroke:#2563eb
+    style B fill:#fffbeb,stroke:#d97706
+    style E fill:#dcfce7,stroke:#16a34a
+</div>
+
+    <h3>4.3 构建缓存优化</h3>
+
+    <p>为了加速构建，可以利用 Docker 的层缓存：</p>
+
+    <pre><code><span class="cmt"># Dockerfile（优化顺序）</span>
+<span class="kw">FROM</span> <span class="typ">node</span>:<span class="num">18</span>-alpine
+
+<span class="cmt"># 先复制 package.json，利用缓存</span>
+<span class="kw">COPY</span> <span class="val">package*.json</span> <span class="val">./</span>
+<span class="kw">RUN</span> <span class="fn">npm</span> <span class="kw">ci</span> <span class="flag">--only=production</span>
+
+<span class="cmt"># 再复制源代码（经常变化，放在后面）</span>
+<span class="kw">COPY</span> <span class="val">.</span> <span class="val">.</span>
+
+<span class="kw">CMD</span> [<span class="str">"node"</span>, <span class="str">"server.js"</span>]</code></pre>
+
+    <p>在 Compose 中可以启用缓存挂载（BuildKit）：</p>
+
+    <pre><code><span class="cmt"># docker-compose.yml</span>
+<span class="key">services</span>:
+  <span class="key">api</span>:
+    <span class="key">build</span>:
+      <span class="key">context</span>: <span class="val">.</span>
+      <span class="key">cache_from</span>:
+        <span class="val">- myregistry.com/api:cache</span>
+      <span class="key">cache_to</span>:
+        <span class="val">- type=registry,ref=myregistry.com/api:cache,mode=max</span></code></pre>
+
+    <h2>五、多环境配置管理策略</h2>
+
+    <h3>5.1 完整的文件结构</h3>
+
+    <pre><code>myapp/
+├── docker-compose.yml              # 基础配置（所有环境共享）
+├── docker-compose.override.yml     # 本地开发覆盖（Git ignore）
+├── docker-compose.dev.yml          # 开发环境专用
+├── docker-compose.staging.yml      # Staging 环境
+├── docker-compose.prod.yml         # Production 环境
+├── .env                            # 默认环境变量（Git 跟踪）
+├── .env.local                      # 本地覆盖（Git ignore）
+├── .env.staging                    # Staging 环境变量
+├── .env.prod                       # Production 环境变量
+└── secrets/                        # Secret 文件（Git ignore）
+    ├── db_password.txt
+    └── api_key.txt</code></pre>
+
+    <h3>5.2 各环境 compose 文件示例</h3>
+
+    <p><strong>docker-compose.dev.yml</strong>：</p>
+
+    <pre><code><span class="key">services</span>:
+  <span class="key">api</span>:
+    <span class="key">volumes</span>:
+      <span class="val">- ./src:/app/src</span>  <span class="cmt"># 热重载</span>
+    <span class="key">environment</span>:
+      <span class="key">DEBUG</span>: <span class="val">true</span>
+      <span class="key">LOG_LEVEL</span>: <span class="val">debug</span>
+    <span class="key">ports</span>:
+      <span class="val">- "9229:9229"</span>  <span class="cmt"># Node.js debugger</span></code></pre>
+
+    <p><strong>docker-compose.staging.yml</strong>：</p>
+
+    <pre><code><span class="key">services</span>:
+  <span class="key">api</span>:
+    <span class="key">deploy</span>:
+      <span class="key">resources</span>:
+        <span class="key">limits</span>:
+          <span class="key">memory</span>: <span class="val">256M</span>
+          <span class="key">cpus</span>: <span class="val">'0.25'</span>
+    <span class="key">environment</span>:
+      <span class="key">LOG_LEVEL</span>: <span class="val">info</span>
+    <span class="key">env_file</span>:
+      <span class="val">- .env.staging</span></code></pre>
+
+    <p><strong>docker-compose.prod.yml</strong>：</p>
+
+    <pre><code><span class="key">services</span>:
+  <span class="key">api</span>:
+    <span class="key">deploy</span>:
+      <span class="key">resources</span>:
+        <span class="key">limits</span>:
+          <span class="key">memory</span>: <span class="val">512M</span>
+          <span class="key">cpus</span>: <span class="val">'0.5'</span>
+        <span class="key">reservations</span>:
+          <span class="key">memory</span>: <span class="val">256M</span>
+    <span class="key">environment</span>:
+      <span class="key">LOG_LEVEL</span>: <span class="val">warn</span>
+    <span class="key">env_file</span>:
+      <span class="val">- .env.prod</span>
+    <span class="key">secrets</span>:
+      <span class="val">- db_password</span>
+      <span class="val">- api_key</span>
+    <span class="key">healthcheck</span>:
+      <span class="key">test</span>: [<span class="str">"CMD"</span>, <span class="str">"curl"</span>, <span class="str">"-f"</span>, <span class="str">"http://localhost:3000/health"</span>]
+      <span class="key">interval</span>: <span class="val">30s</span>
+      <span class="key">timeout</span>: <span class="val">10s</span>
+      <span class="key">retries</span>: <span class="num">3</span>
+    <span class="key">restart</span>: <span class="val">always</span>
+
+<span class="key">secrets</span>:
+  <span class="key">db_password</span>:
+    <span class="key">external</span>: <span class="kw">true</span>
+  <span class="key">api_key</span>:
+    <span class="key">external</span>: <span class="kw">true</span></code></pre>
+
+    <h3>5.3 启动命令对比</h3>
+
+    <table>
+      <thead>
+        <tr>
+          <th>环境</th>
+          <th>命令</th>
+          <th>说明</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>开发</td>
+          <td><code>docker compose up</code></td>
+          <td>自动加载 override.yml</td>
+        </tr>
+        <tr>
+          <td>Staging</td>
+          <td><code>docker compose -f docker-compose.yml -f docker-compose.staging.yml up -d</code></td>
+          <td>显式指定 staging 文件</td>
+        </tr>
+        <tr>
+          <td>Production</td>
+          <td><code>docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d</code></td>
+          <td>显式指定 prod 文件</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h3>5.4 模板化技巧</h3>
+
+    <p>对于高度相似的环境，可以使用变量替换来减少重复：</p>
+
+    <pre><code><span class="cmt"># docker-compose.yml</span>
+<span class="key">services</span>:
+  <span class="key">api</span>:
+    <span class="key">image</span>: <span class="val">myapp:${APP_VERSION:-latest}</span>
+    <span class="key">deploy</span>:
+      <span class="key">resources</span>:
+        <span class="key">limits</span>:
+          <span class="key">memory</span>: <span class="val">${MEMORY_LIMIT:-256M}</span>
+          <span class="key">cpus</span>: <span class="val">'${CPU_LIMIT:-0.25}'</span>
+    <span class="key">environment</span>:
+      <span class="key">LOG_LEVEL</span>: <span class="val">${LOG_LEVEL:-info}</span></code></pre>
+
+    <p>然后通过不同的 <code>.env</code> 文件设置变量：</p>
+
+    <pre><code><span class="cmt"># .env.staging</span>
+APP_VERSION=1.2.3-rc1
+MEMORY_LIMIT=256M
+CPU_LIMIT=0.25
+LOG_LEVEL=info
+
+<span class="cmt"># .env.prod</span>
+APP_VERSION=1.2.3
+MEMORY_LIMIT=512M
+CPU_LIMIT=0.5
+LOG_LEVEL=warn</code></pre>
+
+    <div class="mermaid">
+flowchart TD
+    A[docker-compose.yml
+基础模板] -->|变量替换| B{环境变量来源}
+    B -->|.env 文件| C[.env.staging]
+    B -->|.env 文件| D[.env.prod]
+    B -->|Shell 导出| E[export VAR=value]
+    C -->|合并| F[最终配置
+Staging]
+    D -->|合并| G[最终配置
+Production]
+    E -->|最高优先级| F
+    E -->|最高优先级| G
+    
+    style A fill:#dbeafe,stroke:#2563eb
+    style F fill:#dcfce7,stroke:#16a34a
+    style G fill:#dcfce7,stroke:#16a34a
+</div>
+
+    <h2>六、完整实战示例</h2>
+
+    <p>结合以上所有高级特性，创建一个完整的多环境项目：</p>
+
+    <pre><code><span class="cmt"># docker-compose.yml（基础配置）</span>
+<span class="key">version</span>: <span class="str">'3.8'</span>
+
+<span class="key">services</span>:
+  <span class="key">frontend</span>:
+    <span class="key">build</span>:
+      <span class="key">context</span>: <span class="val">./frontend</span>
+      <span class="key">args</span>:
+        <span class="key">API_BASE_URL</span>: <span class="val">${API_BASE_URL:-http://localhost:3000}</span>
+    <span class="key">ports</span>:
+      <span class="val">- "${FRONTEND_PORT:-80}:80"</span>
+    <span class="key">profiles</span>:
+      <span class="val">- frontend</span>
+    <span class="key">depends_on</span>:
+      <span class="key">api</span>:
+        <span class="key">condition</span>: <span class="val">service_healthy</span>
+
+  <span class="key">api</span>:
+    <span class="key">build</span>:
+      <span class="key">context</span>: <span class="val">./api</span>
+      <span class="key">target</span>: <span class="val">${BUILD_TARGET:-production}</span>
+    <span class="key">ports</span>:
+      <span class="val">- "${API_PORT:-3000}:3000"</span>
+    <span class="key">environment</span>:
+      <span class="key">NODE_ENV</span>: <span class="val">${NODE_ENV:-production}</span>
+      <span class="key">DATABASE_URL</span>: <span class="val">${DATABASE_URL}</span>
+      <span class="key">LOG_LEVEL</span>: <span class="val">${LOG_LEVEL:-info}</span>
+    <span class="key">env_file</span>:
+      <span class="val">- .env</span>
+    <span class="key">healthcheck</span>:
+      <span class="key">test</span>: [<span class="str">"CMD"</span>, <span class="str">"curl"</span>, <span class="str">"-f"</span>, <span class="str">"http://localhost:3000/health"</span>]
+      <span class="key">interval</span>: <span class="val">30s</span>
+      <span class="key">timeout</span>: <span class="val">10s</span>
+      <span class="key">retries</span>: <span class="num">3</span>
+    <span class="key">depends_on</span>:
+      <span class="key">db</span>:
+        <span class="key">condition</span>: <span class="val">service_healthy</span>
+
+  <span class="key">db</span>:
+    <span class="key">image</span>: <span class="val">postgres:${POSTGRES_VERSION:-15-alpine}</span>
+    <span class="key">volumes</span>:
+      <span class="val">- pg-data:/var/lib/postgresql/data</span>
+    <span class="key">environment</span>:
+      <span class="key">POSTGRES_DB</span>: <span class="val">${POSTGRES_DB:-myapp}</span>
+      <span class="key">POSTGRES_PASSWORD_FILE</span>: <span class="val">/run/secrets/db_password</span>
+    <span class="key">healthcheck</span>:
+      <span class="key">test</span>: [<span class="str">"CMD-SHELL"</span>, <span class="str">"pg_isready"</span>]
+      <span class="key">interval</span>: <span class="val">10s</span>
+      <span class="key">timeout</span>: <span class="val">5s</span>
+      <span class="key">retries</span>: <span class="num">5</span>
+    <span class="key">secrets</span>:
+      <span class="val">- db_password</span>
+
+  <span class="key">worker</span>:
+    <span class="key">extends</span>:
+      <span class="key">service</span>: <span class="val">api</span>
+    <span class="key">command</span>: <span class="val">node worker.js</span>
+    <span class="key">profiles</span>:
+      <span class="val">- backend</span>
+
+  <span class="key">redis</span>:
+    <span class="key">image</span>: <span class="val">redis:7-alpine</span>
+    <span class="key">profiles</span>:
+      <span class="val">- cache</span>
+
+<span class="key">volumes</span>:
+  <span class="key">pg-data</span>:
+
+<span class="key">secrets</span>:
+  <span class="key">db_password</span>:
+    <span class="key">file</span>: <span class="val">./secrets/db_password.txt</span></code></pre>
+
+    <p><strong>docker-compose.override.yml（开发覆盖）</strong>：</p>
+
+    <pre><code><span class="key">services</span>:
+  <span class="key">api</span>:
+    <span class="key">volumes</span>:
+      <span class="val">- ./api/src:/app/src</span>
+    <span class="key">environment</span>:
+      <span class="key">DEBUG</span>: <span class="val">true</span>
+      <span class="key">LOG_LEVEL</span>: <span class="val">debug</span>
+  
+  <span class="key">db</span>:
+    <span class="key">ports</span>:
+      <span class="val">- "5432:5432"</span>  <span class="cmt"># 方便本地调试</span></code></pre>
+
+    <p><strong>docker-compose.prod.yml（生产覆盖）</strong>：</p>
+
+    <pre><code><span class="key">services</span>:
+  <span class="key">api</span>:
+    <span class="key">deploy</span>:
+      <span class="key">resources</span>:
+        <span class="key">limits</span>:
+          <span class="key">memory</span>: <span class="val">512M</span>
+          <span class="key">cpus</span>: <span class="val">'0.5'</span>
+    <span class="key">restart</span>: <span class="val">always</span>
+    <span class="key">secrets</span>:
+      <span class="val">- api_key</span>
+  
+  <span class="key">db</span>:
+    <span class="key">deploy</span>:
+      <span class="key">resources</span>:
+        <span class="key">limits</span>:
+          <span class="key">memory</span>: <span class="val">1G</span>
+
+<span class="key">secrets</span>:
+  <span class="key">api_key</span>:
+    <span class="key">external</span>: <span class="kw">true</span></code></pre>
+
+    <h2>七、常见陷阱与解决方案</h2>
+
+    <h3>7.1 陷阱 1：Override 文件的意外合并</h3>
+
+    <p><strong>问题</strong>：忘记 <code>docker-compose.override.yml</code> 存在，导致生产环境启动了开发配置。</p>
+
+    <p><strong>解决</strong>：</p>
+    <ul>
+      <li>将 <code>docker-compose.override.yml</code> 加入 <code>.gitignore</code></li>
+      <li>在生产环境中使用 <code>--no-overrides</code> 标志（Compose v2.20+）</li>
+      <li>或使用 <code>-f</code> 显式指定文件，不依赖自动加载</li>
+    </ul>
+
+    <h3>7.2 陷阱 2：Extends 的循环依赖</h3>
+
+    <p><strong>问题</strong>：服务 A extends 服务 B，服务 B extends 服务 A，导致解析失败。</p>
+
+    <p><strong>解决</strong>：确保 extends 链是单向的，没有环。</p>
+
+    <h3>7.3 陷阱 3：Build context 过大</h3>
+
+    <p><strong>问题</strong>：构建速度慢，因为发送了大量不必要的文件。</p>
+
+    <p><strong>解决</strong>：</p>
+    <ul>
+      <li>使用 <code>.dockerignore</code> 排除 node_modules、.git、日志文件等</li>
+      <li>将 context 限制在最小必要目录</li>
+      <li>使用多阶段构建减少最终镜像大小</li>
+    </ul>
+
+    <h2>八、互动测验</h2>
+
+    <div class="quiz">
+      <h3>测验 1：Profiles 启动</h3>
+      <p>假设有服务 A（无 profile）、服务 B（profile: frontend）、服务 C（profile: backend）。执行 <code>docker compose --profile frontend up</code> 会启动哪些服务？</p>
+      <div class="quiz-options">
+        <label><input type="radio" name="q1" value="a"> A. 只有服务 B</label>
+        <label><input type="radio" name="q1" value="b"> B. 服务 A 和 B</label>
+        <label><input type="radio" name="q1" value="c"> C. 服务 B 和 C</label>
+        <label><input type="radio" name="q1" value="d"> D. 所有服务</label>
+      </div>
+      <button onclick="checkQuiz('q1', 'b')">检查答案</button>
+      <div id="q1-result" class="quiz-result"></div>
+    </div>
+
+    <div class="quiz">
+      <h3>测验 2：Override 合并规则</h3>
+      <p>如果 docker-compose.yml 中定义了 <code>ports: ["8080:80"]</code>，docker-compose.override.yml 中定义了 <code>ports: ["3000:3000"]</code>，最终容器的端口映射是什么？</p>
+      <div class="quiz-options">
+        <label><input type="radio" name="q2" value="a"> A. 只有 3000:3000（覆盖）</label>
+        <label><input type="radio" name="q2" value="b"> B. 8080:80 和 3000:3000（两者都有）</label>
+        <label><input type="radio" name="q2" value="c"> C. 报错，端口冲突</label>
+        <label><input type="radio" name="q2" value="d"> D. 只有 8080:80（override 被忽略）</label>
+      </div>
+      <button onclick="checkQuiz('q2', 'b')">检查答案</button>
+      <div id="q2-result" class="quiz-result"></div>
+    </div>
+
+    <div class="quiz">
+      <h3>测验 3：Build Context</h3>
+      <p>关于 Docker build context，以下哪项说法是正确的？</p>
+      <div class="quiz-options">
+        <label><input type="radio" name="q3" value="a"> A. 只有 Dockerfile 中 COPY 指令引用的文件会被发送</label>
+        <label><input type="radio" name="q3" value="b"> B. context 目录下的所有文件都会被发送到 Docker Daemon</label>
+        <label><input type="radio" name="q3" value="c"> C. .gitignore 中的文件不会被发送</label>
+        <label><input type="radio" name="q3" value="d"> D. 只有当前目录的文件会被发送，子目录不会</label>
+      </div>
+      <button onclick="checkQuiz('q3', 'b')">检查答案</button>
+      <div id="q3-result" class="quiz-result"></div>
+    </div>
+
+    <div class="quiz">
+      <h3>测验 4：多环境配置</h3>
+      <p>在生产环境中启动服务，应该使用哪个命令？</p>
+      <div class="quiz-options">
+        <label><input type="radio" name="q4" value="a"> A. docker compose up</label>
+        <label><input type="radio" name="q4" value="b"> B. docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d</label>
+        <label><input type="radio" name="q4" value="c"> C. docker compose --profile prod up</label>
+        <label><input type="radio" name="q4" value="d"> D. docker compose build && docker compose up</label>
+      </div>
+      <button onclick="checkQuiz('q4', 'b')">检查答案</button>
+      <div id="q4-result" class="quiz-result"></div>
+    </div>
+
+    <h2>九、总结</h2>
+
+    <p>本课涵盖了 Docker Compose 的高级特性：</p>
+    <ul>
+      <li><strong>Profiles</strong>：按需启动服务，适合大型项目中不同角色的开发场景</li>
+      <li><strong>Override 文件</strong>：自动加载的本地覆盖配置，实现基础配置与个人配置的分离</li>
+      <li><strong>Extends</strong>：服务配置复用，避免在多个相似服务中重复定义</li>
+      <li><strong>Build 上下文与多平台构建</strong>：理解 context 机制，优化构建速度，支持跨架构部署</li>
+      <li><strong>多环境管理策略</strong>：通过多个 compose 文件叠加和变量替换，实现 dev/staging/prod 的配置隔离</li>
+    </ul>
+
+    <div class="callout-tip">
+      <p><strong>下一步</strong>：从下一课开始，我们进入第五阶段——实战项目。第一课将学习如何为 Spring Boot 应用编写 Dockerfile，包括多阶段构建、JVM 参数优化、健康检查等生产级配置。</p>
+    </div>
+  </main>
+
+  <footer>
+    <div class="container">
+      <p>© 2026 Docker Mastery Course | 
+        <a href="0012-environment-config.html">← 第十二课</a> | 
+        <a href="../CURRICULUM.md">课程大纲</a> | 
+        <a href="0014-spring-boot-docker.html">第十四课 →</a>
+      </p>
+    </div>
+  </footer>
+
+  <script>
+    function checkQuiz(questionId, correctAnswer) {
+      const selected = document.querySelector(`input[name="${questionId}"]:checked`);
+      const resultDiv = document.getElementById(`${questionId}-result`);
+      
+      if (!selected) {
+        resultDiv.textContent = '请先选择一个答案！';
+        resultDiv.className = 'quiz-result error';
+        return;
+      }
+      
+      if (selected.value === correctAnswer) {
+        resultDiv.textContent = '✅ 正确！你对 Compose 高级特性掌握得很好。';
+        resultDiv.className = 'quiz-result success';
+      } else {
+        const explanations = {
+          q1: '没有 profile 的服务（服务 A）始终会启动，加上指定 profile 的服务（服务 B），所以是 A + B。',
+          q2: '对于列表类型（如 ports、volumes、environment），override 文件会追加而不是覆盖，所以两个端口映射都会存在。',
+          q3: 'Docker 会将 context 目录下的所有文件发送给 Daemon，除非在 .dockerignore 中明确排除。.gitignore 对 Docker 无效。',
+          q4: '生产环境应该显式指定基础文件和 prod 覆盖文件，并使用 -d 后台运行。直接 docker compose up 会加载 override.yml（开发配置）。'
+        };
+        resultDiv.textContent = `❌ 不正确。${explanations[questionId]}`;
+        resultDiv.className = 'quiz-result error';
+      }
+    }
+  </script>
+</body>
+</html>

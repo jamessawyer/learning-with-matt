@@ -1,0 +1,789 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>第 12 课：环境变量与配置管理 - Docker Mastery Course</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <script>
+    mermaid.initialize({ startOnLoad: true, theme: 'default' });
+  </script>
+  <style>
+    body { background-color: #fafbfc; }
+    
+    /* Quiz styles for lesson 12 */
+    .quiz {
+      background: #fff;
+      border: 1px solid #d0d7de;
+      border-radius: 12px;
+      padding: 24px;
+      margin: 32px 0;
+    }
+    .quiz h3 {
+      margin-top: 0;
+      font-size: 1.1rem;
+      color: #1a1a2e;
+    }
+    .quiz p {
+      margin-bottom: 16px;
+      line-height: 1.7;
+    }
+    .quiz-options {
+      margin: 16px 0;
+    }
+    .quiz-options label {
+      display: block;
+      padding: 12px 16px;
+      margin-bottom: 8px;
+      border: 1px solid #d0d7de;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: all 0.2s;
+      font-family: 'Inter', -apple-system, 'PingFang SC', sans-serif;
+      font-size: 0.92rem;
+      background: #fafbfc;
+    }
+    .quiz-options label:hover {
+      background: #ddf4ff;
+      border-color: #0969da;
+    }
+    .quiz-options input[type="radio"] {
+      margin-right: 8px;
+    }
+    .quiz button {
+      background: #0969da;
+      color: white;
+      border: none;
+      padding: 10px 20px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-family: 'Inter', -apple-system, 'PingFang SC', sans-serif;
+      font-size: 0.9rem;
+      margin-top: 12px;
+    }
+    .quiz button:hover {
+      background: #0550ae;
+    }
+    .quiz-result {
+      margin-top: 12px;
+      padding: 12px 16px;
+      border-radius: 6px;
+      font-family: 'Inter', -apple-system, 'PingFang SC', sans-serif;
+      font-size: 0.9rem;
+      display: none;
+    }
+    .quiz-result.success {
+      display: block;
+      background: #dcfce7;
+      color: #166534;
+      border: 1px solid #16a34a;
+    }
+    .quiz-result.error {
+      display: block;
+      background: #fee2e2;
+      color: #991b1b;
+      border: 1px solid #dc2626;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="container">
+      <h1>🐳 Docker Mastery Course</h1>
+      <nav>
+        <a href="0011-service-dependencies.html">← 第十一课</a>
+        <a href="../CURRICULUM.md">课程大纲</a>
+        <a href="0013-compose-advanced.html">第十三课 →</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <h1>第 12 课：环境变量与配置管理</h1>
+    
+<div class="progress-bar">
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step active"></div>
+  <div class="progress-step"></div>
+  <div class="progress-step"></div>
+</div>
+
+    <div class="callout-info">
+      <p><strong>本课目标</strong>：掌握 Docker Compose 中环境变量和配置管理的完整方案，理解不同配置方式的优先级，学会使用 secrets 管理敏感信息，深入理解 12-Factor App 的配置原则。</p>
+    </div>
+
+    <h2>一、为什么需要配置管理？</h2>
+
+    <p>在前端开发中，我们通常通过 <code>.env</code> 文件管理 API 地址、密钥等配置。后端服务同样需要配置管理，而且更加复杂：</p>
+
+    <ul>
+      <li><strong>数据库连接字符串</strong>：不同环境（dev/staging/prod）指向不同的数据库</li>
+      <li><strong>API 密钥和令牌</strong>：第三方服务的认证凭证</li>
+      <li><strong>功能开关</strong>：控制某些功能是否启用</li>
+      <li><strong>性能参数</strong>：线程池大小、超时时间等</li>
+    </ul>
+
+    <p>Docker Compose 提供了多种配置管理方式，我们需要理解它们的<strong>适用场景</strong>和<strong>优先级</strong>。</p>
+
+    <h2>二、environment vs env_file</h2>
+
+    <h3>2.1 environment：直接在 compose 文件中定义</h3>
+
+    <pre><code><span class="cmt"># docker-compose.yml</span>
+<span class="key">services</span>:
+  <span class="key">api</span>:
+    <span class="key">image</span>: <span class="val">myapp:latest</span>
+    <span class="key">environment</span>:
+      <span class="key">DATABASE_URL</span>: <span class="str">postgresql://user:pass@db:5432/myapp</span>
+      <span class="key">REDIS_URL</span>: <span class="str">redis://redis:6379</span>
+      <span class="key">NODE_ENV</span>: <span class="str">production</span>
+      <span class="key">LOG_LEVEL</span>: <span class="str">info</span></code></pre>
+
+    <p><strong>优点</strong>：</p>
+    <ul>
+      <li>配置集中，一目了然</li>
+      <li>适合少量、非敏感的配置</li>
+    </ul>
+
+    <p><strong>缺点</strong>：</p>
+    <ul>
+      <li>敏感信息（密码、密钥）直接暴露在 YAML 中</li>
+      <li>不同环境需要维护多个 compose 文件</li>
+      <li>配置变更需要修改 compose 文件，可能触发不必要的容器重建</li>
+    </ul>
+
+    <h3>2.2 env_file：从外部文件加载</h3>
+
+    <pre><code><span class="cmt"># docker-compose.yml</span>
+<span class="key">services</span>:
+  <span class="key">api</span>:
+    <span class="key">image</span>: <span class="val">myapp:latest</span>
+    <span class="key">env_file</span>:
+      <span class="val">- .env</span>
+      <span class="val">- .env.local</span></code></pre>
+
+    <p>对应的 <code>.env</code> 文件：</p>
+
+    <pre><code><span class="cmt"># .env 文件</span>
+DATABASE_URL=postgresql://user:pass@db:5432/myapp
+REDIS_URL=redis://redis:6379
+NODE_ENV=production
+LOG_LEVEL=info
+API_KEY=sk-xxxxxxxxxxxx</code></pre>
+
+    <p><strong>优点</strong>：</p>
+    <ul>
+      <li>敏感信息与代码分离</li>
+      <li>可以将 <code>.env</code> 加入 <code>.gitignore</code>，避免提交到版本控制</li>
+      <li>不同环境使用不同的 env 文件（<code>.env.dev</code>、<code>.env.prod</code>）</li>
+    </ul>
+
+    <p><strong>缺点</strong>：</p>
+    <ul>
+      <li>需要管理额外的文件</li>
+      <li>多个服务共享同一个 env 文件时，可能加载不需要的变量</li>
+    </ul>
+
+    <div class="callout-analogy">
+      <p><strong>前端类比</strong>：<code>environment</code> 类似于在 <code>vite.config.js</code> 中硬编码配置；<code>env_file</code> 类似于使用 <code>.env</code> 文件，通过 <code>process.env</code> 读取。前者适合快速原型，后者更适合实际项目。</p>
+    </div>
+
+    <h3>2.3 对比总结</h3>
+
+    <table>
+      <thead>
+        <tr>
+          <th>特性</th>
+          <th>environment</th>
+          <th>env_file</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>配置位置</td>
+          <td>compose 文件内</td>
+          <td>外部 .env 文件</td>
+        </tr>
+        <tr>
+          <td>敏感信息</td>
+          <td>❌ 暴露</td>
+          <td>✅ 可 gitignore</td>
+        </tr>
+        <tr>
+          <td>多环境支持</td>
+          <td>需多个 compose 文件</td>
+          <td>多个 env 文件即可</td>
+        </tr>
+        <tr>
+          <td>可读性</td>
+          <td>好（集中）</td>
+          <td>中（分散）</td>
+        </tr>
+        <tr>
+          <td>适用场景</td>
+          <td>少量非敏感配置</td>
+          <td>大量配置或含敏感信息</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2>三、.env 文件的使用与优先级</h2>
+
+    <h3>3.1 .env 文件的自动加载</h3>
+
+    <p>Docker Compose 会自动加载当前目录下的 <code>.env</code> 文件，无需显式声明：</p>
+
+    <pre><code><span class="cmt"># docker-compose.yml</span>
+<span class="key">services</span>:
+  <span class="key">api</span>:
+    <span class="key">image</span>: <span class="val">myapp:${APP_VERSION:-latest}</span>
+    <span class="key">environment</span>:
+      <span class="key">PORT</span>: <span class="val">${API_PORT:-3000}</span></code></pre>
+
+    <p><code>.env</code> 文件：</p>
+
+    <pre><code>APP_VERSION=1.2.3
+API_PORT=8080</code></pre>
+
+    <p>执行 <code>docker compose up</code> 时，Compose 会自动替换变量：</p>
+    <ul>
+      <li><code>${APP_VERSION:-latest}</code> → <code>1.2.3</code>（使用了 .env 中的值）</li>
+      <li><code>${API_PORT:-3000}</code> → <code>8080</code>（使用了 .env 中的值，覆盖了默认值 3000）</li>
+    </ul>
+
+    <h3>3.2 变量替换语法</h3>
+
+    <pre><code><span class="cmt"># 基本用法：如果 VAR 未设置，使用 default</span>
+${VAR:-default}
+
+<span class="cmt"># 如果 VAR 已设置但为空，也使用 default</span>
+${VAR-default}
+
+<span class="cmt"># 如果 VAR 未设置，报错并显示 error message</span>
+${VAR:?error message}
+
+<span class="cmt"># 强制使用已设置的值（空值也视为已设置）</span>
+${VAR+alternative}</code></pre>
+
+    <p><strong>示例</strong>：</p>
+
+    <pre><code><span class="cmt"># docker-compose.yml</span>
+<span class="key">services</span>:
+  <span class="key">db</span>:
+    <span class="key">image</span>: <span class="val">postgres:${POSTGRES_VERSION:-15-alpine}</span>
+    <span class="key">environment</span>:
+      <span class="key">POSTGRES_DB</span>: <span class="val">${POSTGRES_DB:?Database name is required}</span>
+      <span class="key">POSTGRES_USER</span>: <span class="val">${POSTGRES_USER:-admin}</span>
+      <span class="key">POSTGRES_PASSWORD</span>: <span class="val">${POSTGRES_PASSWORD:?Password is required}</span></code></pre>
+
+    <div class="callout-deep">
+      <p><strong>深入理解</strong>：这些语法来自 POSIX shell 的参数扩展（Parameter Expansion）。Docker Compose 在解析 YAML 时会先进行变量替换，然后再将最终的配置传递给 Docker Engine。</p>
+    </div>
+
+    <h3>3.3 优先级规则</h3>
+
+    <p>当同一个变量在多处定义时，Docker Compose 遵循以下<strong>优先级顺序</strong>（从高到低）：</p>
+
+    <div class="mermaid">
+flowchart TD
+    A[环境变量优先级] --> B[1. Shell 环境变量
+最高优先级]
+    B --> C[2. docker-compose.yml 中
+environment 字段]
+    C --> D[3. env_file 指定的文件]
+    D --> E[4. 项目根目录的 .env 文件
+最低优先级]
+    
+    style B fill:#fee2e2,stroke:#dc2626
+    style C fill:#fffbeb,stroke:#d97706
+    style D fill:#dbeafe,stroke:#2563eb
+    style E fill:#dcfce7,stroke:#16a34a
+</div>
+
+    <p><strong>验证示例</strong>：</p>
+
+    <pre><code><span class="cmt"># .env 文件</span>
+MY_VAR=from_dotenv
+
+<span class="cmt"># docker-compose.yml</span>
+<span class="key">services</span>:
+  <span class="key">test</span>:
+    <span class="key">image</span>: <span class="val">alpine</span>
+    <span class="key">env_file</span>: <span class="val">.env.custom</span>  <span class="cmt"># 包含 MY_VAR=from_env_file</span>
+    <span class="key">environment</span>:
+      <span class="key">MY_VAR</span>: <span class="val">from_compose</span></code></pre>
+
+    <p>如果在 Shell 中执行：</p>
+
+    <pre><code><span class="fn">export</span> <span class="val">MY_VAR</span>=<span class="str">from_shell</span>
+<span class="fn">docker</span> <span class="kw">compose</span> <span class="kw">up</span></code></pre>
+
+    <p>容器内的 <code>MY_VAR</code> 值为 <code>from_shell</code>（Shell 环境变量优先级最高）。</p>
+
+    <p>如果取消 Shell 变量：</p>
+
+    <pre><code><span class="fn">unset</span> <span class="val">MY_VAR</span>
+<span class="fn">docker</span> <span class="kw">compose</span> <span class="kw">up</span></code></pre>
+
+    <p>容器内的 <code>MY_VAR</code> 值为 <code>from_compose</code>（compose 文件中的 environment 优先级高于 env_file）。</p>
+
+    <h2>四、Secrets 在 Compose 中的使用</h2>
+
+    <h3>4.1 为什么需要 Secrets？</h3>
+
+    <p>环境变量存在一个安全问题：<strong>它们会出现在容器 inspect 输出和日志中</strong>。</p>
+
+    <pre><code><span class="fn">docker</span> <span class="kw">inspect</span> <span class="val">container_id</span> | <span class="fn">grep</span> <span class="str">PASSWORD</span>
+<span class="cmt"># 输出： "POSTGRES_PASSWORD=secret123"</span></code></pre>
+
+    <p>这意味着任何有权限访问 Docker 的人都能看到这些敏感信息。<strong>Docker Secrets</strong> 提供了一种更安全的机制。</p>
+
+    <h3>4.2 Docker Secrets 基础</h3>
+
+    <p>Docker Secrets 最初是为 Docker Swarm 设计的，但在 Docker Compose 中也可以使用（需要 Docker 20.10+）。</p>
+
+    <pre><code><span class="cmt"># docker-compose.yml</span>
+<span class="key">version</span>: <span class="str">'3.8'</span>
+<span class="key">services</span>:
+  <span class="key">db</span>:
+    <span class="key">image</span>: <span class="val">postgres:15-alpine</span>
+    <span class="key">secrets</span>:
+      <span class="val">- db_password</span>
+    <span class="key">environment</span>:
+      <span class="key">POSTGRES_PASSWORD_FILE</span>: <span class="val">/run/secrets/db_password</span>
+
+<span class="key">secrets</span>:
+  <span class="key">db_password</span>:
+    <span class="key">file</span>: <span class="val">./secrets/db_password.txt</span></code></pre>
+
+    <p>创建 secret 文件：</p>
+
+    <pre><code><span class="fn">mkdir</span> <span class="flag">-p</span> <span class="val">secrets</span>
+<span class="fn">echo</span> <span class="str">"super_secret_password"</span> > <span class="val">secrets/db_password.txt</span>
+<span class="fn">chmod</span> <span class="num">600</span> <span class="val">secrets/db_password.txt</span></code></pre>
+
+    <p><strong>工作原理</strong>：</p>
+    <ol>
+      <li>Docker 将 secret 文件挂载到容器的 <code>/run/secrets/</code> 目录</li>
+      <li>应用读取 <code>/run/secrets/db_password</code> 文件内容获取密码</li>
+      <li>Secret 不会出现在 <code>docker inspect</code> 或环境变量中</li>
+      <li>Secret 文件在内存中，不会写入磁盘</li>
+    </ol>
+
+    <h3>4.3 外部 Secrets</h3>
+
+    <p>对于生产环境，secret 可能存储在外部系统中（如 HashiCorp Vault、AWS Secrets Manager）。可以使用 <code>external</code> 关键字引用：</p>
+
+    <pre><code><span class="cmt"># docker-compose.yml</span>
+<span class="key">services</span>:
+  <span class="key">db</span>:
+    <span class="key">image</span>: <span class="val">postgres:15-alpine</span>
+    <span class="key">secrets</span>:
+      <span class="val">- db_password</span>
+    <span class="key">environment</span>:
+      <span class="key">POSTGRES_PASSWORD_FILE</span>: <span class="val">/run/secrets/db_password</span>
+
+<span class="key">secrets</span>:
+  <span class="key">db_password</span>:
+    <span class="key">external</span>: <span class="kw">true</span>  <span class="cmt"># 引用已存在的 external secret</span></code></pre>
+
+    <p>提前创建 external secret：</p>
+
+    <pre><code><span class="fn">docker</span> <span class="kw">secret</span> <span class="kw">create</span> <span class="val">db_password</span> <span class="val">./secrets/db_password.txt</span></code></pre>
+
+    <h3>4.4 Secrets 的最佳实践</h3>
+
+    <div class="mermaid">
+flowchart LR
+    A[应用代码] -->|读取| B[/run/secrets/
+secret_name/]
+    B --> C[Docker Secret
+内存中存储]
+    C -->|来源| D{Secret 类型}
+    D -->|开发环境| E[file: 本地文件]
+    D -->|生产环境| F[external:
+Vault/AWS SM]
+    
+    G[⚠️ 不要这样做] -.->|明文密码| H[environment 字段]
+    G -.->|明文密码| I[.env 文件提交到 Git]
+    
+    style A fill:#dbeafe,stroke:#2563eb
+    style B fill:#dcfce7,stroke:#16a34a
+    style C fill:#dcfce7,stroke:#16a34a
+    style E fill:#fffbeb,stroke:#d97706
+    style F fill:#dcfce7,stroke:#16a34a
+    style G fill:#fee2e2,stroke:#dc2626
+    style H fill:#fee2e2,stroke:#dc2626
+    style I fill:#fee2e2,stroke:#dc2626
+</div>
+
+    <ol>
+      <li><strong>永远不要将 secret 提交到 Git</strong>：将 <code>.env</code>、<code>secrets/</code> 加入 <code>.gitignore</code></li>
+      <li><strong>开发环境使用 file-based secrets</strong>：方便本地调试</li>
+      <li><strong>生产环境使用 external secrets</strong>：集成 Vault 或云服务商的密钥管理服务</li>
+      <li><strong>定期轮换 secret</strong>：设置自动化流程更新密码</li>
+      <li><strong>最小权限原则</strong>：每个服务只访问它需要的 secret</li>
+    </ol>
+
+    <h2>五、配置管理的最佳实践</h2>
+
+    <h3>5.1 12-Factor App 的配置原则</h3>
+
+    <p><a href="https://12factor.net/zh-cn/config" target="_blank">12-Factor App</a> 是构建现代 SaaS 应用的经典方法论，其中<strong>第三因子</strong>专门讨论配置：</p>
+
+    <blockquote>
+      <p><strong>Factor III: Config</strong><br/>
+      将与部署相关的配置存储在<strong>环境变量</strong>中。</p>
+    </blockquote>
+
+    <p>核心原则：</p>
+    <ol>
+      <li><strong>严格分离配置与代码</strong>：配置因部署而异（数据库 URL、第三方凭证），代码则相同</li>
+      <li><strong>环境变量是标准接口</strong>：语言无关、平台无关</li>
+      <li><strong>配置不应包含敏感信息</strong>：使用专门的密钥管理系统</li>
+      <li><strong>配置应易于变更</strong>：无需重新构建镜像</li>
+    </ol>
+
+    <h3>5.2 多环境配置策略</h3>
+
+    <p>典型的项目会有多个环境：development、staging、production。以下是推荐的配置管理方案：</p>
+
+    <pre><code><span class="cmt"># 项目结构</span>
+myapp/
+├── docker-compose.yml          # 基础配置（所有环境共享）
+├── docker-compose.override.yml # 开发环境覆盖（自动加载）
+├── docker-compose.staging.yml  # Staging 环境
+├── docker-compose.prod.yml     # Production 环境
+├── .env                        # 默认环境变量（Git 跟踪）
+├── .env.local                  # 本地覆盖（Git ignore）
+└── secrets/                    # Secret 文件（Git ignore）
+    ├── db_password.txt
+    └── api_key.txt</code></pre>
+
+    <p><strong>docker-compose.yml（基础配置）</strong>：</p>
+
+    <pre><code><span class="key">services</span>:
+  <span class="key">api</span>:
+    <span class="key">build</span>: <span class="val">.</span>
+    <span class="key">ports</span>:
+      <span class="val">- "${API_PORT:-3000}:3000"</span>
+    <span class="key">environment</span>:
+      <span class="key">NODE_ENV</span>: <span class="val">${NODE_ENV:-development}</span>
+      <span class="key">DATABASE_URL</span>: <span class="val">${DATABASE_URL}</span>
+    <span class="key">env_file</span>:
+      <span class="val">- .env</span>
+      <span class="val">- .env.local</span></code></pre>
+
+    <p><strong>docker-compose.override.yml（开发环境，自动加载）</strong>：</p>
+
+    <pre><code><span class="key">services</span>:
+  <span class="key">api</span>:
+    <span class="key">volumes</span>:
+      <span class="val">- ./src:/app/src</span>  <span class="cmt"># 热重载</span>
+    <span class="key">environment</span>:
+      <span class="key">DEBUG</span>: <span class="val">true</span>
+      <span class="key">LOG_LEVEL</span>: <span class="val">debug</span></code></pre>
+
+    <p><strong>docker-compose.prod.yml（生产环境）</strong>：</p>
+
+    <pre><code><span class="key">services</span>:
+  <span class="key">api</span>:
+    <span class="key">restart</span>: <span class="val">unless-stopped</span>
+    <span class="key">deploy</span>:
+      <span class="key">resources</span>:
+        <span class="key">limits</span>:
+          <span class="key">memory</span>: <span class="val">512M</span>
+          <span class="key">cpus</span>: <span class="val">'0.5'</span>
+    <span class="key">environment</span>:
+      <span class="key">NODE_ENV</span>: <span class="val">production</span>
+      <span class="key">LOG_LEVEL</span>: <span class="val">warn</span>
+    <span class="key">secrets</span>:
+      <span class="val">- db_password</span>
+      <span class="val">- api_key</span>
+
+<span class="key">secrets</span>:
+  <span class="key">db_password</span>:
+    <span class="key">external</span>: <span class="kw">true</span>
+  <span class="key">api_key</span>:
+    <span class="key">external</span>: <span class="kw">true</span></code></pre>
+
+    <p>启动不同环境的命令：</p>
+
+    <pre><code><span class="cmt"># 开发环境（自动加载 override）</span>
+<span class="fn">docker</span> <span class="kw">compose</span> <span class="kw">up</span>
+
+<span class="cmt"># Staging 环境</span>
+<span class="fn">docker</span> <span class="kw">compose</span> <span class="flag">-f</span> <span class="val">docker-compose.yml</span> \
+               <span class="flag">-f</span> <span class="val">docker-compose.staging.yml</span> <span class="kw">up</span>
+
+<span class="cmt"># Production 环境</span>
+<span class="fn">docker</span> <span class="kw">compose</span> <span class="flag">-f</span> <span class="val">docker-compose.yml</span> \
+               <span class="flag">-f</span> <span class="val">docker-compose.prod.yml</span> <span class="kw">up</span> <span class="flag">-d</span></code></pre>
+
+    <h3>5.3 配置验证</h3>
+
+    <p>在启动服务前，可以验证配置是否正确解析：</p>
+
+    <pre><code><span class="cmt"># 查看最终渲染的配置（变量已替换）</span>
+<span class="fn">docker</span> <span class="kw">compose</span> <span class="kw">config</span>
+
+<span class="cmt"># 检查是否有未设置的必需变量</span>
+<span class="fn">docker</span> <span class="kw">compose</span> <span class="kw">config</span> <span class="flag">--quiet</span></code></pre>
+
+    <h2>六、完整实战示例</h2>
+
+    <p>结合以上所有概念，创建一个完整的电商应用配置：</p>
+
+    <pre><code><span class="cmt"># docker-compose.yml</span>
+<span class="key">version</span>: <span class="str">'3.8'</span>
+
+<span class="key">services</span>:
+  <span class="key">frontend</span>:
+    <span class="key">build</span>: <span class="val">./frontend</span>
+    <span class="key">ports</span>:
+      <span class="val">- "${FRONTEND_PORT:-80}:80"</span>
+    <span class="key">environment</span>:
+      <span class="key">API_BASE_URL</span>: <span class="val">${API_BASE_URL:-http://localhost:3000}</span>
+    <span class="key">depends_on</span>:
+      <span class="key">api</span>:
+        <span class="key">condition</span>: <span class="val">service_healthy</span>
+
+  <span class="key">api</span>:
+    <span class="key">build</span>: <span class="val">./api</span>
+    <span class="key">ports</span>:
+      <span class="val">- "${API_PORT:-3000}:3000"</span>
+    <span class="key">environment</span>:
+      <span class="key">NODE_ENV</span>: <span class="val">${NODE_ENV:-production}</span>
+      <span class="key">DATABASE_URL</span>: <span class="val">${DATABASE_URL}</span>
+      <span class="key">REDIS_URL</span>: <span class="val">${REDIS_URL:-redis://redis:6379}</span>
+      <span class="key">JWT_SECRET_FILE</span>: <span class="val">/run/secrets/jwt_secret</span>
+      <span class="key">STRIPE_API_KEY_FILE</span>: <span class="val">/run/secrets/stripe_api_key</span>
+    <span class="key">env_file</span>:
+      <span class="val">- .env</span>
+    <span class="key">secrets</span>:
+      <span class="val">- jwt_secret</span>
+      <span class="val">- stripe_api_key</span>
+    <span class="key">healthcheck</span>:
+      <span class="key">test</span>: [<span class="str">"CMD"</span>, <span class="str">"curl"</span>, <span class="str">"-f"</span>, <span class="str">"http://localhost:3000/health"</span>]
+      <span class="key">interval</span>: <span class="val">30s</span>
+      <span class="key">timeout</span>: <span class="val">10s</span>
+      <span class="key">retries</span>: <span class="num">3</span>
+      <span class="key">start_period</span>: <span class="val">40s</span>
+    <span class="key">depends_on</span>:
+      <span class="key">db</span>:
+        <span class="key">condition</span>: <span class="val">service_healthy</span>
+      <span class="key">redis</span>:
+        <span class="key">condition</span>: <span class="val">service_started</span>
+
+  <span class="key">db</span>:
+    <span class="key">image</span>: <span class="val">postgres:15-alpine</span>
+    <span class="key">volumes</span>:
+      <span class="val">- pg-data:/var/lib/postgresql/data</span>
+    <span class="key">environment</span>:
+      <span class="key">POSTGRES_DB</span>: <span class="val">${POSTGRES_DB:-ecommerce}</span>
+      <span class="key">POSTGRES_USER_FILE</span>: <span class="val">/run/secrets/db_user</span>
+      <span class="key">POSTGRES_PASSWORD_FILE</span>: <span class="val">/run/secrets/db_password</span>
+    <span class="key">secrets</span>:
+      <span class="val">- db_user</span>
+      <span class="val">- db_password</span>
+    <span class="key">healthcheck</span>:
+      <span class="key">test</span>: [<span class="str">"CMD-SHELL"</span>, <span class="str">"pg_isready -U $$(cat /run/secrets/db_user)"</span>]
+      <span class="key">interval</span>: <span class="val">10s</span>
+      <span class="key">timeout</span>: <span class="val">5s</span>
+      <span class="key">retries</span>: <span class="num">5</span>
+
+  <span class="key">redis</span>:
+    <span class="key">image</span>: <span class="val">redis:7-alpine</span>
+    <span class="key">volumes</span>:
+      <span class="val">- redis-data:/data</span>
+    <span class="key">command</span>: <span class="val">redis-server --appendonly yes</span>
+
+<span class="key">volumes</span>:
+  <span class="key">pg-data</span>:
+  <span class="key">redis-data</span>:
+
+<span class="key">secrets</span>:
+  <span class="key">jwt_secret</span>:
+    <span class="key">file</span>: <span class="val">./secrets/jwt_secret.txt</span>
+  <span class="key">stripe_api_key</span>:
+    <span class="key">file</span>: <span class="val">./secrets/stripe_api_key.txt</span>
+  <span class="key">db_user</span>:
+    <span class="key">file</span>: <span class="val">./secrets/db_user.txt</span>
+  <span class="key">db_password</span>:
+    <span class="key">file</span>: <span class="val">./secrets/db_password.txt</span></code></pre>
+
+    <p><strong>.env 文件</strong>：</p>
+
+    <pre><code><span class="cmt"># 通用配置</span>
+FRONTEND_PORT=80
+API_PORT=3000
+NODE_ENV=production
+
+<span class="cmt"># 数据库配置</span>
+POSTGRES_DB=ecommerce
+
+<span class="cmt"># API 配置</span>
+DATABASE_URL=postgresql://appuser:secret@db:5432/ecommerce
+REDIS_URL=redis://redis:6379
+API_BASE_URL=http://localhost:3000</code></pre>
+
+    <p><strong>Secrets 文件</strong>（均加入 .gitignore）：</p>
+
+    <pre><code><span class="cmt"># secrets/jwt_secret.txt</span>
+your-super-secret-jwt-key-here
+
+<span class="cmt"># secrets/stripe_api_key.txt</span>
+sk_test_xxxxxxxxxxxx
+
+<span class="cmt"># secrets/db_user.txt</span>
+appuser
+
+<span class="cmt"># secrets/db_password.txt</span>
+super_secure_password</code></pre>
+
+    <h2>七、常见陷阱与解决方案</h2>
+
+    <h3>7.1 陷阱 1：变量未设置导致静默失败</h3>
+
+    <p><strong>问题</strong>：</p>
+
+    <pre><code><span class="key">services</span>:
+  <span class="key">api</span>:
+    <span class="key">image</span>: <span class="val">myapp:${VERSION}</span>  <span class="cmt"># 如果 VERSION 未设置，会变成 myapp:</span></code></pre>
+
+    <p><strong>解决</strong>：使用 <code>? :</code> 语法强制要求变量必须设置：</p>
+
+    <pre><code><span class="key">image</span>: <span class="val">myapp:${VERSION:?VERSION is required}</span></code></pre>
+
+    <h3>7.2 陷阱 2：.env 文件路径混淆</h3>
+
+    <p><strong>问题</strong>：Docker Compose 默认只加载<strong>当前工作目录</strong>下的 <code>.env</code> 文件，而不是 compose 文件所在目录。</p>
+
+    <p><strong>解决</strong>：</p>
+    <ul>
+      <li>始终从项目根目录执行 <code>docker compose</code> 命令</li>
+      <li>或使用 <code>--env-file</code> 显式指定路径：<code>docker compose --env-file ./config/.env up</code></li>
+    </ul>
+
+    <h3>7.3 陷阱 3：Secrets 在非 Swarm 模式下不可用</h3>
+
+    <p><strong>问题</strong>：Docker Secrets 在 Docker Compose v3 中仅支持 Swarm 模式。</p>
+
+    <p><strong>解决</strong>：</p>
+    <ul>
+      <li>使用 Docker 20.10+ 和 Compose Specification，支持 standalone 模式的 secrets</li>
+      <li>或在开发环境中使用 <code>env_file</code> + <code>.gitignore</code> 作为替代方案</li>
+    </ul>
+
+    <h2>八、互动测验</h2>
+
+    <div class="quiz">
+      <h3>测验 1：优先级判断</h3>
+      <p>假设你在 Shell 中设置了 <code>export PORT=8080</code>，同时在 <code>docker-compose.yml</code> 的 <code>environment</code> 中定义了 <code>PORT: 3000</code>，并且在 <code>.env</code> 文件中有 <code>PORT=9000</code>。容器内的 <code>PORT</code> 值是多少？</p>
+      <div class="quiz-options">
+        <label><input type="radio" name="q1" value="a"> A. 9000</label>
+        <label><input type="radio" name="q1" value="b"> B. 3000</label>
+        <label><input type="radio" name="q1" value="c"> C. 8080</label>
+        <label><input type="radio" name="q1" value="d"> D. 未定义，报错</label>
+      </div>
+      <button onclick="checkQuiz('q1', 'c')">检查答案</button>
+      <div id="q1-result" class="quiz-result"></div>
+    </div>
+
+    <div class="quiz">
+      <h3>测验 2：Secrets 的优势</h3>
+      <p>以下哪项不是 Docker Secrets 相比环境变量的优势？</p>
+      <div class="quiz-options">
+        <label><input type="radio" name="q2" value="a"> A. 不会出现在 docker inspect 输出中</label>
+        <label><input type="radio" name="q2" value="b"> B. 可以在运行时动态更新</label>
+        <label><input type="radio" name="q2" value="c"> C. 支持加密存储</label>
+        <label><input type="radio" name="q2" value="d"> D. 配置更简单，不需要额外文件</label>
+      </div>
+      <button onclick="checkQuiz('q2', 'd')">检查答案</button>
+      <div id="q2-result" class="quiz-result"></div>
+    </div>
+
+    <div class="quiz">
+      <h3>测验 3：变量替换语法</h3>
+      <p>如果想要在变量 <code>DB_HOST</code> 未设置时使用默认值 <code>localhost</code>，应该使用哪种语法？</p>
+      <div class="quiz-options">
+        <label><input type="radio" name="q3" value="a"> A. ${DB_HOST:localhost}</label>
+        <label><input type="radio" name="q3" value="b"> B. ${DB_HOST:-localhost}</label>
+        <label><input type="radio" name="q3" value="c"> C. ${DB_HOST-default}</label>
+        <label><input type="radio" name="q3" value="d"> D. ${DB_HOST=localhost}</label>
+      </div>
+      <button onclick="checkQuiz('q3', 'b')">检查答案</button>
+      <div id="q3-result" class="quiz-result"></div>
+    </div>
+
+    <div class="quiz">
+      <h3>测验 4：多环境配置</h3>
+      <p>在生产环境中，如何正确管理数据库密码？</p>
+      <div class="quiz-options">
+        <label><input type="radio" name="q4" value="a"> A. 写在 docker-compose.prod.yml 的 environment 中</label>
+        <label><input type="radio" name="q4" value="b"> B. 写在 .env.prod 文件中，并确保该文件不被 Git 跟踪</label>
+        <label><input type="radio" name="q4" value="c"> C. 使用 Docker Secrets 并引用 external secret manager</label>
+        <label><input type="radio" name="q4" value="d"> D. 作为构建参数传入 Dockerfile</label>
+      </div>
+      <button onclick="checkQuiz('q4', 'c')">检查答案</button>
+      <div id="q4-result" class="quiz-result"></div>
+    </div>
+
+    <h2>九、总结</h2>
+
+    <p>本课涵盖了 Docker Compose 配置管理的核心知识：</p>
+    <ul>
+      <li><strong>environment vs env_file</strong>：前者适合少量非敏感配置，后者适合大量配置或含敏感信息的场景</li>
+      <li><strong>变量替换语法</strong>：掌握 <code>${VAR:-default}</code>、<code>${VAR:?error}</code> 等 POSIX 参数扩展</li>
+      <li><strong>优先级规则</strong>：Shell 环境变量 > compose environment > env_file > .env 文件</li>
+      <li><strong>Docker Secrets</strong>：提供更安全的敏感信息管理，避免出现在 inspect 输出中</li>
+      <li><strong>12-Factor App 配置原则</strong>：配置与代码分离，使用环境变量作为标准接口</li>
+      <li><strong>多环境策略</strong>：使用多个 compose 文件叠加，配合不同的 env 文件和 secrets</li>
+    </ul>
+
+    <div class="callout-tip">
+      <p><strong>下一步</strong>：在下一课中，我们将学习 Docker Compose 的高级特性，包括 profiles（按需启动服务）、override 文件、extends（配置复用）、多平台构建，以及如何管理多环境配置。</p>
+    </div>
+  </main>
+
+  <footer>
+    <div class="container">
+      <p>© 2026 Docker Mastery Course | 
+        <a href="0011-service-dependencies.html">← 第十一课</a> | 
+        <a href="../CURRICULUM.md">课程大纲</a> | 
+        <a href="0013-compose-advanced.html">第十三课 →</a>
+      </p>
+    </div>
+  </footer>
+
+  <script>
+    function checkQuiz(questionId, correctAnswer) {
+      const selected = document.querySelector(`input[name="${questionId}"]:checked`);
+      const resultDiv = document.getElementById(`${questionId}-result`);
+      
+      if (!selected) {
+        resultDiv.textContent = '请先选择一个答案！';
+        resultDiv.className = 'quiz-result error';
+        return;
+      }
+      
+      if (selected.value === correctAnswer) {
+        resultDiv.textContent = '✅ 正确！你对 Docker 配置管理理解得很到位。';
+        resultDiv.className = 'quiz-result success';
+      } else {
+        const explanations = {
+          q1: 'Shell 环境变量优先级最高，所以 PORT=8080 会覆盖其他所有定义。',
+          q2: 'Secrets 实际上比环境变量更复杂，需要管理额外的文件，但它提供了更好的安全性。',
+          q3: '${VAR:-default} 表示如果 VAR 未设置或为空，则使用 default 值。',
+          q4: '生产环境中，应该使用 Docker Secrets 并集成外部的密钥管理系统（如 Vault、AWS Secrets Manager），这是最安全的方案。'
+        };
+        resultDiv.textContent = `❌ 不正确。${explanations[questionId]}`;
+        resultDiv.className = 'quiz-result error';
+      }
+    }
+  </script>
+</body>
+</html>

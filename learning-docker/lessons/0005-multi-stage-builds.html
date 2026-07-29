@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>多阶段构建与镜像优化</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+
+<h1>多阶段构建与镜像优化</h1>
+
+<div class="lesson-meta">
+  <span>阶段：第二阶段 · 第 5 课</span>
+  <span>预计用时：40 分钟</span>
+  <span><a href="../CURRICULUM.md">返回课程大纲</a></span>
+</div>
+<div class="progress-bar">
+  <div class="progress-step done"></div>
+  <div class="progress-step active"></div>
+  <div class="progress-step"></div>
+  <div class="progress-step"></div>
+  <div class="progress-step"></div>
+  <div class="progress-step"></div>
+</div>
+
+
+<p>在上一课中，我们学习了 Dockerfile 的基础指令。这一课将深入探讨如何构建更小、更高效的镜像。镜像大小直接影响拉取速度、存储成本和安全性，掌握优化技巧是生产环境部署的关键。</p>
+
+<h2>一、为什么需要优化镜像大小？</h2>
+
+<p>镜像大小的重要性体现在以下几个方面：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>维度</th>
+      <th>大镜像的问题</th>
+      <th>小镜像的优势</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>传输速度</td>
+      <td>拉取/推送耗时长，网络带宽占用高</td>
+      <td>快速部署，节省时间</td>
+    </tr>
+    <tr>
+      <td>存储成本</td>
+      <td>占用更多磁盘空间</td>
+      <td>节省存储资源</td>
+    </tr>
+    <tr>
+      <td>安全性</td>
+      <td>包含更多潜在漏洞的软件包</td>
+      <td>攻击面更小，更安全</td>
+    </tr>
+    <tr>
+      <td>启动速度</td>
+      <td>解压和加载时间长</td>
+      <td>容器启动更快</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="callout-analogy">
+  <p><strong>前端类比</strong>：镜像优化类似于前端 bundle 优化。就像我们通过 tree-shaking、code splitting、压缩来减小 JavaScript bundle 大小一样，Docker 镜像也需要通过多阶段构建、选择轻量基础镜像、清理缓存等方式来减小体积。目标都是"只包含运行时必需的内容"。</p>
+</div>
+
+<h2>二、多阶段构建（Multi-stage Builds）</h2>
+
+<p>多阶段构建是 Docker 17.05 引入的强大功能，允许在一个 Dockerfile 中定义多个构建阶段，每个阶段可以使用不同的基础镜像，最终只保留最后一个阶段的产物。</p>
+
+<h3>传统单阶段构建的问题</h3>
+
+<p>以前，我们需要维护两个 Dockerfile：一个用于构建（包含编译工具），一个用于运行（仅包含运行时）。这增加了维护复杂度。</p>
+
+<pre><code><span class="cmt"># Dockerfile.build（构建阶段）</span>
+<span class="kw">FROM</span> node:<span class="num">18</span> AS build
+<span class="kw">WORKDIR</span> /app
+<span class="kw">COPY</span> . .
+<span class="kw">RUN</span> npm install && npm run build
+
+<span class="cmt"># Dockerfile（运行阶段，需要手动复制构建产物）</span>
+<span class="kw">FROM</span> nginx:alpine
+<span class="kw">COPY</span> --from=build /app/dist /usr/share/nginx/html</code></pre>
+
+<h3>多阶段构建的优势</h3>
+
+<p>多阶段构建将两个阶段合并在一个 Dockerfile 中，简化了流程：</p>
+
+<pre><code><span class="cmt"># 第一阶段：构建</span>
+<span class="kw">FROM</span> node:<span class="num">18</span> AS builder
+<span class="kw">WORKDIR</span> /app
+<span class="kw">COPY</span> package*.json ./
+<span class="kw">RUN</span> npm install
+<span class="kw">COPY</span> . .
+<span class="kw">RUN</span> npm run build
+
+<span class="cmt"># 第二阶段：运行</span>
+<span class="kw">FROM</span> nginx:alpine
+<span class="kw">COPY</span> --from=builder /app/dist /usr/share/nginx/html
+<span class="kw">EXPOSE</span> <span class="num">80</span>
+<span class="kw">CMD</span> [<span class="str">"nginx"</span>, <span class="str">"-g"</span>, <span class="str">"daemon off;"</span>]</code></pre>
+
+<div class="mermaid">
+graph LR
+    A[Stage 1: Builder
+node:18] -->|npm install + build| B[构建产物
+dist/]
+    B -->|COPY --from=builder| C[Stage 2: Runtime
+nginx:alpine]
+    C --> D[最终镜像
+仅包含 nginx + dist]
+    
+    style A fill:#ddf4ff,stroke:#0969da
+    style B fill:#fef3c7,stroke:#d97706
+    style C fill:#dcfce7,stroke:#16a34a
+    style D fill:#f3e8ff,stroke:#7c3aed
+</div>
+
+<h3>关键语法</h3>
+
+<ul>
+  <li><code>FROM &lt;image&gt; AS &lt;name&gt;</code>：给阶段命名，方便后续引用</li>
+  <li><code>COPY --from=&lt;name&gt;</code>：从指定阶段复制文件</li>
+  <li>未命名的阶段可以通过索引引用：<code>--from=0</code>、<code>--from=1</code></li>
+</ul>
+
+<h2>三、选择合适的基础镜像</h2>
+
+<p>基础镜像的选择对最终镜像大小有决定性影响。以下是常见的 Node.js 基础镜像对比：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>镜像标签</th>
+      <th>大小（约）</th>
+      <th>特点</th>
+      <th>适用场景</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>node:18</code></td>
+      <td>~900MB</td>
+      <td>完整 Debian 系统，包含所有开发工具</td>
+      <td>开发环境、调试</td>
+    </tr>
+    <tr>
+      <td><code>node:18-slim</code></td>
+      <td>~200MB</td>
+      <td>精简版 Debian，移除不必要的包</td>
+      <td>通用生产环境</td>
+    </tr>
+    <tr>
+      <td><code>node:18-alpine</code></td>
+      <td>~120MB</td>
+      <td>基于 Alpine Linux，极小但使用 musl libc</td>
+      <td>对大小敏感的场景</td>
+    </tr>
+    <tr>
+      <td><code>node:18-bullseye-slim</code></td>
+      <td>~180MB</td>
+      <td>Debian 11 精简版，稳定性好</td>
+      <td>需要 glibc 兼容性的场景</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="callout-pitfall">
+  <p><strong>避坑指南</strong>：Alpine 镜像虽然小，但使用 musl libc 而非 glibc，某些原生模块（如 sharp、bcrypt）可能需要重新编译或安装额外依赖。如果遇到兼容性问题，可以考虑使用 <code>slim</code> 版本。</p>
+</div>
+
+<h3>更极致的选择：distroless 和 scratch</h3>
+
+<p>对于追求极致小的场景，可以考虑：</p>
+
+<ul>
+  <li><strong>distroless</strong>：Google 维护的最小化镜像，仅包含应用及其运行时依赖，无包管理器、shell 等。例如 <code>gcr.io/distroless/nodejs18-debian12</code>（约 130MB）。</li>
+  <li><strong>scratch</strong>：空镜像，没有任何内容。适用于静态编译的二进制文件（如 Go 应用）。</li>
+</ul>
+
+<pre><code><span class="cmt"># 使用 distroless 镜像</span>
+<span class="kw">FROM</span> gcr.io/distroless/nodejs18-debian12 AS base
+<span class="kw">WORKDIR</span> /app
+<span class="kw">COPY</span> package*.json ./
+<span class="kw">RUN</span> npm ci --production
+<span class="kw">COPY</span> . .
+<span class="kw">CMD</span> [<span class="str">"node"</span>, <span class="str">"server.js"</span>]</code></pre>
+
+<h2>四、镜像优化技巧</h2>
+
+<h3>1. 合并 RUN 指令</h3>
+
+<p>每条 RUN 指令创建一个新层，合并相关指令可以减少层数并清理临时文件：</p>
+
+<pre><code><span class="cmt"># 不好的做法：多层且不清理缓存</span>
+<span class="kw">RUN</span> apt-get update
+<span class="kw">RUN</span> apt-get install -y curl vim git
+<span class="kw">RUN</span> rm -rf /var/lib/apt/lists/*
+
+<span class="cmt"># 好的做法：单层并清理缓存</span>
+<span class="kw">RUN</span> apt-get update && apt-get install -y --no-install-recommends \
+    curl \
+    vim \
+    git \
+    && rm -rf /var/lib/apt/lists/*</code></pre>
+
+<div class="callout-tip">
+  <p><strong>提示</strong>：<code>--no-install-recommends</code> 可以跳过推荐的依赖包，进一步减小安装体积。</p>
+</div>
+
+<h3>2. 使用 .dockerignore</h3>
+
+<p>排除不必要的文件，避免它们被复制到镜像中：</p>
+
+<pre><code><span class="cmt"># .dockerignore</span>
+node_modules
+npm-debug.log
+.git
+.gitignore
+.env
+.nyc_output
+coverage
+.DS_Store
+.vscode
+*.md
+README.md
+tests/</code></pre>
+
+<h3>3. 分层缓存优化</h3>
+
+<p>将变化频率低的层放在前面，变化频率高的层放在后面：</p>
+
+<pre><code><span class="kw">FROM</span> node:<span class="num">18</span>-alpine
+
+<span class="kw">WORKDIR</span> /app
+
+<span class="cmt"># 先复制依赖文件（变化频率低）</span>
+<span class="kw">COPY</span> package*.json ./
+
+<span class="cmt"># 安装依赖（如果 package.json 不变，此层可复用缓存）</span>
+<span class="kw">RUN</span> npm install --production
+
+<span class="cmt"># 最后复制源代码（变化频率高）</span>
+<span class="kw">COPY</span> . .
+
+<span class="kw">CMD</span> [<span class="str">"node"</span>, <span class="str">"server.js"</span>]</code></pre>
+
+<div class="mermaid">
+graph TD
+    A[Dockerfile 指令顺序] --> B{文件变化频率}
+    B -->|低| C[COPY package*.json]
+    B -->|中| D[RUN npm install]
+    B -->|高| E[COPY . .]
+    C --> F[缓存命中率高]
+    D --> F
+    E --> G[缓存经常失效]
+    F --> H[构建速度快]
+    G --> H
+</div>
+
+<h3>4. 使用 npm ci 代替 npm install</h3>
+
+<p><code>npm ci</code> 专为 CI/CD 环境设计，比 <code>npm install</code> 更快、更确定：</p>
+<ul>
+  <li>严格遵循 package-lock.json</li>
+  <li>自动删除 node_modules 后重新安装</li>
+  <li>不更新 package-lock.json</li>
+  <li>失败时退出码非零</li>
+</ul>
+
+<pre><code><span class="kw">COPY</span> package*.json ./
+<span class="kw">RUN</span> npm ci --production</code></pre>
+
+<h3>5. 清理不必要的文件</h3>
+
+<p>在构建过程中删除不需要的文件：</p>
+
+<pre><code><span class="kw">RUN</span> npm run build \
+    && rm -rf node_modules/.cache \
+    && find . -name "*.map" -delete</code></pre>
+
+<h2>五、实战：优化前后对比</h2>
+
+<p>让我们通过一个实际的 React 应用来展示优化效果：</p>
+
+<h3>优化前的 Dockerfile</h3>
+
+<pre><code><span class="kw">FROM</span> node:<span class="num">18</span>
+
+<span class="kw">WORKDIR</span> /app
+
+<span class="kw">COPY</span> . .
+
+<span class="kw">RUN</span> npm install
+
+<span class="kw">RUN</span> npm run build
+
+<span class="kw">EXPOSE</span> <span class="num">3000</span>
+
+<span class="kw">CMD</span> [<span class="str">"npm"</span>, <span class="str">"start"</span>]</code></pre>
+
+<p><strong>镜像大小</strong>：约 1.2GB</p>
+
+<h3>优化后的 Dockerfile（多阶段构建）</h3>
+
+<pre><code><span class="cmt"># 第一阶段：构建</span>
+<span class="kw">FROM</span> node:<span class="num">18</span>-alpine AS builder
+<span class="kw">WORKDIR</span> /app
+<span class="kw">COPY</span> package*.json ./
+<span class="kw">RUN</span> npm ci
+<span class="kw">COPY</span> . .
+<span class="kw">RUN</span> npm run build
+
+<span class="cmt"># 第二阶段：运行</span>
+<span class="kw">FROM</span> nginx:alpine
+<span class="kw">COPY</span> --from=builder /app/build /usr/share/nginx/html
+<span class="kw">EXPOSE</span> <span class="num">80</span>
+<span class="kw">CMD</span> [<span class="str">"nginx"</span>, <span class="str">"-g"</span>, <span class="str">"daemon off;"</span>]</code></pre>
+
+<p><strong>镜像大小</strong>：约 25MB</p>
+
+<div class="callout-deep">
+  <p><strong>深入理解</strong>：优化后的镜像之所以这么小，是因为：</p>
+  <ol>
+    <li>使用了 Alpine 基础镜像（~5MB vs ~900MB）</li>
+    <li>多阶段构建只保留了构建产物（静态文件），丢弃了 node_modules 和源代码</li>
+    <li>使用 nginx 直接提供静态文件服务，无需 Node.js 运行时</li>
+  </ol>
+  <p>这就是多阶段构建的威力：构建时需要完整的开发环境，但运行时只需要最少的内容。</p>
+</div>
+
+<h2>六、查看和分析镜像大小</h2>
+
+<p>Docker 提供了多种工具来分析镜像组成：</p>
+
+<pre><code><span class="cmt"># 查看镜像历史和各层大小</span>
+<span class="fn">docker</span> <span class="kw">history</span> --human --no-trunc myapp:latest
+
+<span class="cmt"># 查看镜像详细信息</span>
+<span class="fn">docker</span> <span class="kw">inspect</span> myapp:latest | <span class="fn">grep</span> Size
+
+<span class="cmt"># 使用 dive 工具交互式分析（需先安装）</span>
+<span class="fn">dive</span> myapp:latest</code></pre>
+
+<div class="callout-tip">
+  <p><strong>提示</strong>：<a href="https://github.com/wagoodman/dive">dive</a> 是一个优秀的镜像分析工具，可以逐层浏览镜像内容，识别浪费空间的文件。安装方法：<code>brew install dive</code>（macOS）。</p>
+</div>
+
+<h2>七、互动测验</h2>
+
+<div class="quiz" id="quiz1">
+  <h3>测验：检查你的理解</h3>
+
+  <div class="quiz-question">
+    <p>1. 多阶段构建的主要优势是什么？</p>
+    <ul class="quiz-options" data-correct="1">
+      <li data-index="0" data-explanation="多阶段构建不影响容器的运行速度，只影响镜像大小。">加快容器运行速度</li>
+      <li data-index="1" data-explanation="多阶段构建允许在一个阶段编译/构建，然后只把运行所需的产物复制到最终镜像，构建工具、源码、中间文件都不会出现在最终镜像中，显著减小镜像体积。">减小最终镜像大小，分离构建和运行时依赖</li>
+      <li data-index="2" data-explanation="多阶段构建不影响代码执行性能，它只优化镜像大小。">提高代码执行性能</li>
+      <li data-index="3" data-explanation="多阶段构建不会自动修复安全漏洞，但减小攻击面间接提升了安全性。">自动修复安全漏洞</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question">
+    <p>2. 为什么 Alpine 镜像比标准 Debian 镜像小很多？</p>
+    <ul class="quiz-options" data-correct="2">
+      <li data-index="0" data-explanation="Alpine 小不是因为压缩算法不同，而是因为它本身就很小。">Alpine 使用了不同的压缩算法</li>
+      <li data-index="1" data-explanation="Alpine 包含 musl libc 和 busybox 等基础库，不是完全没有库。">Alpine 镜像不包含任何库文件</li>
+      <li data-index="2" data-explanation="Alpine Linux 是一个极简发行版，只包含运行容器所需的最少组件（musl libc、busybox），没有多余的包和文档，因此基础镜像只有约 5MB。">Alpine 是极简 Linux 发行版，仅包含必要组件</li>
+      <li data-index="3" data-explanation="说反了——Alpine 使用 musl libc（静态链接友好），Debian 使用 glibc（动态链接）。">Alpine 镜像是动态链接的，而 Debian 是静态链接的</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question">
+    <p>3. 以下哪种做法不利于镜像优化？</p>
+    <ul class="quiz-options" data-correct="0">
+      <li data-index="0" data-explanation="每条 RUN 创建一个新的镜像层，单独的 RUN 指令会导致层数过多，且无法合并清理中间文件（如 apt 缓存）。应该用 && 串联命令并在同一层清理缓存。">每条命令使用单独的 RUN 指令</li>
+      <li data-index="1" data-explanation=".dockerignore 排除不必要文件可以减少发送到构建上下文的文件量，是好的实践。">使用 .dockerignore 排除不必要文件</li>
+      <li data-index="2" data-explanation="将不变的层放前面可以更好地利用 Docker 构建缓存。">将不变的层放在 Dockerfile 前面</li>
+      <li data-index="3" data-explanation="npm ci 比 npm install 更快、更确定性，且不会修改 package-lock.json，是推荐的构建方式。">使用 npm ci 代替 npm install</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+</div>
+
+<script>
+document.querySelectorAll('.quiz-options').forEach(options => {
+  const correctIndex = parseInt(options.dataset.correct);
+  const feedbackEl = options.nextElementSibling;
+  const items = options.querySelectorAll('li');
+
+  items.forEach(item => {
+    item.addEventListener('click', () => {
+      if (item.classList.contains('correct') || item.classList.contains('wrong')) return;
+
+      const selectedIndex = parseInt(item.dataset.index);
+      const explanation = item.dataset.explanation || '';
+      items.forEach(li => li.style.pointerEvents = 'none');
+
+      if (selectedIndex === correctIndex) {
+        item.classList.add('correct');
+        feedbackEl.innerHTML = '✅ 正确！' + (explanation ? '<br>' + explanation : '');
+        feedbackEl.className = 'quiz-feedback show correct-fb';
+      } else {
+        item.classList.add('wrong');
+        const correctItem = items[correctIndex];
+        correctItem.classList.add('correct');
+        const correctExplanation = correctItem.dataset.explanation || '';
+        feedbackEl.innerHTML = '❌ 不正确。' + (explanation || correctExplanation || '正确答案已标绿。');
+        feedbackEl.className = 'quiz-feedback show wrong-fb';
+      }
+    });
+  });
+});
+
+// Initialize Mermaid
+mermaid.initialize({ startOnLoad: true, theme: 'default' });
+</script>
+
+<h2>八、本课小结</h2>
+
+<p>这一课我们掌握了镜像优化的核心技巧：</p>
+<ul>
+  <li><strong>多阶段构建</strong>：分离构建环境和运行环境，显著减小镜像大小</li>
+  <li><strong>基础镜像选择</strong>：Alpine、slim、distroless 等不同镜像的取舍</li>
+  <li><strong>合并 RUN 指令</strong>：减少层数并清理临时文件</li>
+  <li><strong>.dockerignore</strong>：排除不必要的文件</li>
+  <li><strong>分层缓存优化</strong>：将变化频率低的层放在前面</li>
+  <li><strong>npm ci</strong>：更快、更确定的依赖安装</li>
+  <li><strong>镜像分析工具</strong>：docker history、dive 等</li>
+</ul>
+
+<p>下一课我们将学习<strong>安全与最佳实践</strong>，掌握如何构建安全的容器镜像。</p>
+
+<div class="lesson-footer">
+  <p>📖 推荐阅读：<a href="https://docs.docker.com/build/building/multi-stage/">多阶段构建官方文档</a></p>
+  <p>📖 推荐阅读：<a href="https://github.com/wagoodman/dive">dive — 镜像分析工具</a></p>
+  <p>💡 有疑问？随时向我提问，我会帮你解答任何不清楚的地方。</p>
+  <p>⬅️ <a href="0004-dockerfile-basics.html">上一课：Dockerfile 基础指令</a> | ➡️ <a href="0006-security-best-practices.html">下一课：安全与最佳实践</a></p>
+</div>
+
+</body>
+</html>

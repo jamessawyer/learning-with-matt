@@ -1,0 +1,723 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Docker Compose 基础</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <script>mermaid.initialize({ startOnLoad: true });</script>
+</head>
+<body>
+
+<h1>Docker Compose 基础</h1>
+
+<div class="lesson-meta">
+  <span>阶段：第四阶段 · 第 10 课</span>
+  <span>预计用时：40 分钟</span>
+  <span><a href="../CURRICULUM.md">返回课程大纲</a></span>
+</div>
+<div class="progress-bar">
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step active"></div>
+  <div class="progress-step"></div>
+  <div class="progress-step"></div>
+</div>
+
+
+<p>在上一课中，我们通过 Shell 脚本自动化了多容器的启动流程。但脚本仍然存在跨平台兼容性差、难以维护等问题。Docker Compose 提供了一种更优雅的方式：通过一个 YAML 文件声明式地描述整个应用栈。这一课将带你掌握 docker-compose.yml 的基础语法，理解其核心配置项，并学会如何编写第一个 Compose 文件。</p>
+
+<h2>一、为什么需要 Docker Compose？</h2>
+
+<p>回顾一下我们在第九课中编写的启动脚本：</p>
+
+<pre><code><span class="cmt"># start.sh（简化版）</span>
+<span class="fn">docker</span> <span class="kw">network</span> <span class="kw">create</span> <span class="val">frontend-net</span>
+<span class="fn">docker</span> <span class="kw">network</span> <span class="kw">create</span> <span class="val">backend-net</span>
+<span class="fn">docker</span> <span class="kw">volume</span> <span class="kw">create</span> <span class="val">pg-data</span>
+<span class="fn">docker</span> <span class="kw">run</span> <span class="flag">-d</span> <span class="flag">--name</span> <span class="val">postgres</span> <span class="flag">--network</span> <span class="val">backend-net</span> <span class="flag">...</span>
+<span class="fn">docker</span> <span class="kw">run</span> <span class="flag">-d</span> <span class="flag">--name</span> <span class="val">redis</span> <span class="flag">--network</span> <span class="val">backend-net</span> <span class="flag">...</span>
+<span class="fn">docker</span> <span class="kw">run</span> <span class="flag">-d</span> <span class="flag">--name</span> <span class="val">api</span> <span class="flag">--network</span> <span class="val">frontend-net</span> <span class="flag">--network</span> <span class="val">backend-net</span> <span class="flag">...</span>
+<span class="fn">docker</span> <span class="kw">run</span> <span class="flag">-d</span> <span class="flag">--name</span> <span class="val">nginx</span> <span class="flag">--network</span> <span class="val">frontend-net</span> <span class="flag">-p</span> <span class="num">80</span>:<span class="num">80</span> <span class="flag">...</span></code></pre>
+
+<p>这段脚本存在以下问题：</p>
+<ul>
+  <li>命令冗长，容易出错</li>
+  <li>不同操作系统（Linux/macOS/Windows）的 shell 语法差异</li>
+  <li>无法直观地看到服务之间的关系</li>
+  <li>修改配置需要编辑脚本并重新运行</li>
+</ul>
+
+<p>Docker Compose 通过一个 YAML 文件解决这些问题：</p>
+
+<pre><code><span class="cmt"># docker-compose.yml</span>
+<span class="key">version</span>: <span class="str">'3.8'</span>
+<span class="key">services</span>:
+  <span class="key">postgres</span>:
+    <span class="key">image</span>: <span class="val">postgres:15-alpine</span>
+    <span class="key">networks</span>:
+      - <span class="val">backend-net</span>
+    <span class="key">volumes</span>:
+      - <span class="val">pg-data:/var/lib/postgresql/data</span>
+    <span class="key">environment</span>:
+      <span class="key">POSTGRES_DB</span>: <span class="val">myapp</span>
+      <span class="key">POSTGRES_USER</span>: <span class="val">appuser</span>
+      <span class="key">POSTGRES_PASSWORD</span>: <span class="val">secret123</span>
+
+  <span class="key">redis</span>:
+    <span class="key">image</span>: <span class="val">redis:7-alpine</span>
+    <span class="key">networks</span>:
+      - <span class="val">backend-net</span>
+
+  <span class="key">api</span>:
+    <span class="key">build</span>: <span class="val">./api</span>
+    <span class="key">networks</span>:
+      - <span class="val">frontend-net</span>
+      - <span class="val">backend-net</span>
+    <span class="key">environment</span>:
+      <span class="key">DATABASE_URL</span>: <span class="val">postgresql://appuser:secret123@postgres:5432/myapp</span>
+
+  <span class="key">nginx</span>:
+    <span class="key">image</span>: <span class="val">nginx:alpine</span>
+    <span class="key">networks</span>:
+      - <span class="val">frontend-net</span>
+    <span class="key">ports</span>:
+      - <span class="str">"80:80"</span>
+
+<span class="key">networks</span>:
+  <span class="key">frontend-net</span>:
+  <span class="key">backend-net</span>:
+
+<span class="key">volumes</span>:
+  <span class="key">pg-data</span>:</code></pre>
+
+<p>只需一条命令即可启动所有服务：</p>
+
+<pre><code><span class="fn">docker</span> compose up <span class="flag">-d</span></code></pre>
+
+<div class="callout-analogy">
+  <p><strong>前端类比</strong>：docker-compose.yml 就像前端项目中的 <code>package.json</code>。在 <code>package.json</code> 中，你声明项目的依赖（dependencies）和脚本（scripts），然后运行 <code>npm install</code> 和 <code>npm run dev</code>。同样，在 docker-compose.yml 中，你声明应用的"依赖"（各个服务）和它们的配置，然后运行 <code>docker compose up</code>。两者都是声明式配置：你描述"想要什么"，工具负责"如何做到"。</p>
+</div>
+
+<h2>二、安装 Docker Compose</h2>
+
+<h3>2.1 检查是否已安装</h3>
+
+<p>Docker Desktop（macOS/Windows）已经内置了 Docker Compose。在 Linux 上可能需要单独安装。</p>
+
+<pre><code><span class="cmt"># 检查版本（注意：是 docker compose，不是 docker-compose）</span>
+<span class="fn">docker</span> compose version
+
+<span class="cmt"># 输出示例：</span>
+<span class="val">Docker Compose version v2.20.0</span></code></pre>
+
+<div class="callout-pitfall">
+  <p><strong>避坑指南</strong>：Docker Compose 有两个版本：</p>
+  <ul>
+    <li><strong>v1</strong>：独立的 Python 工具，命令是 <code>docker-compose</code>（带连字符）</li>
+    <li><strong>v2</strong>：集成到 Docker CLI 中，命令是 <code>docker compose</code>（空格分隔）</li>
+  </ul>
+  <p>从 Docker Compose v2.20 开始，官方推荐使用 <code>docker compose</code>（无连字符）。如果你的系统仍使用旧版本，可以将本文中的所有 <code>docker compose</code> 替换为 <code>docker-compose</code>。</p>
+</div>
+
+<h3>2.2 在 Linux 上安装</h3>
+
+<pre><code><span class="cmt"># Ubuntu/Debian</span>
+<span class="fn">sudo</span> apt-get update
+<span class="fn">sudo</span> apt-get install docker-compose-plugin
+
+<span class="cmt"># CentOS/RHEL</span>
+<span class="fn">sudo</span> yum install docker-compose-plugin
+
+<span class="cmt"># 验证安装</span>
+<span class="fn">docker</span> compose version</code></pre>
+
+<h2>三、docker-compose.yml 文件结构</h2>
+
+<p>一个标准的 docker-compose.yml 文件包含以下顶级键：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>键</th>
+      <th>说明</th>
+      <th>必需</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>version</code></td>
+      <td>Compose 文件格式版本（v2.20+ 可选）</td>
+      <td>否</td>
+    </tr>
+    <tr>
+      <td><code>services</code></td>
+      <td>定义应用中的各个服务（容器）</td>
+      <td><strong>是</strong></td>
+    </tr>
+    <tr>
+      <td><code>networks</code></td>
+      <td>定义自定义网络</td>
+      <td>否</td>
+    </tr>
+    <tr>
+      <td><code>volumes</code></td>
+      <td>定义命名卷</td>
+      <td>否</td>
+    </tr>
+    <tr>
+      <td><code>configs</code></td>
+      <td>定义配置文件（Swarm 模式）</td>
+      <td>否</td>
+    </tr>
+    <tr>
+      <td><code>secrets</code></td>
+      <td>定义敏感信息（Swarm 模式）</td>
+      <td>否</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="mermaid">
+flowchart TD
+    A[docker-compose.yml] --> B[services
+服务定义]
+    A --> C[networks
+网络定义]
+    A --> D[volumes
+卷定义]
+    
+    B --> B1[postgres
+数据库服务]
+    B --> B2[redis
+缓存服务]
+    B --> B3[api
+后端服务]
+    B --> B4[nginx
+前端服务]
+    
+    C --> C1[frontend-net]
+    C --> C2[backend-net]
+    
+    D --> D1[pg-data]
+    D --> D2[redis-data]
+    
+    style A fill:#dbeafe,stroke:#2563eb
+    style B fill:#dcfce7,stroke:#16a34a
+    style C fill:#fef3c7,stroke:#d97706
+    style D fill:#fee2e2,stroke:#dc2626
+</div>
+
+<h2>四、核心配置详解</h2>
+
+<h3>4.1 services（服务定义）</h3>
+
+<p><code>services</code> 是 Compose 文件的核心，每个服务对应一个容器。以下是常用的服务配置项：</p>
+
+<h4>image vs build</h4>
+
+<pre><code><span class="key">services</span>:
+  <span class="cmt"># 方式一：使用现有镜像</span>
+  <span class="key">nginx</span>:
+    <span class="key">image</span>: <span class="val">nginx:alpine</span>
+
+  <span class="cmt"># 方式二：从 Dockerfile 构建</span>
+  <span class="key">api</span>:
+    <span class="key">build</span>: <span class="val">./api</span>  <span class="cmt"># Dockerfile 所在目录</span>
+
+  <span class="cmt"># 方式三：构建时传递参数</span>
+  <span class="key">api</span>:
+    <span class="key">build</span>:
+      <span class="key">context</span>: <span class="val">./api</span>
+      <span class="key">dockerfile</span>: <span class="val">Dockerfile.prod</span>
+      <span class="key">args</span>:
+        <span class="key">NODE_ENV</span>: <span class="val">production</span></code></pre>
+
+<ul>
+  <li><code>image</code>：指定要使用的镜像名称（可以从 Docker Hub 或私有仓库拉取）</li>
+  <li><code>build</code>：指定构建上下文，Compose 会自动执行 <code>docker build</code></li>
+  <li>如果同时指定 <code>image</code> 和 <code>build</code>，Compose 会先构建镜像，然后用指定的名称标记</li>
+</ul>
+
+<h4>ports（端口映射）</h4>
+
+<pre><code><span class="key">services</span>:
+  <span class="key">nginx</span>:
+    <span class="key">image</span>: <span class="val">nginx:alpine</span>
+    <span class="key">ports</span>:
+      - <span class="str">"80:80"</span>       <span class="cmt"># host_port:container_port</span>
+      - <span class="str">"443:443"</span>
+      - <span class="str">"8080:80"</span>     <span class="cmt"># 多个端口映射</span>
+      - <span class="str">"127.0.0.1:8080:80"</span>  <span class="cmt"># 只绑定到 localhost</span></code></pre>
+
+<h4>environment（环境变量）</h4>
+
+<pre><code><span class="key">services</span>:
+  <span class="key">api</span>:
+    <span class="key">image</span>: <span class="val">myapp:latest</span>
+    <span class="key">environment</span>:
+      <span class="key">NODE_ENV</span>: <span class="val">production</span>
+      <span class="key">DATABASE_URL</span>: <span class="val">postgresql://user:pass@db:5432/myapp</span>
+      <span class="key">REDIS_URL</span>: <span class="val">redis://redis:6379</span>
+
+  <span class="cmt"># 或者使用数组格式</span>
+  <span class="key">api</span>:
+    <span class="key">image</span>: <span class="val">myapp:latest</span>
+    <span class="key">environment</span>:
+      - <span class="val">NODE_ENV=production</span>
+      - <span class="val">DATABASE_URL=postgresql://user:pass@db:5432/myapp</span></code></pre>
+
+<h4>volumes（数据卷）</h4>
+
+<pre><code><span class="key">services</span>:
+  <span class="key">postgres</span>:
+    <span class="key">image</span>: <span class="val">postgres:15-alpine</span>
+    <span class="key">volumes</span>:
+      - <span class="val">pg-data:/var/lib/postgresql/data</span>  <span class="cmt"># named volume</span>
+      - <span class="val">./init.sql:/docker-entrypoint-initdb.d/init.sql</span>  <span class="cmt"># bind mount</span>
+      - <span class="val">/app/config:/app/config:ro</span>  <span class="cmt"># 只读挂载</span>
+
+<span class="key">volumes</span>:
+  <span class="key">pg-data</span>:</code></pre>
+
+<h4>networks（网络）</h4>
+
+<pre><code><span class="key">services</span>:
+  <span class="key">api</span>:
+    <span class="key">image</span>: <span class="val">myapp:latest</span>
+    <span class="key">networks</span>:
+      - <span class="val">frontend-net</span>
+      - <span class="val">backend-net</span>
+
+<span class="key">networks</span>:
+  <span class="key">frontend-net</span>:
+    <span class="key">driver</span>: <span class="val">bridge</span>
+  <span class="key">backend-net</span>:</code></pre>
+
+<h4>其他常用配置</h4>
+
+<pre><code><span class="key">services</span>:
+  <span class="key">api</span>:
+    <span class="key">image</span>: <span class="val">myapp:latest</span>
+    <span class="key">container_name</span>: <span class="val">my-api</span>  <span class="cmt"># 自定义容器名（默认是 project_service_1）</span>
+    <span class="key">restart</span>: <span class="val">unless-stopped</span>  <span class="cmt"># 重启策略</span>
+    <span class="key">working_dir</span>: <span class="val">/app</span>  <span class="cmt"># 工作目录</span>
+    <span class="key">command</span>: [<span class="str">"npm"</span>, <span class="str">"start"</span>]  <span class="cmt"># 覆盖默认命令</span>
+    <span class="key">env_file</span>:  <span class="cmt"># 从文件加载环境变量</span>
+      - <span class="val">.env</span>
+      - <span class="val">.env.local</span>
+    <span class="key">depends_on</span>:  <span class="cmt"># 依赖关系</span>
+      - <span class="val">postgres</span>
+      - <span class="val">redis</span>
+    <span class="key">deploy</span>:  <span class="cmt"># 资源限制（Swarm 模式）</span>
+      <span class="key">resources</span>:
+        <span class="key">limits</span>:
+          <span class="key">cpus</span>: <span class="str">'0.5'</span>
+          <span class="key">memory</span>: <span class="val">512M</span></code></pre>
+
+<h2>五、完整示例：WordPress + MySQL</h2>
+
+<p>让我们通过一个实际的例子来巩固所学知识。这是一个经典的 WordPress + MySQL 组合：</p>
+
+<pre><code><span class="cmt"># docker-compose.yml</span>
+<span class="key">version</span>: <span class="str">'3.8'</span>
+
+<span class="key">services</span>:
+  <span class="cmt"># MySQL 数据库</span>
+  <span class="key">db</span>:
+    <span class="key">image</span>: <span class="val">mysql:8</span>
+    <span class="key">container_name</span>: <span class="val">wordpress-db</span>
+    <span class="key">volumes</span>:
+      - <span class="val">db-data:/var/lib/mysql</span>
+    <span class="key">environment</span>:
+      <span class="key">MYSQL_ROOT_PASSWORD</span>: <span class="val">${DB_ROOT_PASSWORD:-secret}</span>
+      <span class="key">MYSQL_DATABASE</span>: <span class="val">${DB_NAME:-wordpress}</span>
+      <span class="key">MYSQL_USER</span>: <span class="val">${DB_USER:-wpuser}</span>
+      <span class="key">MYSQL_PASSWORD</span>: <span class="val">${DB_PASSWORD:-wppass}</span>
+    <span class="key">healthcheck</span>:
+      <span class="key">test</span>: [<span class="str">"CMD"</span>, <span class="str">"mysqladmin"</span>, <span class="str">"ping"</span>, <span class="str">"-h"</span>, <span class="str">"localhost"</span>]
+      <span class="key">interval</span>: <span class="val">10s</span>
+      <span class="key">timeout</span>: <span class="val">5s</span>
+      <span class="key">retries</span>: <span class="val">5</span>
+    <span class="key">networks</span>:
+      - <span class="val">wp-network</span>
+
+  <span class="cmt"># WordPress 应用</span>
+  <span class="key">wordpress</span>:
+    <span class="key">image</span>: <span class="val">wordpress:latest</span>
+    <span class="key">container_name</span>: <span class="val">wordpress-app</span>
+    <span class="key">ports</span>:
+      - <span class="str">"8080:80"</span>
+    <span class="key">environment</span>:
+      <span class="key">WORDPRESS_DB_HOST</span>: <span class="val">db:3306</span>
+      <span class="key">WORDPRESS_DB_USER</span>: <span class="val">${DB_USER:-wpuser}</span>
+      <span class="key">WORDPRESS_DB_PASSWORD</span>: <span class="val">${DB_PASSWORD:-wppass}</span>
+      <span class="key">WORDPRESS_DB_NAME</span>: <span class="val">${DB_NAME:-wordpress}</span>
+    <span class="key">volumes</span>:
+      - <span class="val">wp-content:/var/www/html/wp-content</span>
+    <span class="key">depends_on</span>:
+      <span class="key">db</span>:
+        <span class="key">condition</span>: <span class="val">service_healthy</span>
+    <span class="key">networks</span>:
+      - <span class="val">wp-network</span>
+    <span class="key">restart</span>: <span class="val">unless-stopped</span>
+
+<span class="key">volumes</span>:
+  <span class="key">db-data</span>:
+  <span class="key">wp-content</span>:
+
+<span class="key">networks</span>:
+  <span class="key">wp-network</span>:
+    <span class="key">driver</span>: <span class="val">bridge</span></code></pre>
+
+<p>配套的 <code>.env</code> 文件：</p>
+
+<pre><code><span class="cmt"># .env（不要提交到 Git）</span>
+<span class="key">DB_ROOT_PASSWORD</span>=<span class="val">my_secret_root_pass</span>
+<span class="key">DB_NAME</span>=<span class="val">wordpress</span>
+<span class="key">DB_USER</span>=<span class="val">wpuser</span>
+<span class="key">DB_PASSWORD</span>=<span class="val">my_wp_password</span></code></pre>
+
+<h3>5.1 启动应用</h3>
+
+<pre><code><span class="cmt"># 启动所有服务（后台运行）</span>
+<span class="fn">docker</span> compose up <span class="flag">-d</span>
+
+<span class="cmt"># 查看运行状态</span>
+<span class="fn">docker</span> compose ps
+
+<span class="cmt"># 输出示例：</span>
+<span class="val">NAME                IMAGE               STATUS</span>
+<span class="val">wordpress-db        mysql:8             Up 2 minutes (healthy)</span>
+<span class="val">wordpress-app       wordpress:latest    Up 2 minutes</span>
+
+<span class="cmt"># 查看日志</span>
+<span class="fn">docker</span> compose logs <span class="flag">-f</span>
+
+<span class="cmt"># 访问应用</span>
+<span class="cmt"># 打开浏览器访问 http://localhost:8080</span></code></pre>
+
+<h3>5.2 停止和清理</h3>
+
+<pre><code><span class="cmt"># 停止所有服务</span>
+<span class="fn">docker</span> compose stop
+
+<span class="cmt"># 停止并删除容器（保留 volumes）</span>
+<span class="fn">docker</span> compose down
+
+<span class="cmt"># 停止、删除容器和 volumes（⚠️ 数据会丢失）</span>
+<span class="fn">docker</span> compose down <span class="flag">-v</span>
+
+<span class="cmt"># 停止、删除容器、volumes 和网络</span>
+<span class="fn">docker</span> compose down <span class="flag">-v</span> <span class="flag">--remove-orphans</span></code></pre>
+
+<div class="callout-tip">
+  <p><strong>提示</strong>：<code>docker compose down</code> 不会删除 named volumes，这是为了保护你的数据。如果你确定要删除所有数据（例如重置开发环境），可以使用 <code>-v</code> 标志。</p>
+</div>
+
+<h2>六、常用命令速查</h2>
+
+<table>
+  <thead>
+    <tr>
+      <th>命令</th>
+      <th>说明</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>docker compose up</code></td>
+      <td>启动所有服务（前台运行，显示日志）</td>
+    </tr>
+    <tr>
+      <td><code>docker compose up -d</code></td>
+      <td>启动所有服务（后台运行）</td>
+    </tr>
+    <tr>
+      <td><code>docker compose up &lt;service&gt;</code></td>
+      <td>只启动指定服务及其依赖</td>
+    </tr>
+    <tr>
+      <td><code>docker compose down</code></td>
+      <td>停止并删除容器、网络</td>
+    </tr>
+    <tr>
+      <td><code>docker compose ps</code></td>
+      <td>查看运行中的服务</td>
+    </tr>
+    <tr>
+      <td><code>docker compose logs</code></td>
+      <td>查看所有服务的日志</td>
+    </tr>
+    <tr>
+      <td><code>docker compose logs -f &lt;service&gt;</code></td>
+      <td>实时跟踪指定服务的日志</td>
+    </tr>
+    <tr>
+      <td><code>docker compose exec &lt;service&gt; &lt;cmd&gt;</code></td>
+      <td>在运行中的容器内执行命令</td>
+    </tr>
+    <tr>
+      <td><code>docker compose restart</code></td>
+      <td>重启所有服务</td>
+    </tr>
+    <tr>
+      <td><code>docker compose build</code></td>
+      <td>重新构建镜像</td>
+    </tr>
+    <tr>
+      <td><code>docker compose pull</code></td>
+      <td>拉取最新镜像</td>
+    </tr>
+    <tr>
+      <td><code>docker compose config</code></td>
+      <td>验证并显示解析后的配置</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3>6.1 实用示例</h3>
+
+<pre><code><span class="cmt"># 进入运行中的容器</span>
+<span class="fn">docker</span> compose <span class="kw">exec</span> <span class="val">db</span> <span class="fn">bash</span>
+
+<span class="cmt"># 在数据库中执行 SQL</span>
+<span class="fn">docker</span> compose <span class="kw">exec</span> <span class="val">db</span> <span class="fn">mysql</span> <span class="flag">-u</span> <span class="val">root</span> <span class="flag">-p</span> <span class="flag">-e</span> <span class="str">"SHOW DATABASES;"</span>
+
+<span class="cmt"># 只重建 api 服务</span>
+<span class="fn">docker</span> compose up <span class="flag">-d</span> <span class="flag">--build</span> <span class="val">api</span>
+
+<span class="cmt"># 查看资源配置</span>
+<span class="fn">docker</span> compose config</code></pre>
+
+<h2>七、Compose 的版本演进</h2>
+
+<div class="mermaid">
+timeline
+    title Docker Compose 版本演进
+    section v1 (2014-2016)
+        独立 Python 工具 : docker-compose 命令
+        : 格式版本 1（无 version 字段）
+    section v2 (2016-2020)
+        引入 version: '2' : 支持 networks/volumes
+        : 更好的网络隔离
+    section v3 (2017-2023)
+        version: '3' : 面向 Swarm 模式
+        : deploy 资源配置
+        : 与 v2 功能分化
+    section Specification (2020+)
+        统一标准 : 无需 version 字段
+        : v2.20+ 推荐
+        : 兼容 v2 和 v3 特性
+</div>
+
+<h3>7.1 v1 → v2 的变化</h3>
+
+<p>Compose v2 引入了两个重要概念：</p>
+<ul>
+  <li><strong>networks</strong>：可以定义自定义网络，实现更精细的网络隔离</li>
+  <li><strong>volumes</strong>：可以在顶层定义命名卷，便于管理和复用</li>
+</ul>
+
+<pre><code><span class="cmt"># v1 格式（已过时）</span>
+<span class="key">web</span>:
+  <span class="key">image</span>: <span class="val">nginx</span>
+  <span class="key">links</span>:
+    - <span class="val">db</span>  <span class="cmt"># links 已被弃用</span>
+
+<span class="key">db</span>:
+  <span class="key">image</span>: <span class="val">postgres</span></code></pre>
+
+<pre><code><span class="cmt"># v2 格式</span>
+<span class="key">version</span>: <span class="str">'2'</span>
+<span class="key">services</span>:
+  <span class="key">web</span>:
+    <span class="key">image</span>: <span class="val">nginx</span>
+    <span class="key">networks</span>:
+      - <span class="val">app-network</span>
+
+  <span class="key">db</span>:
+    <span class="key">image</span>: <span class="val">postgres</span>
+    <span class="key">networks</span>:
+      - <span class="val">app-network</span>
+
+<span class="key">networks</span>:
+  <span class="key">app-network</span>:</code></pre>
+
+<h3>7.2 v2 → v3 的变化</h3>
+
+<p>Compose v3 主要是为了支持 Docker Swarm 模式，引入了 <code>deploy</code> 键用于配置副本数、资源限制等。但对于单机使用，v2 和 v3 的差异不大。</p>
+
+<h3>7.3 Compose Specification（当前推荐）</h3>
+
+<p>从 2020 年开始，Docker 推出了 <strong>Compose Specification</strong>，旨在统一 v2 和 v3 的分化。主要变化：</p>
+<ul>
+  <li><strong>不再需要 <code>version</code> 字段</strong>：Compose 会自动检测格式</li>
+  <li>合并了 v2 和 v3 的最佳特性</li>
+  <li>更好的向后兼容性</li>
+</ul>
+
+<pre><code><span class="cmt"># 现代 Compose 文件（无需 version 字段）</span>
+<span class="key">services</span>:
+  <span class="key">web</span>:
+    <span class="key">image</span>: <span class="val">nginx</span>
+
+  <span class="key">db</span>:
+    <span class="key">image</span>: <span class="val">postgres</span>
+
+<span class="key">networks</span>:
+  <span class="key">default</span>:
+    <span class="key">driver</span>: <span class="val">bridge</span></code></pre>
+
+<div class="callout-tip">
+  <p><strong>最佳实践</strong>：如果你使用的是 Docker Compose v2.20+，可以省略 <code>version</code> 字段。如果需要兼容旧版本，建议使用 <code>version: '3.8'</code>，它是 v3 系列的最后一个版本，功能最完善。</p>
+</div>
+
+<h2>八、动手实践</h2>
+
+<h3>练习：编写一个 Node.js + Redis 应用的 Compose 文件</h3>
+
+<p>假设你有一个简单的 Node.js API，它使用 Redis 作为缓存。请编写一个 docker-compose.yml 文件，包含以下要求：</p>
+<ol>
+  <li>API 服务从 <code>./api</code> 目录构建</li>
+  <li>Redis 使用官方镜像 <code>redis:7-alpine</code></li>
+  <li>API 暴露 3000 端口</li>
+  <li>两个服务在同一网络中</li>
+  <li>Redis 数据持久化到 named volume</li>
+  <li>API 依赖于 Redis 就绪</li>
+</ol>
+
+<p>参考答案：</p>
+
+<pre><code><span class="cmt"># docker-compose.yml</span>
+<span class="key">services</span>:
+  <span class="key">api</span>:
+    <span class="key">build</span>: <span class="val">./api</span>
+    <span class="key">ports</span>:
+      - <span class="str">"3000:3000"</span>
+    <span class="key">environment</span>:
+      <span class="key">REDIS_URL</span>: <span class="val">redis://redis:6379</span>
+    <span class="key">depends_on</span>:
+      <span class="key">redis</span>:
+        <span class="key">condition</span>: <span class="val">service_started</span>
+    <span class="key">networks</span>:
+      - <span class="val">app-network</span>
+
+  <span class="key">redis</span>:
+    <span class="key">image</span>: <span class="val">redis:7-alpine</span>
+    <span class="key">volumes</span>:
+      - <span class="val">redis-data:/data</span>
+    <span class="key">networks</span>:
+      - <span class="val">app-network</span>
+
+<span class="key">volumes</span>:
+  <span class="key">redis-data</span>:
+
+<span class="key">networks</span>:
+  <span class="key">app-network</span>:</code></pre>
+
+<h2>九、互动测验</h2>
+
+<div class="quiz" id="quiz1">
+  <h3>测验：检查你的理解</h3>
+
+  <div class="quiz-question">
+    <p>1. 在 docker-compose.yml 中，哪个键是必需的？</p>
+    <ul class="quiz-options" data-correct="1">
+      <li data-index="0" data-explanation="version 在 Compose v2.20+ 中已可以省略，不是必需的。"><code>version</code></li>
+      <li data-index="1" data-explanation="services 是 compose 文件中唯一必需的顶层键，定义了要运行的服务。没有 services，Compose 无事可做。"><code>services</code></li>
+      <li data-index="2" data-explanation="networks 是可选的，不定义时使用默认网络。"><code>networks</code></li>
+      <li data-index="3" data-explanation="volumes 是可选的，不定义时不使用命名卷。"><code>volumes</code></li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question">
+    <p>2. 如何指定服务从 Dockerfile 构建而不是使用现有镜像？</p>
+    <ul class="quiz-options" data-correct="2">
+      <li data-index="0" data-explanation="image 键指定已有的镜像名称，不会触发构建。">使用 <code>image</code> 键</li>
+      <li data-index="1" data-explanation="dockerfile 不是顶层键，它是 build 上下文中的子选项，用于指定非默认名称的 Dockerfile。">使用 <code>dockerfile</code> 键</li>
+      <li data-index="2" data-explanation="build 键告诉 Compose 从指定的 Dockerfile 构建镜像，可以是一个路径或包含 context、dockerfile 等子选项的对象。">使用 <code>build</code> 键</li>
+      <li data-index="3" data-explanation="context 是 build 的子选项，指定构建上下文路径，不能单独使用。">使用 <code>context</code> 键</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question">
+    <p>3. 关于 Compose 文件的 <code>version</code> 字段，以下说法正确的是？</p>
+    <ul class="quiz-options" data-correct="3">
+      <li data-index="0" data-explanation="在 Compose v2.20+ 中可以省略 version 字段。">必须指定，否则 Compose 无法工作</li>
+      <li data-index="1" data-explanation="version 可以使用多种值（&quot;2&quot;、&quot;2.1&quot;、&quot;3&quot;、&quot;3.8&quot; 等），不限于 &quot;3&quot;。">只能使用 <code>version: '3'</code></li>
+      <li data-index="2" data-explanation="v1 格式已被弃用，不推荐使用。">v1 格式仍然推荐使用</li>
+      <li data-index="3" data-explanation="Compose v2.20+（2023 年发布）可以自动识别文件格式，version 字段不再必需。这是官方推荐的最新做法。">在 Compose v2.20+ 中可以省略</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question">
+    <p>4. <code>docker compose down -v</code> 命令会做什么？</p>
+    <ul class="quiz-options" data-correct="2">
+      <li data-index="0" data-explanation="down 会删除容器，不只是停止。">只停止容器</li>
+      <li data-index="1" data-explanation="down 默认会删除 Volume，不需要额外参数。">停止并删除容器，保留 volumes</li>
+      <li data-index="2" data-explanation="docker compose down -v 会停止并删除容器、网络以及所有命名卷（named volumes）。注意：-v 标志会删除数据！">停止并删除容器、volumes 和网络</li>
+      <li data-index="3" data-explanation="down 不只删除 volumes，还会删除容器和网络。">只删除 volumes</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+</div>
+
+<script>
+document.querySelectorAll('.quiz-options').forEach(options => {
+  const correctIndex = parseInt(options.dataset.correct);
+  const feedbackEl = options.nextElementSibling;
+  const items = options.querySelectorAll('li');
+
+  items.forEach(item => {
+    item.addEventListener('click', () => {
+      if (item.classList.contains('correct') || item.classList.contains('wrong')) return;
+
+      const selectedIndex = parseInt(item.dataset.index);
+      const explanation = item.dataset.explanation || '';
+      items.forEach(li => li.style.pointerEvents = 'none');
+
+      if (selectedIndex === correctIndex) {
+        item.classList.add('correct');
+        feedbackEl.innerHTML = '✅ 正确！' + (explanation ? '<br>' + explanation : '');
+        feedbackEl.className = 'quiz-feedback show correct-fb';
+      } else {
+        item.classList.add('wrong');
+        const correctItem = items[correctIndex];
+        correctItem.classList.add('correct');
+        const correctExplanation = correctItem.dataset.explanation || '';
+        feedbackEl.innerHTML = '❌ 不正确。' + (explanation || correctExplanation || '正确答案已标绿。');
+        feedbackEl.className = 'quiz-feedback show wrong-fb';
+      }
+    });
+  });
+});
+</script>
+
+<h2>十、本课小结</h2>
+
+<p>这一课我们学习了 Docker Compose 的基础知识：</p>
+<ul>
+  <li><strong>为什么需要 Compose</strong>：简化多容器应用的管理，替代繁琐的 Shell 脚本</li>
+  <li><strong>文件结构</strong>：services（必需）、networks、volumes 等顶级键</li>
+  <li><strong>核心配置</strong>：image/build、ports、environment、volumes、networks、depends_on 等</li>
+  <li><strong>完整示例</strong>：WordPress + MySQL 的 Compose 文件编写</li>
+  <li><strong>常用命令</strong>：up、down、ps、logs、exec 等</li>
+  <li><strong>版本演进</strong>：v1 → v2 → v3 → Compose Specification 的发展历程</li>
+</ul>
+
+<p>下一课我们将深入学习<strong>服务依赖与健康检查</strong>，掌握如何让 Compose 智能地管理服务启动顺序和就绪状态。</p>
+
+<div class="lesson-footer">
+  <p>📖 推荐阅读：<a href="https://docs.docker.com/compose/">Docker Compose 官方文档</a> | <a href="https://docs.docker.com/compose/compose-file/">Compose 文件参考</a></p>
+  <p>💡 有疑问？随时向我提问，我会帮你解答任何不清楚的地方。</p>
+  <p>➡️ <a href="0011-service-dependencies.html">下一课：服务依赖与健康检查</a></p>
+</div>
+
+</body>
+</html>

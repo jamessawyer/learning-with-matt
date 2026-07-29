@@ -1,0 +1,629 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>网络实战与容器编排基础</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <script>mermaid.initialize({ startOnLoad: true });</script>
+</head>
+<body>
+
+<h1>网络实战与容器编排基础</h1>
+
+<div class="lesson-meta">
+  <span>阶段：第三阶段 · 第 9 课</span>
+  <span>预计用时：40 分钟</span>
+  <span><a href="../CURRICULUM.md">返回课程大纲</a></span>
+</div>
+<div class="progress-bar">
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step active"></div>
+  <div class="progress-step"></div>
+  <div class="progress-step"></div>
+  <div class="progress-step"></div>
+</div>
+
+
+<p>在前两课中，我们学习了 Docker 的网络模型和数据持久化。但理论知识需要结合实际应用才能真正掌握。这一课将通过一个完整的多容器应用案例，带你实践自定义网络的创建、容器间的依赖管理、环境变量传递，以及启动顺序的控制。最后，我们将探讨容器编排的演进历程，为下一阶段的 Docker Compose 学习打下基础。</p>
+
+<h2>一、实战项目：搭建一个完整的 Web 应用栈</h2>
+
+<p>我们将搭建一个典型的多层 Web 应用：</p>
+<ul>
+  <li><strong>前端</strong>：Nginx 静态服务器，提供 React 应用</li>
+  <li><strong>后端</strong>：Node.js API 服务</li>
+  <li><strong>数据库</strong>：PostgreSQL</li>
+  <li><strong>缓存</strong>：Redis</li>
+</ul>
+
+<div class="mermaid">
+flowchart TB
+    User[用户浏览器] -->|http://localhost:80| Nginx[Nginx 前端
+端口 80]
+    Nginx -->|API 请求| NodeJS[Node.js API
+端口 3000]
+    NodeJS -->|查询数据| Postgres[(PostgreSQL
+端口 5432)]
+    NodeJS -->|缓存会话| Redis[(Redis
+端口 6379)]
+    
+    style Nginx fill:#dbeafe,stroke:#2563eb
+    style NodeJS fill:#dcfce7,stroke:#16a34a
+    style Postgres fill:#fef3c7,stroke:#d97706
+    style Redis fill:#fee2e2,stroke:#dc2626
+</div>
+
+<h2>二、自定义网络创建与容器连接</h2>
+
+<h3>2.1 创建隔离的网络拓扑</h3>
+
+<p>为了模拟生产环境的网络隔离，我们将创建两个网络：</p>
+<ul>
+  <li><code>frontend-net</code>：前端和后端通信</li>
+  <li><code>backend-net</code>：后端、数据库和缓存通信</li>
+</ul>
+
+<pre><code><span class="cmt"># 创建两个网络</span>
+<span class="fn">docker</span> <span class="kw">network</span> <span class="kw">create</span> <span class="val">frontend-net</span>
+<span class="fn">docker</span> <span class="kw">network</span> <span class="kw">create</span> <span class="val">backend-net</span>
+
+<span class="cmt"># 验证网络已创建</span>
+<span class="fn">docker</span> <span class="kw">network</span> <span class="kw">ls</span>
+<span class="cmt"># 输出应包含 frontend-net 和 backend-net</span></code></pre>
+
+<h3>2.2 启动数据库和缓存（只在 backend-net）</h3>
+
+<pre><code><span class="cmt"># 启动 PostgreSQL</span>
+<span class="fn">docker</span> <span class="kw">run</span> <span class="flag">-d</span> \
+  <span class="flag">--name</span> <span class="val">postgres</span> \
+  <span class="flag">--network</span> <span class="val">backend-net</span> \
+  <span class="flag">-v</span> <span class="val">pg-data:/var/lib/postgresql/data</span> \
+  <span class="flag">-e</span> <span class="val">POSTGRES_DB</span>=<span class="str">myapp</span> \
+  <span class="flag">-e</span> <span class="val">POSTGRES_USER</span>=<span class="str">appuser</span> \
+  <span class="flag">-e</span> <span class="val">POSTGRES_PASSWORD</span>=<span class="str">secret123</span> \
+  <span class="val">postgres:15-alpine</span>
+
+<span class="cmt"># 启动 Redis</span>
+<span class="fn">docker</span> <span class="kw">run</span> <span class="flag">-d</span> \
+  <span class="flag">--name</span> <span class="val">redis</span> \
+  <span class="flag">--network</span> <span class="val">backend-net</span> \
+  <span class="flag">-v</span> <span class="val">redis-data:/data</span> \
+  <span class="val">redis:7-alpine</span> \
+  <span class="fn">redis-server</span> <span class="flag">--appendonly</span> <span class="val">yes</span></code></pre>
+
+<p>注意：这两个容器只连接到 <code>backend-net</code>，前端无法直接访问它们，实现了网络隔离。</p>
+
+<h3>2.3 启动后端 API（同时连接两个网络）</h3>
+
+<pre><code><span class="cmt"># 启动 Node.js API</span>
+<span class="fn">docker</span> <span class="kw">run</span> <span class="flag">-d</span> \
+  <span class="flag">--name</span> <span class="val">api</span> \
+  <span class="flag">--network</span> <span class="val">frontend-net</span> \
+  <span class="flag">--network-alias</span> <span class="val">api</span> \
+  <span class="flag">--network</span> <span class="val">backend-net</span> \
+  <span class="flag">--network-alias</span> <span class="val">api</span> \
+  <span class="flag">-e</span> <span class="val">DATABASE_URL</span>=<span class="str">postgresql://appuser:secret123@postgres:5432/myapp</span> \
+  <span class="flag">-e</span> <span class="val">REDIS_URL</span>=<span class="str">redis://redis:6379</span> \
+  <span class="flag">-e</span> <span class="val">PORT</span>=<span class="num">3000</span> \
+  <span class="val">node:18-alpine</span> \
+  <span class="fn">sh</span> <span class="flag">-c</span> <span class="str">"npm install && npm start"</span></code></pre>
+
+<p>关键点：</p>
+<ul>
+  <li><code>--network frontend-net --network backend-net</code>：容器可以同时属于多个网络</li>
+  <li><code>--network-alias api</code>：为每个网络显式注册 DNS 别名。连接多个网络时，Docker 不会自动在所有网络上注册容器名，需要手动添加别名才能被其他网络中的容器通过名称解析</li>
+  <li>环境变量中使用<strong>容器名</strong>作为主机名（<code>postgres</code>、<code>redis</code>），Docker DNS 会自动解析</li>
+</ul>
+
+<h3>2.4 启动前端 Nginx（只在 frontend-net，暴露给外部）</h3>
+
+<pre><code><span class="cmt"># 启动 Nginx</span>
+<span class="fn">docker</span> <span class="kw">run</span> <span class="flag">-d</span> \
+  <span class="flag">--name</span> <span class="val">nginx</span> \
+  <span class="flag">--network</span> <span class="val">frontend-net</span> \
+  <span class="flag">-p</span> <span class="num">80</span>:<span class="num">80</span> \
+  <span class="val">nginx:alpine</span></code></pre>
+
+<p>现在，外部用户可以通过 <code>http://localhost</code> 访问 Nginx，Nginx 可以访问 API，API 可以访问数据库和缓存，但前端无法直接访问数据库。</p>
+
+<h3>2.5 验证网络连通性</h3>
+
+<pre><code><span class="cmt"># 从前端 ping 后端（应该成功）</span>
+<span class="fn">docker</span> <span class="kw">exec</span> <span class="flag">-it</span> <span class="val">nginx</span> <span class="fn">ping</span> <span class="val">api</span>
+
+<span class="cmt"># 从前端 ping 数据库（应该失败）</span>
+<span class="fn">docker</span> <span class="kw">exec</span> <span class="flag">-it</span> <span class="val">nginx</span> <span class="fn">ping</span> <span class="val">postgres</span>
+<span class="cmt"># 输出: ping: bad address 'postgres'</span>
+
+<span class="cmt"># 从后端 ping 数据库（应该成功）</span>
+<span class="fn">docker</span> <span class="kw">exec</span> <span class="flag">-it</span> <span class="val">api</span> <span class="fn">ping</span> <span class="val">postgres</span>
+
+<span class="cmt"># 查看 api 容器的网络连接</span>
+<span class="fn">docker</span> <span class="kw">inspect</span> <span class="flag">-f</span> <span class="str">'{{json .NetworkSettings.Networks}}'</span> <span class="val">api</span> | <span class="fn">python3</span> <span class="flag">-m</span> <span class="val">json.tool</span></code></pre>
+
+<h2>三、容器间依赖启动顺序</h2>
+
+<h3>3.1 为什么启动顺序很重要？</h3>
+
+<p>在多容器应用中，某些服务依赖于其他服务先启动并准备好。例如：</p>
+<ul>
+  <li>后端 API 需要数据库已经启动并接受连接</li>
+  <li>前端需要后端 API 已经运行</li>
+</ul>
+
+<p>如果启动顺序错误，应用可能会因为无法连接依赖服务而崩溃。</p>
+
+<h3>3.2 手动控制启动顺序</h3>
+
+<p>使用 <code>sleep</code> 或重试逻辑来等待依赖服务就绪：</p>
+
+<pre><code><span class="cmt"># 错误的做法：直接启动，可能失败</span>
+<span class="fn">docker</span> <span class="kw">run</span> <span class="flag">-d</span> <span class="flag">--name</span> <span class="val">api</span> <span class="val">myapp</span>
+
+<span class="cmt"># 正确的做法：等待数据库就绪</span>
+<span class="fn">docker</span> <span class="kw">run</span> <span class="flag">-d</span> \
+  <span class="flag">--name</span> <span class="val">api</span> \
+  <span class="val">myapp</span> \
+  <span class="fn">sh</span> <span class="flag">-c</span> <span class="str">"
+    echo 'Waiting for database...'
+    until pg_isready -h postgres -U appuser; do
+      sleep 1
+    done
+    echo 'Database is ready!'
+    npm start
+  "</span></code></pre>
+
+<p><code>pg_isready</code> 是 PostgreSQL 提供的健康检查工具，它会尝试连接数据库并返回是否就绪。</p>
+
+<h3>3.3 使用健康检查（Healthcheck）</h3>
+
+<p>Docker 提供了内置的健康检查机制，可以定期检查容器内应用的状态：</p>
+
+<pre><code><span class="cmt"># Dockerfile 中定义健康检查</span>
+<span class="kw">FROM</span> <span class="val">postgres:15-alpine</span>
+<span class="kw">HEALTHCHECK</span> <span class="flag">--interval</span>=<span class="num">5s</span> <span class="flag">--timeout</span>=<span class="num">3s</span> <span class="flag">--retries</span>=<span class="num">5</span> \
+  <span class="kw">CMD</span> <span class="fn">pg_isready</span> <span class="flag">-U</span> <span class="val">appuser</span> <span class="flag">-d</span> <span class="val">myapp</span> || <span class="kw">exit</span> <span class="num">1</span></code></pre>
+
+<p>参数解释：</p>
+<ul>
+  <li><code>--interval</code>：每隔多久检查一次（默认 30s）</li>
+  <li><code>--timeout</code>：超时时间（默认 30s）</li>
+  <li><code>--retries</code>：连续失败多少次才标记为 unhealthy（默认 3）</li>
+  <li><code>--start-period</code>：初始化宽限期，在此期间失败不计入重试（适合慢启动应用）</li>
+</ul>
+
+<p>查看健康状态：</p>
+
+<pre><code><span class="fn">docker</span> <span class="kw">inspect</span> \
+  <span class="flag">-f</span> <span class="str">'{{.State.Health.Status}}'</span> \
+  <span class="val">postgres</span>
+<span class="cmt"># 输出: starting / healthy / unhealthy</span></code></pre>
+
+<div class="callout-deep">
+  <p><strong>深入理解</strong>：健康检查是在容器内部执行的命令，它不影响容器的运行状态（即使标记为 unhealthy，容器仍然处于 running 状态）。但编排工具（如 Docker Compose、Kubernetes）可以利用健康检查来决定是否重启容器或将流量路由到该容器。</p>
+</div>
+
+<h3>3.4 使用 depends_on 与健康检查结合</h3>
+
+<p>在 Docker Compose 中（我们将在下一阶段深入学习），<code>depends_on</code> 可以声明服务依赖关系。但默认的 <code>depends_on</code> 只等待容器启动，不等待服务就绪。结合健康检查可以实现真正的依赖等待：</p>
+
+<pre><code><span class="cmt"># docker-compose.yml 示例（提前预览）</span>
+<span class="key">version</span>: <span class="str">'3.8'</span>
+<span class="key">services</span>:
+  <span class="key">db</span>:
+    <span class="key">image</span>: <span class="val">postgres:15-alpine</span>
+    <span class="key">healthcheck</span>:
+      <span class="key">test</span>: [<span class="str">"CMD-SHELL"</span>, <span class="str">"pg_isready -U appuser"</span>]
+      <span class="key">interval</span>: <span class="val">5s</span>
+      <span class="key">timeout</span>: <span class="val">3s</span>
+      <span class="key">retries</span>: <span class="val">5</span>
+  
+  <span class="key">api</span>:
+    <span class="key">image</span>: <span class="val">myapp:latest</span>
+    <span class="key">depends_on</span>:
+      <span class="key">db</span>:
+        <span class="key">condition</span>: <span class="val">service_healthy</span></code></pre>
+
+<p><code>condition: service_healthy</code> 表示只有当 <code>db</code> 服务的健康检查通过后才启动 <code>api</code>。</p>
+
+<h2>四、环境变量传递与配置管理</h2>
+
+<h3>4.1 环境变量的三种传递方式</h3>
+
+<table>
+  <thead>
+    <tr>
+      <th>方式</th>
+      <th>示例</th>
+      <th>适用场景</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>直接在命令行指定</td>
+      <td><code>-e KEY=value</code></td>
+      <td>少量简单配置</td>
+    </tr>
+    <tr>
+      <td>使用 .env 文件</td>
+      <td><code>--env-file .env</code></td>
+      <td>开发环境，大量配置</td>
+    </tr>
+    <tr>
+      <td>Docker Compose 环境变量</td>
+      <td>在 compose 文件中定义</td>
+      <td>多容器应用的统一配置</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3>4.2 使用 .env 文件</h3>
+
+<p>创建一个 <code>.env</code> 文件：</p>
+
+<pre><code><span class="cmt"># .env 文件（不要提交到版本控制！）</span>
+<span class="key">POSTGRES_DB</span>=<span class="val">myapp</span>
+<span class="key">POSTGRES_USER</span>=<span class="val">appuser</span>
+<span class="key">POSTGRES_PASSWORD</span>=<span class="val">secret123</span>
+<span class="key">DATABASE_URL</span>=<span class="val">postgresql://appuser:secret123@postgres:5432/myapp</span>
+<span class="key">REDIS_URL</span>=<span class="val">redis://redis:6379</span>
+<span class="key">NODE_ENV</span>=<span class="val">production</span>
+<span class="key">JWT_SECRET</span>=<span class="val">your-secret-key-here</span></code></pre>
+
+<p>在运行时加载：</p>
+
+<pre><code><span class="fn">docker</span> <span class="kw">run</span> <span class="flag">-d</span> \
+  <span class="flag">--name</span> <span class="val">api</span> \
+  <span class="flag">--env-file</span> <span class="val">.env</span> \
+  <span class="val">myapp:latest</span></code></pre>
+
+<div class="callout-pitfall">
+  <p><strong>避坑指南</strong>：永远不要将 <code>.env</code> 文件提交到 Git！在 <code>.gitignore</code> 中添加：</p>
+  <pre><code><span class="cmt"># .gitignore</span>
+<span class="val">.env</span>
+<span class="val">.env.local</span>
+<span class="val">.env.*.local</span></code></pre>
+  <p>如果需要共享配置模板，可以提交 <code>.env.example</code> 文件，其中包含占位符而非真实值。</p>
+</div>
+
+<h3>4.3 环境变量替换技巧</h3>
+
+<p>在 Docker Compose 中，可以使用变量替换来避免硬编码：</p>
+
+<pre><code><span class="cmt"># docker-compose.yml</span>
+<span class="key">version</span>: <span class="str">'3.8'</span>
+<span class="key">services</span>:
+  <span class="key">db</span>:
+    <span class="key">image</span>: <span class="val">postgres:15-alpine</span>
+    <span class="key">environment</span>:
+      <span class="key">POSTGRES_DB</span>: <span class="val">${POSTGRES_DB:-myapp}</span>
+      <span class="key">POSTGRES_USER</span>: <span class="val">${POSTGRES_USER:-appuser}</span>
+      <span class="key">POSTGRES_PASSWORD</span>: <span class="val">${POSTGRES_PASSWORD}</span></code></pre>
+
+<p><code>${VAR:-default}</code> 语法表示：如果环境变量 <code>VAR</code> 未设置，则使用默认值 <code>default</code>。</p>
+
+<h2>五、多容器应用的启动脚本设计</h2>
+
+<h3>5.1 问题：手动启动多个容器很繁琐</h3>
+
+<p>想象一下，每次启动应用都需要执行以下命令：</p>
+
+<pre><code><span class="fn">docker</span> <span class="kw">network</span> <span class="kw">create</span> <span class="val">frontend-net</span>
+<span class="fn">docker</span> <span class="kw">network</span> <span class="kw">create</span> <span class="val">backend-net</span>
+<span class="fn">docker</span> <span class="kw">volume</span> <span class="kw">create</span> <span class="val">pg-data</span>
+<span class="fn">docker</span> <span class="kw">volume</span> <span class="kw">create</span> <span class="val">redis-data</span>
+<span class="fn">docker</span> <span class="kw">run</span> <span class="flag">-d</span> <span class="flag">--name</span> <span class="val">postgres</span> <span class="flag">...</span>
+<span class="fn">docker</span> <span class="kw">run</span> <span class="flag">-d</span> <span class="flag">--name</span> <span class="val">redis</span> <span class="flag">...</span>
+<span class="fn">docker</span> <span class="kw">run</span> <span class="flag">-d</span> <span class="flag">--name</span> <span class="val">api</span> <span class="flag">...</span>
+<span class="fn">docker</span> <span class="kw">run</span> <span class="flag">-d</span> <span class="flag">--name</span> <span class="val">nginx</span> <span class="flag">...</span></code></pre>
+
+<p>这不仅容易出错，而且难以维护。我们需要一个更优雅的方式。</p>
+
+<h3>5.2 解决方案：Shell 脚本</h3>
+
+<p>创建一个 <code>start.sh</code> 脚本：</p>
+
+<pre><code><span class="cmt">#!/bin/bash</span>
+<span class="kw">set</span> <span class="flag">-e</span>  <span class="cmt"># 遇到错误立即退出</span>
+
+<span class="fn">echo</span> <span class="str">"🚀 Starting multi-container application..."</span>
+
+<span class="cmt"># 创建网络（如果不存在）</span>
+<span class="fn">docker</span> <span class="kw">network</span> <span class="kw">create</span> <span class="val">frontend-net</span> 2>/dev/null || <span class="kw">true</span>
+<span class="fn">docker</span> <span class="kw">network</span> <span class="kw">create</span> <span class="val">backend-net</span> 2>/dev/null || <span class="kw">true</span>
+
+<span class="cmt"># 创建 volumes（如果不存在）</span>
+<span class="fn">docker</span> <span class="kw">volume</span> <span class="kw">create</span> <span class="val">pg-data</span> 2>/dev/null || <span class="kw">true</span>
+<span class="fn">docker</span> <span class="kw">volume</span> <span class="kw">create</span> <span class="val">redis-data</span> 2>/dev/null || <span class="kw">true</span>
+
+<span class="cmt"># 停止并删除旧容器</span>
+<span class="fn">docker</span> <span class="kw">stop</span> <span class="val">nginx</span> <span class="val">api</span> <span class="val">redis</span> <span class="val">postgres</span> 2>/dev/null || <span class="kw">true</span>
+<span class="fn">docker</span> <span class="kw">rm</span> <span class="val">nginx</span> <span class="val">api</span> <span class="val">redis</span> <span class="val">postgres</span> 2>/dev/null || <span class="kw">true</span>
+
+<span class="cmt"># 启动数据库</span>
+<span class="fn">echo</span> <span class="str">"📦 Starting PostgreSQL..."</span>
+<span class="fn">docker</span> <span class="kw">run</span> <span class="flag">-d</span> \
+  <span class="flag">--name</span> <span class="val">postgres</span> \
+  <span class="flag">--network</span> <span class="val">backend-net</span> \
+  <span class="flag">-v</span> <span class="val">pg-data:/var/lib/postgresql/data</span> \
+  <span class="flag">-e</span> <span class="val">POSTGRES_DB</span>=<span class="str">myapp</span> \
+  <span class="flag">-e</span> <span class="val">POSTGRES_USER</span>=<span class="str">appuser</span> \
+  <span class="flag">-e</span> <span class="val">POSTGRES_PASSWORD</span>=<span class="str">secret123</span> \
+  <span class="val">postgres:15-alpine</span>
+
+<span class="cmt"># 等待数据库就绪</span>
+<span class="fn">echo</span> <span class="str">"⏳ Waiting for database to be ready..."</span>
+<span class="kw">until</span> <span class="fn">docker</span> <span class="kw">exec</span> <span class="val">postgres</span> <span class="fn">pg_isready</span> <span class="flag">-U</span> <span class="val">appuser</span> &gt;/dev/null 2&gt;&amp;1; <span class="kw">do</span>
+  <span class="fn">sleep</span> <span class="num">1</span>
+<span class="kw">done</span>
+<span class="fn">echo</span> <span class="str">"✅ Database is ready!"</span>
+
+<span class="cmt"># 启动 Redis</span>
+<span class="fn">echo</span> <span class="str">"📦 Starting Redis..."</span>
+<span class="fn">docker</span> <span class="kw">run</span> <span class="flag">-d</span> \
+  <span class="flag">--name</span> <span class="val">redis</span> \
+  <span class="flag">--network</span> <span class="val">backend-net</span> \
+  <span class="flag">-v</span> <span class="val">redis-data:/data</span> \
+  <span class="val">redis:7-alpine</span> \
+  <span class="fn">redis-server</span> <span class="flag">--appendonly</span> <span class="val">yes</span>
+
+<span class="cmt"># 启动 API</span>
+<span class="fn">echo</span> <span class="str">"📦 Starting API server..."</span>
+<span class="fn">docker</span> <span class="kw">run</span> <span class="flag">-d</span> \
+  <span class="flag">--name</span> <span class="val">api</span> \
+  <span class="flag">--network</span> <span class="val">frontend-net</span> \
+  <span class="flag">--network</span> <span class="val">backend-net</span> \
+  <span class="flag">-e</span> <span class="val">DATABASE_URL</span>=<span class="str">postgresql://appuser:secret123@postgres:5432/myapp</span> \
+  <span class="flag">-e</span> <span class="val">REDIS_URL</span>=<span class="str">redis://redis:6379</span> \
+  <span class="val">myapp:latest</span>
+
+<span class="cmt"># 启动 Nginx</span>
+<span class="fn">echo</span> <span class="str">"📦 Starting Nginx..."</span>
+<span class="fn">docker</span> <span class="kw">run</span> <span class="flag">-d</span> \
+  <span class="flag">--name</span> <span class="val">nginx</span> \
+  <span class="flag">--network</span> <span class="val">frontend-net</span> \
+  <span class="flag">-p</span> <span class="num">80</span>:<span class="num">80</span> \
+  <span class="val">nginx:alpine</span>
+
+<span class="fn">echo</span> <span class="str">"✅ All services started successfully!"</span>
+<span class="fn">echo</span> <span class="str">"🌐 Access the application at http://localhost"</span></code></pre>
+
+<p>赋予执行权限并运行：</p>
+
+<pre><code><span class="fn">chmod</span> +x <span class="val">start.sh</span>
+./<span class="val">start.sh</span></code></pre>
+
+<h3>5.3 停止脚本</h3>
+
+<p>创建一个对应的 <code>stop.sh</code> 脚本：</p>
+
+<pre><code><span class="cmt">#!/bin/bash</span>
+
+<span class="fn">echo</span> <span class="str">"🛑 Stopping all services..."</span>
+
+<span class="fn">docker</span> <span class="kw">stop</span> <span class="val">nginx</span> <span class="val">api</span> <span class="val">redis</span> <span class="val">postgres</span> 2>/dev/null || <span class="kw">true</span>
+<span class="fn">docker</span> <span class="kw">rm</span> <span class="val">nginx</span> <span class="val">api</span> <span class="val">redis</span> <span class="val">postgres</span> 2>/dev/null || <span class="kw">true</span>
+
+<span class="fn">echo</span> <span class="str">"✅ All services stopped."</span></code></pre>
+
+<div class="callout-analogy">
+  <p><strong>前端类比</strong>：这个启动脚本类似于前端项目中的 <code>package.json</code> scripts。你不需要手动执行 <code>tsc</code>、<code>webpack</code>、<code>serve</code> 等命令，而是运行 <code>npm run dev</code>，它会自动按顺序执行所有步骤。Docker Compose（下一阶段的主题）就是 Docker 世界的 "npm run"，它将所有容器编排成一个命令。</p>
+</div>
+
+<h2>六、容器编排的演进</h2>
+
+<div class="mermaid">
+flowchart LR
+    A[手动管理
+docker run] --> B[Shell 脚本
+自动化启动]
+    B --> C[Docker Compose
+声明式编排]
+    C --> D[Kubernetes
+集群编排]
+    
+    A -->|痛点| E[命令冗长
+易出错
+难维护]
+    B -->|痛点| F[跨平台兼容性差
+无状态管理
+无自愈能力]
+    C -->|痛点| G[单机限制
+无自动扩缩容
+无高级调度]
+    D -->|优势| H[多节点集群
+自动扩缩容
+自愈
+滚动更新]
+    
+    style A fill:#fee2e2,stroke:#dc2626
+    style B fill:#fffbeb,stroke:#d97706
+    style C fill:#dbeafe,stroke:#2563eb
+    style D fill:#dcfce7,stroke:#16a34a
+</div>
+
+<h3>6.1 第一阶段：手动管理（docker run）</h3>
+
+<p>正如我们刚才所做的，每个容器都通过单独的 <code>docker run</code> 命令启动。这种方式的问题显而易见：</p>
+<ul>
+  <li>命令冗长，容易拼写错误</li>
+  <li>启动顺序需要手动控制</li>
+  <li>难以批量停止和清理</li>
+  <li>配置分散，难以统一管理</li>
+</ul>
+
+<h3>6.2 第二阶段：Shell 脚本自动化</h3>
+
+<p>通过编写 Shell 脚本，我们可以将启动流程自动化。但这仍然存在一些问题：</p>
+<ul>
+  <li>跨平台兼容性差（Linux/macOS/Windows 的 shell 语法不同）</li>
+  <li>没有状态管理：脚本不知道哪些容器已经在运行</li>
+  <li>没有自愈能力：容器崩溃后不会自动重启</li>
+  <li>配置文件（如 .env）需要手动管理</li>
+</ul>
+
+<h3>6.3 第三阶段：Docker Compose（下一阶段重点）</h3>
+
+<p>Docker Compose 引入了<strong>声明式配置</strong>的理念：你只需要描述"想要什么"，而不是"如何做到"。</p>
+
+<p>对比 Shell 脚本和 Docker Compose：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>特性</th>
+      <th>Shell 脚本</th>
+      <th>Docker Compose</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>配置方式</td>
+      <td>命令式（怎么做）</td>
+      <td>声明式（要什么）</td>
+    </tr>
+    <tr>
+      <td>跨平台</td>
+      <td>差</td>
+      <td>好（YAML 格式）</td>
+    </tr>
+    <tr>
+      <td>状态管理</td>
+      <td>无</td>
+      <td>自动跟踪容器状态</td>
+    </tr>
+    <tr>
+      <td>一键启停</td>
+      <td>需要自己写脚本</td>
+      <td><code>docker compose up/down</code></td>
+    </tr>
+    <tr>
+      <td>日志查看</td>
+      <td>需要分别查看</td>
+      <td><code>docker compose logs</code> 聚合所有日志</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3>6.4 第四阶段：Kubernetes（集群编排）</h3>
+
+<p>当应用需要部署到多台服务器（集群）时，Docker Compose 就不够用了。Kubernetes（简称 K8s）提供了：</p>
+<ul>
+  <li><strong>多节点调度</strong>：自动将容器分配到合适的节点</li>
+  <li><strong>自动扩缩容</strong>：根据负载自动增减容器数量</li>
+  <li><strong>自愈能力</strong>：容器崩溃后自动重启，节点故障后自动迁移</li>
+  <li><strong>滚动更新</strong>：零停机更新应用版本</li>
+  <li><strong>服务发现与负载均衡</strong>：自动管理内部 DNS 和流量分发</li>
+  <li><strong>配置与密钥管理</strong>：ConfigMap 和 Secrets</li>
+</ul>
+
+<div class="callout-deep">
+  <p><strong>深入理解</strong>：Docker Compose 和 Kubernetes 不是竞争关系，而是互补的。Compose 适合本地开发和小型部署，Kubernetes 适合生产环境的集群管理。很多团队在开发阶段使用 Compose，在生产环境使用 K8s。</p>
+</div>
+
+<h2>七、互动测验</h2>
+
+<div class="quiz" id="quiz1">
+  <h3>测验：检查你的理解</h3>
+
+  <div class="quiz-question">
+    <p>1. 如何让一个容器同时属于两个不同的网络？</p>
+    <ul class="quiz-options" data-correct="2">
+      <li data-index="0" data-explanation="一个容器可以属于多个网络，不是只能一个。">无法实现，一个容器只能属于一个网络</li>
+      <li data-index="1" data-explanation="host 模式让容器使用宿主机网络，与加入多个网络是不同的概念。">使用 <code>--network host</code> 模式</li>
+      <li data-index="2" data-explanation="通过 docker network connect 或 run 时多次指定 --network，一个容器可以同时加入多个网络，实现网络隔离的灵活组合。">多次指定 <code>--network</code> 参数</li>
+      <li data-index="3" data-explanation="没有 --network all 这个参数。">使用 <code>--network all</code></li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question">
+    <p>2. Docker 健康检查（HEALTHCHECK）的作用是什么？</p>
+    <ul class="quiz-options" data-correct="1">
+      <li data-index="0" data-explanation="HEALTHCHECK 不会自动重启容器，它只负责标记状态。">自动重启不健康的容器</li>
+      <li data-index="1" data-explanation="HEALTHCHECK 按设定的间隔执行检查命令，将容器标记为 healthy 或 unhealthy。Docker 本身不会因此重启容器，但编排工具（如 Swarm、K8s）可以根据状态做决策。">定期检查应用状态并标记为 healthy/unhealthy</li>
+      <li data-index="2" data-explanation="HEALTHCHECK 本身不阻止流量，但编排工具（如 Docker Swarm）会结合健康状态做流量调度。">阻止流量进入不健康的容器</li>
+      <li data-index="3" data-explanation="HEALTHCHECK 不会删除容器，只标记状态。">删除不健康的容器</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question">
+    <p>3. 关于 .env 文件，以下哪种做法是正确的？</p>
+    <ul class="quiz-options" data-correct="3">
+      <li data-index="0" data-explanation=".env 文件通常包含密码、密钥等敏感信息，绝不应该提交到 Git。">将 .env 文件提交到 Git 以便团队共享</li>
+      <li data-index="1" data-explanation="COPY .env 会将敏感信息永久写入镜像层，即使后续删除也能从历史中恢复。">在 Dockerfile 中 COPY .env 进镜像</li>
+      <li data-index="2" data-explanation="明文写在 compose 文件中的密码会随代码一起进入版本控制。">将敏感信息明文写在 docker-compose.yml 中</li>
+      <li data-index="3" data-explanation="将 .env 加入 .gitignore 防止敏感信息泄露，同时提交 .env.example 模板（只包含变量名和说明），让团队成员知道需要配置哪些变量。">将 .env 加入 .gitignore，只提交 .env.example 模板</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question">
+    <p>4. Docker Compose 相比 Shell 脚本的主要优势是什么？</p>
+    <ul class="quiz-options" data-correct="2">
+      <li data-index="0" data-explanation="Compose 的性能与 Shell 脚本相当，这不是它的优势。">性能更好</li>
+      <li data-index="1" data-explanation="两者都能管理任意数量的容器。">支持更多容器</li>
+      <li data-index="2" data-explanation="Compose 用 YAML 声明期望状态（而非 Shell 的命令式执行），跨平台（不依赖 bash），自动管理启动顺序、依赖关系和清理工作，可重复执行且结果一致。">声明式配置、跨平台、自动状态管理</li>
+      <li data-index="3" data-explanation="Compose 管理单机容器编排，Kubernetes 才管理集群。">可以管理 Kubernetes 集群</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+</div>
+
+<script>
+document.querySelectorAll('.quiz-options').forEach(options => {
+  const correctIndex = parseInt(options.dataset.correct);
+  const feedbackEl = options.nextElementSibling;
+  const items = options.querySelectorAll('li');
+
+  items.forEach(item => {
+    item.addEventListener('click', () => {
+      if (item.classList.contains('correct') || item.classList.contains('wrong')) return;
+
+      const selectedIndex = parseInt(item.dataset.index);
+      const explanation = item.dataset.explanation || '';
+      items.forEach(li => li.style.pointerEvents = 'none');
+
+      if (selectedIndex === correctIndex) {
+        item.classList.add('correct');
+        feedbackEl.innerHTML = '✅ 正确！' + (explanation ? '<br>' + explanation : '');
+        feedbackEl.className = 'quiz-feedback show correct-fb';
+      } else {
+        item.classList.add('wrong');
+        const correctItem = items[correctIndex];
+        correctItem.classList.add('correct');
+        const correctExplanation = correctItem.dataset.explanation || '';
+        feedbackEl.innerHTML = '❌ 不正确。' + (explanation || correctExplanation || '正确答案已标绿。');
+        feedbackEl.className = 'quiz-feedback show wrong-fb';
+      }
+    });
+  });
+});
+</script>
+
+<h2>八、本课小结</h2>
+
+<p>这一课我们通过实战项目学习了多容器应用的管理：</p>
+<ul>
+  <li><strong>自定义网络拓扑</strong>：创建 frontend-net 和 backend-net 实现网络隔离</li>
+  <li><strong>多网络连接</strong>：后端容器同时连接两个网络，充当桥梁</li>
+  <li><strong>依赖启动顺序</strong>：使用健康检查和等待逻辑确保服务就绪</li>
+  <li><strong>环境变量管理</strong>：通过 .env 文件和变量替换统一管理配置</li>
+  <li><strong>启动脚本设计</strong>：自动化多容器的启停流程</li>
+  <li><strong>编排演进</strong>：从手动 → 脚本 → Docker Compose → Kubernetes 的发展历程</li>
+</ul>
+
+<p>下一课我们将进入<strong>第四阶段：Docker Compose 深入</strong>，学习如何使用声明式配置简化多容器应用的管理。</p>
+
+<div class="lesson-footer">
+  <p>📖 推荐阅读：<a href="https://docs.docker.com/compose/">Docker Compose 官方文档</a> | <a href="https://docs.docker.com/engine/reference/run/#healthcheck">HEALTHCHECK 详解</a></p>
+  <p>💡 有疑问？随时向我提问，我会帮你解答任何不清楚的地方。</p>
+  <p>➡️ <a href="0010-docker-compose-basics.html">下一课：Docker Compose 基础</a></p>
+</div>
+
+</body>
+</html>

@@ -1,0 +1,657 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>数据持久化</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <script>mermaid.initialize({ startOnLoad: true });</script>
+</head>
+<body>
+
+<h1>数据持久化</h1>
+
+<div class="lesson-meta">
+  <span>阶段：第三阶段 · 第 8 课</span>
+  <span>预计用时：35 分钟</span>
+  <span><a href="../CURRICULUM.md">返回课程大纲</a></span>
+</div>
+<div class="progress-bar">
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step active"></div>
+  <div class="progress-step"></div>
+  <div class="progress-step"></div>
+  <div class="progress-step"></div>
+</div>
+
+
+<p>在前面的课程中，我们学会了如何构建镜像、运行容器、管理网络。但你有没有想过：如果容器被删除了，容器里的数据会怎样？如果你重启容器，之前写入的文件还在吗？答案可能让你惊讶：<strong>默认情况下，容器的文件系统是临时的</strong>。这一课将深入探讨 Docker 的数据持久化机制，学习如何让数据在容器生命周期之外仍然存在。</p>
+
+<h2>一、为什么容器数据是临时的？</h2>
+
+<p>要理解这个问题，我们需要回顾一下容器的本质。容器是基于镜像创建的，而镜像使用的是<strong>联合文件系统（UnionFS）</strong>和<strong>写时复制（Copy-on-Write）</strong>机制。</p>
+
+<h3>1.1 容器的可写层</h3>
+
+<p>当你启动一个容器时，Docker 会在镜像的只读层之上添加一个<strong>可写层</strong>（writable layer）。所有对文件系统的修改都发生在这个可写层中：</p>
+<ul>
+  <li>创建新文件 → 写入可写层</li>
+  <li>修改现有文件 → CoW 机制：从只读层复制到可写层，然后修改</li>
+  <li>删除文件 → 在可写层中标记为"已删除"（whiteout 文件）</li>
+</ul>
+
+<p>当容器被删除时，这个可写层也会被销毁。这意味着你在容器中创建或修改的所有数据都会丢失。</p>
+
+<div class="callout-analogy">
+  <p><strong>前端类比</strong>：容器的可写层就像浏览器的内存缓存。只要标签页开着，你可以读写数据；一旦关闭标签页，所有临时数据都消失了。Volume 则像 localStorage 或 IndexedDB，即使浏览器关闭，数据仍然保留。</p>
+</div>
+
+<h3>1.2 验证数据临时性</h3>
+
+<pre><code><span class="cmt"># 启动一个容器并写入数据</span>
+<span class="fn">docker</span> <span class="kw">run</span> <span class="flag">--name</span> <span class="val">test-container</span> <span class="val">alpine</span> \
+  <span class="fn">sh</span> <span class="flag">-c</span> <span class="str">"echo 'Hello' > /data/test.txt && cat /data/test.txt"</span>
+<span class="cmt"># 输出: Hello</span>
+
+<span class="cmt"># 停止并删除容器</span>
+<span class="fn">docker</span> <span class="kw">rm</span> <span class="val">test-container</span>
+
+<span class="cmt"># 重新启动一个新容器，尝试读取之前的数据</span>
+<span class="fn">docker</span> <span class="kw">run</span> <span class="flag">--name</span> <span class="val">new-container</span> <span class="val">alpine</span> \
+  <span class="fn">cat</span> <span class="val">/data/test.txt</span>
+<span class="cmt"># 输出: cat: can't open '/data/test.txt': No such file or directory</span></code></pre>
+
+<p>正如你所见，数据已经丢失。这就是为什么我们需要数据持久化机制。</p>
+
+<h2>二、三种数据管理方式</h2>
+
+<p>Docker 提供了三种主要的方式来管理容器数据：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>方式</th>
+      <th>存储位置</th>
+      <th>适用场景</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>Volumes</strong>（卷）</td>
+      <td>由 Docker 管理，通常在 <code>/var/lib/docker/volumes/</code></td>
+      <td>数据库数据、应用状态、需要备份的数据</td>
+    </tr>
+    <tr>
+      <td><strong>Bind Mounts</strong>（绑定挂载）</td>
+      <td>宿主机上的任意路径</td>
+      <td>开发时挂载源代码、配置文件</td>
+    </tr>
+    <tr>
+      <td><strong>tmpfs</strong></td>
+      <td>宿主机的内存中</td>
+      <td>临时敏感数据、不需要持久化的缓存</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="mermaid">
+flowchart TD
+    A[容器需要存储数据] --> B{选择存储方式}
+    
+    B -->|数据需要持久化
+且由 Docker 管理| C[Volumes]
+    B -->|开发时需要编辑
+宿主机文件| D[Bind Mounts]
+    B -->|临时敏感数据
+不需要持久化| E[tmpfs]
+    
+    C --> F[存储在 Docker 管理的目录
+/var/lib/docker/volumes/]
+    D --> G[存储在宿主机指定路径
+如 /home/user/project]
+    E --> H[存储在宿主机内存中
+容器停止后消失]
+    
+    F --> I[✅ 适合生产环境
+✅ 易于备份和迁移]
+    G --> J[✅ 适合开发环境
+⚠️ 性能依赖宿主机文件系统]
+    H --> K[✅ 速度快
+❌ 不持久化]
+    
+    style C fill:#dcfce7,stroke:#16a34a
+    style D fill:#fffbeb,stroke:#d97706
+    style E fill:#fee2e2,stroke:#dc2626
+</div>
+
+<h2>三、Volumes（卷）</h2>
+
+<p>Volumes 是 Docker 推荐的数据持久化方式，尤其适合生产环境。</p>
+
+<h3>3.1 创建和使用 Volume</h3>
+
+<pre><code><span class="cmt"># 创建一个 named volume</span>
+<span class="fn">docker</span> <span class="kw">volume</span> <span class="kw">create</span> <span class="val">my-volume</span>
+
+<span class="cmt"># 查看 volume 列表</span>
+<span class="fn">docker</span> <span class="kw">volume</span> <span class="kw">ls</span>
+
+<span class="cmt"># 查看 volume 详细信息</span>
+<span class="fn">docker</span> <span class="kw">volume</span> <span class="kw">inspect</span> <span class="val">my-volume</span>
+<span class="cmt"># 输出包含:</span>
+<span class="cmt"># "Mountpoint": "/var/lib/docker/volumes/my-volume/_data"</span>
+
+<span class="cmt"># 在容器中使用 volume</span>
+<span class="fn">docker</span> <span class="kw">run</span> <span class="flag">-d</span> \
+  <span class="flag">--name</span> <span class="val">my-app</span> \
+  <span class="flag">-v</span> <span class="val">my-volume:/app/data</span> \
+  <span class="val">nginx:latest</span></code></pre>
+
+<p>参数解释：<code>-v my-volume:/app/data</code> 表示将名为 <code>my-volume</code> 的卷挂载到容器内的 <code>/app/data</code> 目录。</p>
+
+<h3>3.2 Anonymous Volumes（匿名卷）</h3>
+
+<p>如果你不指定 volume 名称，Docker 会自动创建一个匿名卷：</p>
+
+<pre><code><span class="fn">docker</span> <span class="kw">run</span> <span class="flag">-d</span> \
+  <span class="flag">-v</span> <span class="val">/app/data</span> \
+  <span class="val">nginx:latest</span>
+
+<span class="cmt"># Docker 会创建一个随机名称的 volume，如:</span>
+<span class="cmt"># a1b2c3d4e5f6...</span></code></pre>
+
+<p>匿名卷的问题是很难管理，因为你不知道哪个 volume 对应哪个容器。<strong>建议始终使用 named volumes</strong>。</p>
+
+<h3>3.3 Volume 的生命周期</h3>
+
+<p>Volume 的生命周期<strong>独立于容器</strong>：</p>
+<ul>
+  <li>创建 volume：<code>docker volume create</code></li>
+  <li>使用 volume：在多个容器之间共享</li>
+  <li>删除容器：volume 仍然存在</li>
+  <li>删除 volume：<code>docker volume rm</code>（需要先停止使用该 volume 的容器）</li>
+</ul>
+
+<pre><code><span class="cmt"># 创建 volume</span>
+<span class="fn">docker</span> <span class="kw">volume</span> <span class="kw">create</span> <span class="val">db-data</span>
+
+<span class="cmt"># 在 MySQL 容器中使用</span>
+<span class="fn">docker</span> <span class="kw">run</span> <span class="flag">-d</span> \
+  <span class="flag">--name</span> <span class="val">mysql</span> \
+  <span class="flag">-v</span> <span class="val">db-data:/var/lib/mysql</span> \
+  <span class="flag">-e</span> <span class="val">MYSQL_ROOT_PASSWORD</span>=<span class="str">secret</span> \
+  <span class="val">mysql:8</span>
+
+<span class="cmt"># 写入一些数据到数据库...</span>
+
+<span class="cmt"># 删除容器（注意：volume 不会被删除）</span>
+<span class="fn">docker</span> <span class="kw">rm</span> <span class="flag">-f</span> <span class="val">mysql</span>
+
+<span class="cmt"># 重新启动一个新容器，使用同一个 volume</span>
+<span class="fn">docker</span> <span class="kw">run</span> <span class="flag">-d</span> \
+  <span class="flag">--name</span> <span class="val">mysql-new</span> \
+  <span class="flag">-v</span> <span class="val">db-data:/var/lib/mysql</span> \
+  <span class="flag">-e</span> <span class="val">MYSQL_ROOT_PASSWORD</span>=<span class="str">secret</span> \
+  <span class="val">mysql:8</span>
+
+<span class="cmt"># 之前的数据仍然存在！</span></code></pre>
+
+<div class="callout-tip">
+  <p><strong>提示</strong>：如果你想在使用 <code>docker rm</code> 时同时删除关联的匿名卷，可以加上 <code>-v</code> 标志：<code>docker rm -v &lt;container&gt;</code>。但 named volumes 永远不会被自动删除。</p>
+</div>
+
+<h3>3.4 在 docker-compose.yml 中使用 Volumes</h3>
+
+<pre><code><span class="key">version</span>: <span class="str">'3.8'</span>
+
+<span class="key">services</span>:
+  <span class="key">db</span>:
+    <span class="key">image</span>: <span class="val">mysql:8</span>
+    <span class="key">volumes</span>:
+      - <span class="val">db-data:/var/lib/mysql</span>
+    <span class="key">environment</span>:
+      <span class="key">MYSQL_ROOT_PASSWORD</span>: <span class="val">secret</span>
+
+  <span class="key">app</span>:
+    <span class="key">image</span>: <span class="val">myapp:latest</span>
+    <span class="key">volumes</span>:
+      - <span class="val">app-data:/app/data</span>
+
+<span class="key">volumes</span>:
+  <span class="key">db-data</span>:
+  <span class="key">app-data</span>:</code></pre>
+
+<p>在顶层 <code>volumes</code> 中声明的 volume 会被 Docker Compose 自动创建和管理。</p>
+
+<h2>四、Bind Mounts（绑定挂载）</h2>
+
+<p>Bind Mounts 将宿主机上的任意目录或文件挂载到容器中。这在开发环境中非常有用。</p>
+
+<h3>4.1 基本用法</h3>
+
+<pre><code><span class="cmt"># 将宿主机的当前目录挂载到容器的 /app 目录</span>
+<span class="fn">docker</span> <span class="kw">run</span> <span class="flag">-d</span> \
+  <span class="flag">-v</span> <span class="val">$(pwd):/app</span> \
+  <span class="val">node:18-alpine</span> \
+  <span class="fn">npm</span> run dev</code></pre>
+
+<p>参数解释：<code>-v $(pwd):/app</code> 表示将宿主机的当前工作目录挂载到容器内的 <code>/app</code> 目录。</p>
+
+<h3>4.2 开发场景示例</h3>
+
+<p>假设你正在开发一个 Node.js 应用，你希望每次修改代码后容器能立即反映变化，而不需要重新构建镜像：</p>
+
+<pre><code><span class="cmt"># 项目结构：</span>
+<span class="cmt"># my-project/</span>
+<span class="cmt"># ├── package.json</span>
+<span class="cmt"># ├── server.js</span>
+<span class="cmt"># └── ...</span>
+
+<span class="cmt"># 使用 bind mount 启动容器</span>
+<span class="fn">docker</span> <span class="kw">run</span> <span class="flag">-d</span> \
+  <span class="flag">--name</span> <span class="val">dev-server</span> \
+  <span class="flag">-v</span> <span class="val">$(pwd):/app</span> \
+  <span class="flag">-w</span> <span class="val">/app</span> \
+  <span class="flag">-p</span> <span class="num">3000</span>:<span class="num">3000</span> \
+  <span class="val">node:18-alpine</span> \
+  <span class="fn">npm</span> run dev</code></pre>
+
+<p>现在，当你在宿主机上编辑 <code>server.js</code> 时，容器内的文件会立即更新。如果你的应用支持热重载（如 nodemon），它会自动重启。</p>
+
+<h3>4.3 Bind Mount vs Volume 对比</h3>
+
+<table>
+  <thead>
+    <tr>
+      <th>特性</th>
+      <th>Volumes</th>
+      <th>Bind Mounts</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>存储位置</td>
+      <td>Docker 管理的目录</td>
+      <td>宿主机任意路径</td>
+    </tr>
+    <tr>
+      <td>性能</td>
+      <td>优化过，尤其在 macOS/Windows 上更快</td>
+      <td>依赖宿主机文件系统</td>
+    </tr>
+    <tr>
+      <td>可移植性</td>
+      <td>高（与宿主机路径无关）</td>
+      <td>低（依赖特定路径）</td>
+    </tr>
+    <tr>
+      <td>安全性</td>
+      <td>高（Docker 控制访问）</td>
+      <td>低（容器可以访问宿主机任意文件）</td>
+    </tr>
+    <tr>
+      <td>适用场景</td>
+      <td>生产环境、数据库数据</td>
+      <td>开发环境、配置文件</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="callout-pitfall">
+  <p><strong>避坑指南</strong>：在生产环境中尽量避免使用 Bind Mounts，因为：</p>
+  <ul>
+    <li>容器可以访问宿主机的敏感文件（如 <code>/etc/shadow</code>）</li>
+    <li>路径依赖导致部署困难（不同服务器的路径可能不同）</li>
+    <li>在 macOS/Windows 上使用 Docker Desktop 时，Bind Mounts 性能较差</li>
+  </ul>
+</div>
+
+<h3>4.4 只读 Bind Mount</h3>
+
+<p>如果你只需要容器读取宿主机的文件，而不允许写入，可以挂载为只读：</p>
+
+<pre><code><span class="fn">docker</span> <span class="kw">run</span> <span class="flag">-d</span> \
+  <span class="flag">-v</span> <span class="val">$(pwd)/config:/app/config:ro</span> \
+  <span class="val">myapp:latest</span></code></pre>
+
+<p><code>:ro</code> 表示 read-only。这样即使容器内的应用尝试写入配置目录，操作也会失败。</p>
+
+<h2>五、tmpfs 挂载</h2>
+
+<p>tmpfs 挂载将数据存储在宿主机的<strong>内存</strong>中，而不是磁盘上。这意味着：</p>
+<ul>
+  <li>✅ 速度极快（内存读写）</li>
+  <li>✅ 容器停止后数据自动清除（安全）</li>
+  <li>❌ 数据不会持久化</li>
+  <li>❌ 占用内存资源</li>
+</ul>
+
+<pre><code><span class="cmt"># 使用 tmpfs 挂载</span>
+<span class="fn">docker</span> <span class="kw">run</span> <span class="flag">-d</span> \
+  <span class="flag">--tmpfs</span> <span class="val">/tmp</span> \
+  <span class="flag">--tmpfs</span> <span class="val">/run/secrets</span> \
+  <span class="val">myapp:latest</span></code></pre>
+
+<p>适用场景：</p>
+<ul>
+  <li>存储临时会话数据</li>
+  <li>处理敏感信息（如解密后的密钥），确保容器停止后不留痕迹</li>
+  <li>高性能缓存（但要注意内存限制）</li>
+</ul>
+
+<h2>六、数据备份与迁移</h2>
+
+<h3>6.1 备份 Volume 数据</h3>
+
+<p>你可以使用一个临时容器来备份 volume 中的数据：</p>
+
+<pre><code><span class="cmt"># 备份 db-data volume 到宿主机的 backup.tar.gz</span>
+<span class="fn">docker</span> <span class="kw">run</span> <span class="flag">--rm</span> \
+  <span class="flag">-v</span> <span class="val">db-data:/data</span> \
+  <span class="flag">-v</span> <span class="val">$(pwd):/backup</span> \
+  <span class="val">alpine</span> \
+  <span class="fn">tar</span> <span class="flag">czf</span> <span class="val">/backup/db-backup.tar.gz</span> <span class="flag">-C</span> <span class="val">/data</span> .</code></pre>
+
+<p>流程解释：</p>
+<ol>
+  <li>启动一个临时的 Alpine 容器（<code>--rm</code> 表示退出后自动删除）</li>
+  <li>将 <code>db-data</code> volume 挂载到容器的 <code>/data</code> 目录</li>
+  <li>将宿主机的当前目录挂载到容器的 <code>/backup</code> 目录</li>
+  <li>在容器内执行 <code>tar</code> 命令，将 <code>/data</code> 的内容压缩打包到 <code>/backup/db-backup.tar.gz</code></li>
+  <li>容器退出后自动删除，但 <code>db-backup.tar.gz</code> 保留在宿主机上</li>
+</ol>
+
+<h3>6.2 恢复 Volume 数据</h3>
+
+<pre><code><span class="cmt"># 从 backup.tar.gz 恢复到新的 volume</span>
+<span class="fn">docker</span> <span class="kw">volume</span> <span class="kw">create</span> <span class="val">db-data-restored</span>
+
+<span class="fn">docker</span> <span class="kw">run</span> <span class="flag">--rm</span> \
+  <span class="flag">-v</span> <span class="val">db-data-restored:/data</span> \
+  <span class="flag">-v</span> <span class="val">$(pwd):/backup</span> \
+  <span class="val">alpine</span> \
+  <span class="fn">tar</span> <span class="flag">xzf</span> <span class="val">/backup/db-backup.tar.gz</span> <span class="flag">-C</span> <span class="val">/data</span></code></pre>
+
+<h3>6.3 迁移数据到另一台服务器</h3>
+
+<pre><code><span class="cmt"># 在源服务器上备份</span>
+<span class="fn">docker</span> <span class="kw">run</span> <span class="flag">--rm</span> \
+  <span class="flag">-v</span> <span class="val">db-data:/data</span> \
+  <span class="flag">-v</span> <span class="val">$(pwd):/backup</span> \
+  <span class="val">alpine</span> \
+  <span class="fn">tar</span> <span class="flag">czf</span> <span class="val">/backup/db-backup.tar.gz</span> <span class="flag">-C</span> <span class="val">/data</span> .
+
+<span class="cmt"># 将 backup.tar.gz 复制到目标服务器</span>
+<span class="fn">scp</span> <span class="val">db-backup.tar.gz</span> <span class="val">user@target-server:/path/to/backup/</span>
+
+<span class="cmt"># 在目标服务器上恢复</span>
+<span class="fn">docker</span> <span class="kw">volume</span> <span class="kw">create</span> <span class="val">db-data</span>
+<span class="fn">docker</span> <span class="kw">run</span> <span class="flag">--rm</span> \
+  <span class="flag">-v</span> <span class="val">db-data:/data</span> \
+  <span class="flag">-v</span> <span class="val">/path/to/backup:/backup</span> \
+  <span class="val">alpine</span> \
+  <span class="fn">tar</span> <span class="flag">xzf</span> <span class="val">/backup/db-backup.tar.gz</span> <span class="flag">-C</span> <span class="val">/data</span></code></pre>
+
+<h2>七、Volume 驱动与存储后端</h2>
+
+<p>Docker 支持插件化的 volume 驱动，允许你将数据存储在不同的后端：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>驱动类型</th>
+      <th>示例</th>
+      <th>适用场景</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>本地驱动（默认）</td>
+      <td><code>local</code></td>
+      <td>单机部署</td>
+    </tr>
+    <tr>
+      <td>网络存储</td>
+      <td>NFS、CIFS</td>
+      <td>多主机共享存储</td>
+    </tr>
+    <tr>
+      <td>云存储</td>
+      <td>AWS EBS、Azure File Storage</td>
+      <td>云环境部署</td>
+    </tr>
+    <tr>
+      <td>分布式存储</td>
+      <td>Ceph、GlusterFS</td>
+      <td>大规模集群</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3>7.1 使用 NFS 驱动示例</h3>
+
+<pre><code><span class="cmt"># 安装 NFS 驱动插件</span>
+<span class="fn">docker</span> <span class="kw">plugin</span> <span class="kw">install</span> <span class="val">vieux/sshfs</span>
+
+<span class="cmt"># 创建使用 NFS 的 volume</span>
+<span class="fn">docker</span> <span class="kw">volume</span> <span class="kw">create</span> \
+  <span class="flag">--driver</span> <span class="val">vieux/sshfs</span> \
+  <span class="flag">-o</span> <span class="val">sshcmd=user@host:/path</span> \
+  <span class="flag">-o</span> <span class="val">password=secret</span> \
+  <span class="val">nfs-volume</span></code></pre>
+
+<div class="callout-deep">
+  <p><strong>深入理解</strong>：Volume 驱动是一个 Docker 插件，实现了特定的 API 接口。当你执行 <code>docker volume create --driver xxx</code> 时，Docker Daemon 会调用该驱动的 API 来创建存储资源。这使得 Docker 可以与各种存储系统无缝集成，而无需修改核心代码。</p>
+</div>
+
+<h2>八、Bind Mount 的性能优势与安全风险</h2>
+
+<h3>8.1 性能考虑</h3>
+
+<p>在 Linux 宿主机上，Bind Mounts 的性能通常很好，因为它直接使用宿主机的文件系统。但在 macOS 和 Windows 上使用 Docker Desktop 时，情况有所不同：</p>
+
+<ul>
+  <li><strong>macOS</strong>：Docker Desktop 使用 gRPC-FUSE 或 osxfs 进行文件同步，大量小文件的读写性能较差</li>
+  <li><strong>Windows</strong>：使用 SMB 或 9p 协议，性能也受到影响</li>
+</ul>
+
+<p>解决方案：</p>
+<ol>
+  <li>在 macOS/Windows 上开发时，将代码放在 WSL2（Windows）或使用 Mutagen 等工具加速同步</li>
+  <li>避免在 Bind Mount 中进行大量的文件 I/O 操作（如 <code>node_modules</code>）</li>
+  <li>对于依赖目录，使用 anonymous volume 覆盖：<code>-v /app/node_modules</code></li>
+</ol>
+
+<pre><code><span class="cmt"># 在 macOS 上优化 Node.js 开发</span>
+<span class="fn">docker</span> <span class="kw">run</span> <span class="flag">-d</span> \
+  <span class="flag">-v</span> <span class="val">$(pwd):/app</span> \
+  <span class="flag">-v</span> <span class="val">/app/node_modules</span> \
+  <span class="val">node:18-alpine</span> \
+  <span class="fn">npm</span> run dev</code></pre>
+
+<p>第二行的 <code>-v /app/node_modules</code> 会创建一个匿名卷覆盖 <code>/app/node_modules</code> 目录，这样 <code>node_modules</code> 就存储在 Docker 管理的 volume 中，而不是通过 Bind Mount 同步，性能大幅提升。</p>
+
+<h3>8.2 安全风险</h3>
+
+<div class="callout-pitfall">
+  <p><strong>危险操作</strong>：挂载敏感的系统目录</p>
+  <pre><code><span class="cmt"># ❌ 绝对不要这样做</span>
+<span class="fn">docker</span> <span class="kw">run</span> <span class="flag">-v</span> <span class="val">/:/host-root</span> <span class="val">alpine</span></code></pre>
+  <p>这会将宿主机的整个根文件系统挂载到容器中，容器内的 root 用户可以读取和修改宿主机的任何文件，包括 <code>/etc/shadow</code>、SSH 密钥等。</p>
+</div>
+
+<p>最佳实践：</p>
+<ul>
+  <li>只挂载必要的目录，不要挂载整个根目录</li>
+  <li>使用只读挂载（<code>:ro</code>）当不需要写入时</li>
+  <li>避免挂载包含敏感信息的目录（如 <code>~/.ssh</code>、<code>/etc</code>）</li>
+  <li>在生产环境中优先使用 Volumes</li>
+</ul>
+
+<h2>九、动手实践</h2>
+
+<h3>练习：为 WordPress 配置数据持久化</h3>
+
+<p>WordPress 需要两个持久化存储：</p>
+<ol>
+  <li>数据库数据（MySQL）</li>
+  <li>WordPress 上传的文件（wp-content/uploads）</li>
+</ol>
+
+<pre><code><span class="cmt"># 1. 创建 volumes</span>
+<span class="fn">docker</span> <span class="kw">volume</span> <span class="kw">create</span> <span class="val">wp-db-data</span>
+<span class="fn">docker</span> <span class="kw">volume</span> <span class="kw">create</span> <span class="val">wp-uploads</span>
+
+<span class="cmt"># 2. 启动 MySQL 容器</span>
+<span class="fn">docker</span> <span class="kw">run</span> <span class="flag">-d</span> \
+  <span class="flag">--name</span> <span class="val">wordpress-db</span> \
+  <span class="flag">-v</span> <span class="val">wp-db-data:/var/lib/mysql</span> \
+  <span class="flag">-e</span> <span class="val">MYSQL_ROOT_PASSWORD</span>=<span class="str">secret</span> \
+  <span class="flag">-e</span> <span class="val">MYSQL_DATABASE</span>=<span class="str">wordpress</span> \
+  <span class="val">mysql:8</span>
+
+<span class="cmt"># 3. 启动 WordPress 容器</span>
+<span class="fn">docker</span> <span class="kw">run</span> <span class="flag">-d</span> \
+  <span class="flag">--name</span> <span class="val">wordpress</span> \
+  <span class="flag">-v</span> <span class="val">wp-uploads:/var/www/html/wp-content/uploads</span> \
+  <span class="flag">-p</span> <span class="num">8080</span>:<span class="num">80</span> \
+  <span class="flag">--link</span> <span class="val">wordpress-db:mysql</span> \
+  <span class="flag">-e</span> <span class="val">WORDPRESS_DB_HOST</span>=<span class="str">mysql</span> \
+  <span class="flag">-e</span> <span class="val">WORDPRESS_DB_USER</span>=<span class="str">root</span> \
+  <span class="flag">-e</span> <span class="val">WORDPRESS_DB_PASSWORD</span>=<span class="str">secret</span> \
+  <span class="flag">-e</span> <span class="val">WORDPRESS_DB_NAME</span>=<span class="str">wordpress</span> \
+  <span class="val">wordpress:latest</span>
+
+<span class="cmt"># 4. 访问 http://localhost:8080 完成 WordPress 安装</span>
+<span class="cmt"># 5. 上传一些图片和文章</span>
+
+<span class="cmt"># 6. 删除容器（数据仍在 volumes 中）</span>
+<span class="fn">docker</span> <span class="kw">rm</span> <span class="flag">-f</span> <span class="val">wordpress</span> <span class="val">wordpress-db</span>
+
+<span class="cmt"># 7. 重新启动容器，数据仍然存在</span>
+<span class="fn">docker</span> <span class="kw">run</span> <span class="flag">-d</span> \
+  <span class="flag">--name</span> <span class="val">wordpress-db</span> \
+  <span class="flag">-v</span> <span class="val">wp-db-data:/var/lib/mysql</span> \
+  <span class="flag">-e</span> <span class="val">MYSQL_ROOT_PASSWORD</span>=<span class="str">secret</span> \
+  <span class="flag">-e</span> <span class="val">MYSQL_DATABASE</span>=<span class="str">wordpress</span> \
+  <span class="val">mysql:8</span>
+
+<span class="fn">docker</span> <span class="kw">run</span> <span class="flag">-d</span> \
+  <span class="flag">--name</span> <span class="val">wordpress</span> \
+  <span class="flag">-v</span> <span class="val">wp-uploads:/var/www/html/wp-content/uploads</span> \
+  <span class="flag">-p</span> <span class="num">8080</span>:<span class="num">80</span> \
+  <span class="flag">--link</span> <span class="val">wordpress-db:mysql</span> \
+  <span class="flag">-e</span> <span class="val">WORDPRESS_DB_HOST</span>=<span class="str">mysql</span> \
+  <span class="flag">-e</span> <span class="val">WORDPRESS_DB_USER</span>=<span class="str">root</span> \
+  <span class="flag">-e</span> <span class="val">WORDPRESS_DB_PASSWORD</span>=<span class="str">secret</span> \
+  <span class="flag">-e</span> <span class="val">WORDPRESS_DB_NAME</span>=<span class="str">wordpress</span> \
+  <span class="val">wordpress:latest</span>
+
+<span class="cmt"># 8. 刷新页面，之前上传的图片仍然存在</span></code></pre>
+
+<h2>十、互动测验</h2>
+
+<div class="quiz" id="quiz1">
+  <h3>测验：检查你的理解</h3>
+
+  <div class="quiz-question">
+    <p>1. 以下哪种数据管理方式最适合生产环境的数据库存储？</p>
+    <ul class="quiz-options" data-correct="0">
+      <li data-index="0" data-explanation="Volume 由 Docker 统一管理，性能最好，支持备份、迁移、跨容器共享，是生产环境数据库存储的最佳选择。">Volumes</li>
+      <li data-index="1" data-explanation="Bind Mount 直接依赖宿主机路径，可移植性差，不适合生产环境的数据库场景。">Bind Mounts</li>
+      <li data-index="2" data-explanation="tmpfs 数据存储在内存中，容器停止后数据丢失，不适合数据库。">tmpfs</li>
+      <li data-index="3" data-explanation="容器可写层的数据随容器删除而丢失，且性能不如 Volume。">容器的可写层</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question">
+    <p>2. 在开发 Node.js 应用时，如何优化 Bind Mount 的性能？</p>
+    <ul class="quiz-options" data-correct="2">
+      <li data-index="0" data-explanation="将所有文件放在 Bind Mount 中正是导致性能问题的原因——大量小文件（如 node_modules）的同步开销很大。">将所有文件都放在 Bind Mount 中</li>
+      <li data-index="1" data-explanation="host 网络模式与文件挂载性能无关。">使用 host 网络模式</li>
+      <li data-index="2" data-explanation="node_modules 有海量小文件，Bind Mount 的文件同步（尤其是 macOS）会非常慢。用 anonymous volume 覆盖 node_modules 目录后，容器使用镜像内的 node_modules（原生性能），而宿主机代码修改仍能触发热重载。">用 anonymous volume 覆盖 node_modules 目录</li>
+      <li data-index="3" data-explanation="增加内存限制不能解决文件 I/O 性能问题。">增加容器的内存限制</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question">
+    <p>3. 关于 Volume 的生命周期，以下说法正确的是？</p>
+    <ul class="quiz-options" data-correct="1">
+      <li data-index="0" data-explanation="Volume 不随容器删除而自动删除，它的生命周期独立于容器。">Volume 随容器一起创建和删除</li>
+      <li data-index="1" data-explanation="Volume 由 Docker 独立管理，即使创建它的容器被删除，Volume 仍然存在。需要用 docker volume rm 显式删除。">Volume 的生命周期独立于容器</li>
+      <li data-index="2" data-explanation="Named Volume 不会自动删除，这是为了保护数据。要用 docker compose down -v 才能同时删除 Volume。">删除容器时，named volume 会自动删除</li>
+      <li data-index="3" data-explanation="Volume 可以在多个容器之间共享，比如一个容器写入数据，另一个容器读取。">Volume 只能在创建它的容器中使用</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question">
+    <p>4. tmpfs 挂载的主要特点是什么？</p>
+    <ul class="quiz-options" data-correct="3">
+      <li data-index="0" data-explanation="tmpfs 的数据不会永久保存，容器停止就没了。">数据永久保存在磁盘上</li>
+      <li data-index="1" data-explanation="tmpfs 受内存大小限制，不适合存储大文件。">适合存储大型文件</li>
+      <li data-index="2" data-explanation="tmpfs 不能被多个容器共享（每个挂载都是独立的内存实例）。">可以在多个容器之间共享</li>
+      <li data-index="3" data-explanation="tmpfs 挂载将数据存储在宿主机内存中，读写极快，但容器停止后数据自动清除。适合存放敏感信息或临时处理文件。">数据存储在内存中，容器停止后自动清除</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+</div>
+
+<script>
+document.querySelectorAll('.quiz-options').forEach(options => {
+  const correctIndex = parseInt(options.dataset.correct);
+  const feedbackEl = options.nextElementSibling;
+  const items = options.querySelectorAll('li');
+
+  items.forEach(item => {
+    item.addEventListener('click', () => {
+      if (item.classList.contains('correct') || item.classList.contains('wrong')) return;
+
+      const selectedIndex = parseInt(item.dataset.index);
+      const explanation = item.dataset.explanation || '';
+      items.forEach(li => li.style.pointerEvents = 'none');
+
+      if (selectedIndex === correctIndex) {
+        item.classList.add('correct');
+        feedbackEl.innerHTML = '✅ 正确！' + (explanation ? '<br>' + explanation : '');
+        feedbackEl.className = 'quiz-feedback show correct-fb';
+      } else {
+        item.classList.add('wrong');
+        const correctItem = items[correctIndex];
+        correctItem.classList.add('correct');
+        const correctExplanation = correctItem.dataset.explanation || '';
+        feedbackEl.innerHTML = '❌ 不正确。' + (explanation || correctExplanation || '正确答案已标绿。');
+        feedbackEl.className = 'quiz-feedback show wrong-fb';
+      }
+    });
+  });
+});
+</script>
+
+<h2>十一、本课小结</h2>
+
+<p>这一课我们学习了 Docker 的数据持久化机制：</p>
+<ul>
+  <li><strong>为什么容器数据是临时的</strong>：容器的可写层在容器删除时被销毁</li>
+  <li><strong>Volumes</strong>：Docker 管理的存储，适合生产环境，生命周期独立于容器</li>
+  <li><strong>Bind Mounts</strong>：挂载宿主机路径，适合开发环境，但存在安全风险</li>
+  <li><strong>tmpfs</strong>：内存存储，速度快但不持久，适合临时敏感数据</li>
+  <li><strong>数据备份与迁移</strong>：使用临时容器 + tar 命令备份和恢复 volume 数据</li>
+  <li><strong>Volume 驱动</strong>：支持 NFS、云存储等多种后端</li>
+  <li><strong>性能优化</strong>：在 macOS/Windows 上用 anonymous volume 覆盖 node_modules</li>
+</ul>
+
+<p>下一课我们将学习<strong>网络实战与容器编排基础</strong>，掌握如何在实际项目中管理多容器应用的依赖关系和启动顺序。</p>
+
+<div class="lesson-footer">
+  <p>📖 推荐阅读：<a href="https://docs.docker.com/storage/">Docker 存储官方文档</a> | <a href="https://docs.docker.com/storage/volumes/">Volumes 详解</a></p>
+  <p>💡 有疑问？随时向我提问，我会帮你解答任何不清楚的地方。</p>
+  <p>➡️ <a href="0009-network-practice.html">下一课：网络实战与容器编排基础</a></p>
+</div>
+
+</body>
+</html>

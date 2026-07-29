@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Docker 命令速查</title>
+  <link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+
+<h1>Docker 命令速查</h1>
+
+<div class="lesson-meta">
+  <span>参考文档</span>
+  <span>持续更新</span>
+  <span><a href="../CURRICULUM.md">返回课程大纲</a></span>
+</div>
+
+<p>常用 Docker 命令速查表，方便快速查找和使用。</p>
+
+<h2>镜像管理</h2>
+
+<table>
+  <thead>
+    <tr>
+      <th>命令</th>
+      <th>说明</th>
+      <th>示例</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>docker images</td>
+      <td>列出本地镜像</td>
+      <td><code>docker images</code> 或 <code>docker image ls</code></td>
+    </tr>
+    <tr>
+      <td>docker pull</td>
+      <td>拉取镜像</td>
+      <td><code>docker pull nginx:latest</code></td>
+    </tr>
+    <tr>
+      <td>docker push</td>
+      <td>推送镜像到仓库</td>
+      <td><code>docker push myapp:v1.0</code></td>
+    </tr>
+    <tr>
+      <td>docker build</td>
+      <td>构建镜像</td>
+      <td><code>docker build -t myapp .</code></td>
+    </tr>
+    <tr>
+      <td>docker rmi</td>
+      <td>删除镜像</td>
+      <td><code>docker rmi myapp:latest</code></td>
+    </tr>
+    <tr>
+      <td>docker tag</td>
+      <td>给镜像打标签</td>
+      <td><code>docker tag myapp:latest myregistry/myapp:v1.0</code></td>
+    </tr>
+  </tbody>
+</table>
+
+<h2>容器管理</h2>
+
+<table>
+  <thead>
+    <tr>
+      <th>命令</th>
+      <th>说明</th>
+      <th>示例</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>docker run</td>
+      <td>创建并启动容器</td>
+      <td><code>docker run -d --name web nginx</code></td>
+    </tr>
+    <tr>
+      <td>docker ps</td>
+      <td>列出容器</td>
+      <td><code>docker ps</code>（运行中）或 <code>docker ps -a</code>（所有）</td>
+    </tr>
+    <tr>
+      <td>docker start</td>
+      <td>启动已停止的容器</td>
+      <td><code>docker start container_name</code></td>
+    </tr>
+    <tr>
+      <td>docker stop</td>
+      <td>停止容器</td>
+      <td><code>docker stop container_name</code></td>
+    </tr>
+    <tr>
+      <td>docker restart</td>
+      <td>重启容器</td>
+      <td><code>docker restart container_name</code></td>
+    </tr>
+    <tr>
+      <td>docker rm</td>
+      <td>删除容器</td>
+      <td><code>docker rm container_name</code></td>
+    </tr>
+    <tr>
+      <td>docker exec</td>
+      <td>在运行的容器中执行命令</td>
+      <td><code>docker exec -it container_name sh</code></td>
+    </tr>
+    <tr>
+      <td>docker logs</td>
+      <td>查看容器日志</td>
+      <td><code>docker logs container_name</code></td>
+    </tr>
+    <tr>
+      <td>docker stats</td>
+      <td>查看容器资源使用情况</td>
+      <td><code>docker stats</code></td>
+    </tr>
+  </tbody>
+</table>
+
+<h2>网络管理</h2>
+
+<table>
+  <thead>
+    <tr>
+      <th>命令</th>
+      <th>说明</th>
+      <th>示例</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>docker network ls</td>
+      <td>列出网络</td>
+      <td><code>docker network ls</code></td>
+    </tr>
+    <tr>
+      <td>docker network create</td>
+      <td>创建网络</td>
+      <td><code>docker network create mynet</code></td>
+    </tr>
+    <tr>
+      <td>docker network connect</td>
+      <td>连接容器到网络</td>
+      <td><code>docker network connect mynet container_name</code></td>
+    </tr>
+    <tr>
+      <td>docker network disconnect</td>
+      <td>断开容器网络连接</td>
+      <td><code>docker network disconnect mynet container_name</code></td>
+    </tr>
+    <tr>
+      <td>docker network rm</td>
+      <td>删除网络</td>
+      <td><code>docker network rm mynet</code></td>
+    </tr>
+  </tbody>
+</table>
+
+<h2>存储管理</h2>
+
+<table>
+  <thead>
+    <tr>
+      <th>命令</th>
+      <th>说明</th>
+      <th>示例</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>docker volume ls</td>
+      <td>列出存储卷</td>
+      <td><code>docker volume ls</code></td>
+    </tr>
+    <tr>
+      <td>docker volume create</td>
+      <td>创建存储卷</td>
+      <td><code>docker volume create myvolume</code></td>
+    </tr>
+    <tr>
+      <td>docker volume rm</td>
+      <td>删除存储卷</td>
+      <td><code>docker volume rm myvolume</code></td>
+    </tr>
+    <tr>
+      <td>docker volume prune</td>
+      <td>清理未使用的存储卷</td>
+      <td><code>docker volume prune</code></td>
+    </tr>
+  </tbody>
+</table>
+
+<h2>系统管理</h2>
+
+<table>
+  <thead>
+    <tr>
+      <th>命令</th>
+      <th>说明</th>
+      <th>示例</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>docker info</td>
+      <td>显示系统信息</td>
+      <td><code>docker info</code></td>
+    </tr>
+    <tr>
+      <td>docker version</td>
+      <td>显示版本信息</td>
+      <td><code>docker version</code></td>
+    </tr>
+    <tr>
+      <td>docker system df</td>
+      <td>显示磁盘使用情况</td>
+      <td><code>docker system df</code></td>
+    </tr>
+    <tr>
+      <td>docker system prune</td>
+      <td>清理未使用的资源</td>
+      <td><code>docker system prune</code>（谨慎使用）</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2>常用参数</h2>
+
+<table>
+  <thead>
+    <tr>
+      <th>参数</th>
+      <th>说明</th>
+      <th>示例</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>-d</td>
+      <td>后台运行</td>
+      <td><code>docker run -d nginx</code></td>
+    </tr>
+    <tr>
+      <td>-it</td>
+      <td>交互式模式</td>
+      <td><code>docker run -it ubuntu bash</code></td>
+    </tr>
+    <tr>
+      <td>-p</td>
+      <td>端口映射</td>
+      <td><code>docker run -p 8080:80 nginx</code></td>
+    </tr>
+    <tr>
+      <td>-v</td>
+      <td>挂载卷</td>
+      <td><code>docker run -v /host/path:/container/path nginx</code></td>
+    </tr>
+    <tr>
+      <td>-e</td>
+      <td>设置环境变量</td>
+      <td><code>docker run -e ENV_VAR=value nginx</code></td>
+    </tr>
+    <tr>
+      <td>--name</td>
+      <td>指定容器名称</td>
+      <td><code>docker run --name myweb nginx</code></td>
+    </tr>
+    <tr>
+      <td>--rm</td>
+      <td>容器退出后自动删除</td>
+      <td><code>docker run --rm alpine echo hello</code></td>
+    </tr>
+    <tr>
+      <td>--network</td>
+      <td>指定网络</td>
+      <td><code>docker run --network mynet nginx</code></td>
+    </tr>
+  </tbody>
+</table>
+
+<h2>镜像构建最佳实践</h2>
+
+<ul>
+  <li><strong>利用构建缓存</strong>：将变化较少的层放在 Dockerfile 前面</li>
+  <li><strong>多阶段构建</strong>：减少最终镜像大小</li>
+  <li><strong>.dockerignore</strong>：排除不必要的文件</li>
+  <li><strong>最小化层数</strong>：合并相关的 RUN 指令</li>
+  <li><strong>使用 .dockerignore</strong>：提高构建效率</li>
+</ul>
+
+<h2>安全建议</h2>
+
+<ul>
+  <li><strong>非 root 用户</strong>：使用 USER 指令切换到非 root 用户</li>
+  <li><strong>只读根文件系统</strong>：使用 <code>--read-only</code> 标志</li>
+  <li><strong>限制资源</strong>：使用 <code>--memory</code>、<code>--cpus</code> 限制资源使用</li>
+  <li><strong>定期更新基础镜像</strong>：及时获取安全补丁</li>
+  <li><strong>扫描镜像</strong>：使用 trivy、docker scan 等工具</li>
+</ul>
+
+</body>
+</html>

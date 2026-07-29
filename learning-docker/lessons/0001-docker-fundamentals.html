@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Docker 核心概念与架构</title>
+  <link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+
+<h1>Docker 核心概念与架构</h1>
+
+<div class="lesson-meta">
+  <span>阶段：第一阶段 · 第 1 课</span>
+  <span>预计用时：30 分钟</span>
+  <span><a href="../CURRICULUM.md">返回课程大纲</a></span>
+</div>
+<div class="progress-bar">
+  <div class="progress-step active"></div>
+  <div class="progress-step"></div>
+  <div class="progress-step"></div>
+  <div class="progress-step"></div>
+  <div class="progress-step"></div>
+  <div class="progress-step"></div>
+</div>
+
+
+<p>在开始编写 Dockerfile 和 docker-compose.yml 之前，我们需要先建立正确的容器心智模型。很多 Docker 初学者的困惑都源于对核心概念理解不清。这一课将帮你理清：什么是镜像？什么是容器？它们和虚拟机有什么区别？Docker 是如何工作的？</p>
+
+<h2>一、容器 vs 虚拟机：本质区别</h2>
+
+<p>很多人第一次接触 Docker 时会问："容器不就是轻量级的虚拟机吗？"这个类比有一定道理，但不够准确。让我们先看一张对比图：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>维度</th>
+      <th>虚拟机（VM）</th>
+      <th>容器（Container）</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>隔离级别</td>
+      <td>硬件级隔离（Hypervisor）</td>
+      <td>进程级隔离（OS 内核）</td>
+    </tr>
+    <tr>
+      <td>启动速度</td>
+      <td>分钟级</td>
+      <td>秒级甚至毫秒级</td>
+    </tr>
+    <tr>
+      <td>资源开销</td>
+      <td>每个 VM 需要完整 OS，GB 级</td>
+      <td>共享宿主 OS，MB 级</td>
+    </tr>
+    <tr>
+      <td>性能损耗</td>
+      <td>5%~15%</td>
+      <td>接近原生（&lt;2%）</td>
+    </tr>
+    <tr>
+      <td>移植性</td>
+      <td>依赖 Hypervisor 类型</td>
+      <td>一次构建，到处运行</td>
+    </tr>
+  </tbody>
+</table>
+
+<p>虚拟机的本质是在物理机上模拟出一套完整的"假硬件"，然后在上面安装一个完整的操作系统（Guest OS）。而容器直接运行在宿主机的内核上，通过 Linux 的<strong>命名空间（Namespace）</strong>实现隔离，通过<strong>cgroups</strong>实现资源限制。</p>
+
+<div class="callout-analogy">
+  <p><strong>前端类比</strong>：虚拟机就像给每个应用分配一台独立的笔记本电脑 —— 每台电脑都有自己的操作系统、文件系统、网络配置。容器则像是在同一台电脑上开多个浏览器标签页 —— 共享同一个操作系统内核，但每个标签页之间互相隔离，互不干扰。</p>
+</div>
+
+<div class="callout-deep">
+  <p><strong>深入理解</strong>：容器的"隔离"不是绝对的。因为所有容器共享同一个内核，如果某个容器内的进程触发了内核漏洞，理论上可以影响到其他容器甚至宿主机。这就是为什么生产环境中还需要额外的安全措施（如 seccomp、AppArmor、SELinux）。相比之下，虚拟机的隔离更强，因为每个 VM 有自己独立的内核。</p>
+</div>
+
+<h2>二、Docker 架构：三个核心组件</h2>
+
+<p>Docker 采用客户端-服务器（Client-Server）架构，由三个核心组件组成：</p>
+
+<h3>1. Docker Daemon（守护进程）</h3>
+
+<p>Docker Daemon（<code>dockerd</code>）是 Docker 的核心服务，运行在后台。它负责：</p>
+<ul>
+  <li>管理镜像、容器、网络、存储卷等资源</li>
+  <li>监听 Docker API 请求</li>
+  <li>执行容器的创建、启动、停止等操作</li>
+</ul>
+
+<p>Daemon 默认通过 Unix Socket（<code>/var/run/docker.sock</code>）接收命令，也可以配置为通过 TCP 端口接收远程请求。</p>
+
+<h3>2. Docker CLI（命令行工具）</h3>
+
+<p>Docker CLI（<code>docker</code> 命令）是用户与 Docker 交互的主要方式。当你输入 <code>docker run</code>、<code>docker ps</code> 等命令时，CLI 会将这些命令转换为 API 请求发送给 Daemon。</p>
+
+<h3>3. Docker Registry（镜像仓库）</h3>
+
+<p>Registry 是存放镜像的地方。最著名的是 <a href="https://hub.docker.com/">Docker Hub</a>，类似前端的 npm registry。你也可以搭建私有 Registry（如 Harbor）用于企业内部使用。</p>
+
+<div class="callout-analogy">
+  <p><strong>前端类比</strong>：Docker Daemon ≈ Node.js 运行时，Docker CLI ≈ npm 命令，Docker Registry ≈ npm registry。你用 npm install 从 registry 下载包，用 node 运行代码；同理，你用 docker pull 从 registry 拉取镜像，用 docker run 运行容器。</p>
+</div>
+
+<h2>三、镜像（Image）与容器（Container）</h2>
+
+<p>这是 Docker 中最核心的两个概念，也是初学者最容易混淆的地方。</p>
+
+<h3>镜像：只读模板</h3>
+
+<p>镜像是一个<strong>只读的模板</strong>，包含了运行应用所需的一切：代码、运行时环境、系统工具、库文件、配置文件。镜像本身不能运行，它是静态的。</p>
+
+<p>镜像的关键特性：</p>
+<ul>
+  <li><strong>不可变</strong>：一旦构建完成，镜像的内容就不能改变</li>
+  <li><strong>分层结构</strong>：镜像由多个层（layer）叠加而成，每一层都是只读的</li>
+  <li><strong>可复用</strong>：多个容器可以基于同一个镜像启动</li>
+</ul>
+
+<h3>容器：运行中的实例</h3>
+
+<p>容器是镜像的<strong>运行实例</strong>。当你执行 <code>docker run</code> 时，Docker 会在镜像的最上层添加一个可写层（writable layer），然后启动容器进程。</p>
+
+<p>容器的关键特性：</p>
+<ul>
+  <li><strong>临时性</strong>：容器停止后，可写层中的数据会丢失（除非使用 Volume）</li>
+  <li><strong>隔离性</strong>：每个容器有独立的文件系统、网络、进程空间</li>
+  <li><strong>一次性</strong>：容器应该被视为"用完即弃"的资源，不要在其中保存重要数据</li>
+</ul>
+
+<div class="callout-analogy">
+  <p><strong>前端类比</strong>：镜像 ≈ npm 包（或 webpack 构建产物 bundle.js），容器 ≈ 运行中的 Node.js 进程。npm 包是静态的、不可变的，你可以用它启动多个 Node 进程；同样，镜像是静态的，你可以用它启动多个容器。Node 进程重启后内存中的数据会丢失，容器重启后可写层的数据也会丢失。</p>
+</div>
+
+<div class="callout-pitfall">
+  <p><strong>避坑指南</strong>：不要在容器中保存重要数据！很多新手会在容器内修改配置文件、写入数据库文件，然后发现容器删除后数据全丢了。正确做法是使用 Volume 或 Bind Mount 将数据持久化到宿主机。</p>
+</div>
+
+<h2>四、动手实践：第一个容器</h2>
+
+<p>现在我们来实际操作一下。打开终端，执行以下命令：</p>
+
+<pre><code><span class="fn">docker</span> <span class="kw">run</span> <span class="flag">--rm</span> <span class="flag">-it</span> <span class="val">alpine:latest</span> <span class="fn">sh</span></code></pre>
+
+<p>这条命令的含义：</p>
+<ul>
+  <li><code>docker run</code>：创建并启动一个容器</li>
+  <li><code>--rm</code>：容器退出后自动删除（不留垃圾）</li>
+  <li><code>-it</code>：交互式模式（<code>-i</code> 保持标准输入，<code>-t</code> 分配伪终端）</li>
+  <li><code>alpine:latest</code>：使用的镜像（Alpine Linux，一个超轻量的 Linux 发行版，仅 5MB）</li>
+  <li><code>sh</code>：容器启动后执行的命令（这里是 shell）</li>
+</ul>
+
+<p>执行后你会进入 Alpine 的 shell。试试执行几个命令：</p>
+
+<pre><code><span class="cmt"># 查看当前目录</span>
+<span class="fn">ls</span> -la
+
+<span class="cmt"># 查看进程</span>
+<span class="fn">ps</span> aux
+
+<span class="cmt"># 查看网络接口</span>
+<span class="fn">ifconfig</span>
+
+<span class="cmt"># 退出容器</span>
+<span class="fn">exit</span></code></pre>
+
+<p>注意观察：<code>ps aux</code> 显示的进程非常少，这是因为容器只包含必要的进程，没有宿主机上的那些后台服务。这就是容器的"轻量"之处。</p>
+
+<div class="callout-tip">
+  <p><strong>提示</strong>：如果这是你第一次运行 <code>docker run alpine</code>，Docker 会先从 Docker Hub 下载镜像。下载完成后，后续再运行同样的命令就会直接使用本地缓存的镜像，速度非常快。</p>
+</div>
+
+<h2>五、深入理解：容器背后的 Linux 技术</h2>
+
+<p>容器之所以能实现"隔离"和"限制"，依赖于 Linux 内核的两个核心特性：<strong>命名空间（Namespaces）</strong>和<strong>控制组（cgroups）</strong>。</p>
+
+<h3>命名空间：隔离</h3>
+
+<p>命名空间让进程"看到"的是一个隔离的环境。Linux 提供了多种命名空间：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>命名空间</th>
+      <th>隔离内容</th>
+      <th>Docker 中的作用</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>PID</td>
+      <td>进程 ID</td>
+      <td>容器内的进程看不到宿主机的其他进程</td>
+    </tr>
+    <tr>
+      <td>NET</td>
+      <td>网络设备、栈、端口</td>
+      <td>容器有独立的网络接口和 IP</td>
+    </tr>
+    <tr>
+      <td>MNT</td>
+      <td>挂载点</td>
+      <td>容器有独立的文件系统视图</td>
+    </tr>
+    <tr>
+      <td>UTS</td>
+      <td>主机名和域名</td>
+      <td>容器可以有独立的主机名</td>
+    </tr>
+    <tr>
+      <td>IPC</td>
+      <td>进程间通信</td>
+      <td>容器内的 IPC 资源独立</td>
+    </tr>
+    <tr>
+      <td>USER</td>
+      <td>用户和组 ID</td>
+      <td>容器内可以有独立的用户映射</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3>cgroups：资源限制</h3>
+
+<p>cgroups（control groups）用来限制进程可以使用的资源上限，包括：</p>
+<ul>
+  <li>CPU：限制 CPU 使用率或分配特定的 CPU 核心</li>
+  <li>内存：限制最大内存使用量</li>
+  <li>磁盘 I/O：限制读写速度</li>
+  <li>网络带宽：限制网络吞吐量</li>
+</ul>
+
+<p>在 Docker 中，你可以通过 <code>--cpus</code>、<code>--memory</code> 等参数来设置这些限制：</p>
+
+<pre><code><span class="fn">docker</span> <span class="kw">run</span> <span class="flag">--cpus</span>=<span class="num">0.5</span> <span class="flag">--memory</span>=<span class="num">256m</span> <span class="val">alpine:latest</span> <span class="fn">sh</span></code></pre>
+
+<p>这条命令限制了容器最多使用 0.5 个 CPU 核心和 256MB 内存。</p>
+
+<h3>联合文件系统（UnionFS）</h3>
+
+<p>UnionFS 是 Docker 镜像分层的基础。它将多个文件系统层叠加在一起，形成一个统一的视图。最关键的特性是<strong>Copy-on-Write（写时复制）</strong>：</p>
+<ul>
+  <li>读取文件时，从最顶层往下查找，找到第一个匹配的就返回</li>
+  <li>修改文件时，先将文件从只读层复制到可写层，然后在可写层中修改</li>
+  <li>删除文件时，在可写层创建一个"白出"（whiteout）标记，隐藏下层文件</li>
+</ul>
+
+<div class="callout-deep">
+  <p><strong>深入理解</strong>：Docker 默认使用 <code>overlay2</code> 作为存储驱动（storage driver）。overlay2 是 UnionFS 的一种实现，它在性能和兼容性之间取得了很好的平衡。你可以通过 <code>docker info</code> 查看当前使用的存储驱动。在 Linux 上通常是 overlay2，在 macOS 上是 virtiofs（通过虚拟化层实现）。</p>
+</div>
+
+<h2>六、常见误区澄清</h2>
+
+<div class="callout-pitfall">
+  <p><strong>误区 1</strong>："容器就是轻量级虚拟机"<br>
+  纠正：容器和虚拟机的隔离机制完全不同。容器共享宿主机内核，没有自己的操作系统，因此更轻量但也更安全边界更模糊。</p>
+</div>
+
+<div class="callout-pitfall">
+  <p><strong>误区 2</strong>："容器里可以随便改，反正删了重来就行"<br>
+  纠正：虽然容器确实是一次性的，但频繁重建容器会降低开发效率。正确做法是通过 Dockerfile 定义好镜像，而不是在容器内手动修改。</p>
+</div>
+
+<div class="callout-pitfall">
+  <p><strong>误区 3</strong>："Docker 只能在 Linux 上运行"<br>
+  纠正：Docker Desktop for Mac/Windows 通过轻量级虚拟机（LinuxKit）提供 Linux 内核支持，用户体验上和 Linux 几乎没有差别。但在生产环境中，建议直接使用 Linux 服务器以获得最佳性能。</p>
+</div>
+
+<h2>七、互动测验</h2>
+
+<div class="quiz" id="quiz1">
+  <h3>测验：检查你的理解</h3>
+
+  <div class="quiz-question">
+    <p>1. 关于镜像和容器的关系，以下说法正确的是？</p>
+    <ul class="quiz-options" data-correct="2">
+      <li data-index="0" data-explanation="说反了。容器才是镜像的运行实例，镜像本身只是静态模板。">镜像是容器的运行实例</li>
+      <li data-index="1" data-explanation="恰好相反——镜像层是只读的，容器在镜像之上添加了可写层。">容器是只读的，镜像是可写的</li>
+      <li data-index="2" data-explanation="镜像是只读模板，容器是运行实例。镜像提供文件系统和配置，容器在其上添加可写层并运行进程。">镜像是只读模板，容器是运行实例</li>
+      <li data-index="3" data-explanation="镜像和容器是不同的概念——镜像是模板，容器是模板的运行实例，就像类和对象的关系。">镜像和容器是完全相同的概念</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question">
+    <p>2. Docker 实现隔离主要依赖哪项 Linux 技术？</p>
+    <ul class="quiz-options" data-correct="1">
+      <li data-index="0" data-explanation="Docker 不使用硬件虚拟化（KVM），而是操作系统级别的隔离，更轻量。">KVM 虚拟化</li>
+      <li data-index="1" data-explanation="命名空间（Namespaces）提供进程隔离，让每个容器拥有独立的 PID、网络、文件系统等视图。">命名空间（Namespaces）</li>
+      <li data-index="2" data-explanation="SELinux 可以增强安全性，但不是 Docker 实现容器隔离的核心机制。">SELinux 安全模块</li>
+      <li data-index="3" data-explanation="LVM 是存储管理技术，与容器隔离无关。">LVM 逻辑卷管理</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question">
+    <p>3. 容器停止后，可写层中的数据会发生什么？</p>
+    <ul class="quiz-options" data-correct="2">
+      <li data-index="0" data-explanation="容器停止后可写层不会自动保存，数据会丢失（除非使用了 Volume）。">自动保存到宿主机硬盘</li>
+      <li data-index="1" data-explanation="镜像层是只读的，容器无法将数据写回镜像层。">同步到镜像的只读层</li>
+      <li data-index="2" data-explanation="容器停止后可写层数据会丢失。生产环境应使用 Volume 来持久化重要数据。">丢失（除非使用了 Volume）</li>
+      <li data-index="3" data-explanation="Docker 不会自动上传任何数据，这需要手动操作。">上传到 Docker Hub</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+</div>
+
+<script>
+document.querySelectorAll('.quiz-options').forEach(options => {
+  const correctIndex = parseInt(options.dataset.correct);
+  const feedbackEl = options.nextElementSibling;
+  const items = options.querySelectorAll('li');
+
+  items.forEach(item => {
+    item.addEventListener('click', () => {
+      if (item.classList.contains('correct') || item.classList.contains('wrong')) return;
+
+      const selectedIndex = parseInt(item.dataset.index);
+      const explanation = item.dataset.explanation || '';
+      items.forEach(li => li.style.pointerEvents = 'none');
+
+      if (selectedIndex === correctIndex) {
+        item.classList.add('correct');
+        feedbackEl.innerHTML = '✅ 正确！' + (explanation ? '<br>' + explanation : '');
+        feedbackEl.className = 'quiz-feedback show correct-fb';
+      } else {
+        item.classList.add('wrong');
+        const correctItem = items[correctIndex];
+        correctItem.classList.add('correct');
+        const correctExplanation = correctItem.dataset.explanation || '';
+        feedbackEl.innerHTML = '❌ 不正确。' + (explanation || correctExplanation || '正确答案已标绿。');
+        feedbackEl.className = 'quiz-feedback show wrong-fb';
+      }
+    });
+  });
+});
+</script>
+
+<h2>八、本课小结</h2>
+
+<p>这一课我们建立了 Docker 的核心心智模型：</p>
+<ul>
+  <li><strong>容器 vs 虚拟机</strong>：容器共享宿主机内核，通过命名空间隔离、cgroups 限制资源，比虚拟机更轻量</li>
+  <li><strong>Docker 架构</strong>：Daemon（服务端）、CLI（客户端）、Registry（镜像仓库）三者协作</li>
+  <li><strong>镜像与容器</strong>：镜像是只读模板，容器是运行实例；镜像不可变，容器可写但临时</li>
+  <li><strong>底层技术</strong>：命名空间实现隔离，cgroups 实现资源限制，UnionFS 实现镜像分层</li>
+</ul>
+
+<p>下一课我们将深入探讨<strong>镜像分层与存储</strong>，理解 Docker 如何通过分层机制实现高效的镜像构建和缓存。</p>
+
+<div class="lesson-footer">
+  <p>📖 推荐阅读：<a href="https://docs.docker.com/get-started/overview/">Docker 官方概览文档</a></p>
+  <p>💡 有疑问？随时向我提问，我会帮你解答任何不清楚的地方。</p>
+  <p>➡️ <a href="0002-image-layers-and-storage.html">下一课：镜像分层与存储</a></p>
+</div>
+
+</body>
+</html>

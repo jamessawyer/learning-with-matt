@@ -1,0 +1,664 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>安全与最佳实践</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <script>mermaid.initialize({ startOnLoad: true });</script>
+</head>
+<body>
+
+<h1>安全与最佳实践</h1>
+
+<div class="lesson-meta">
+  <span>阶段：第二阶段 · 第 6 课</span>
+  <span>预计用时：35 分钟</span>
+  <span><a href="../CURRICULUM.md">返回课程大纲</a></span>
+</div>
+<div class="progress-bar">
+  <div class="progress-step done"></div>
+  <div class="progress-step active"></div>
+  <div class="progress-step"></div>
+  <div class="progress-step"></div>
+  <div class="progress-step"></div>
+  <div class="progress-step"></div>
+</div>
+
+
+<p>在前几课中，我们学会了如何编写 Dockerfile、优化镜像大小。但仅仅"能跑"是不够的 —— 生产环境中，容器安全至关重要。这一课将深入探讨 Docker 安全的最佳实践：如何避免以 root 身份运行容器？如何安全管理敏感信息？如何防止容器逃逸？掌握这些知识，你才能放心地将应用部署到生产环境。</p>
+
+<h2>一、为什么需要关注容器安全？</h2>
+
+<p>很多人认为容器是"沙盒"，天然就是安全的。这是一个危险的误解。虽然容器通过命名空间实现了隔离，但它<strong>共享宿主机内核</strong>，如果配置不当，攻击者可能：</p>
+<ul>
+  <li>从容器内逃逸到宿主机，获取宿主机的控制权</li>
+  <li>窃取容器中存储的敏感信息（数据库密码、API Key）</li>
+  <li>利用容器作为跳板，攻击同一网络中的其他服务</li>
+  <li>消耗过多资源导致宿主机崩溃（DoS 攻击）</li>
+</ul>
+
+<div class="callout-pitfall">
+  <p><strong>避坑指南</strong>：不要相信"容器默认就是安全的"。Docker 的默认配置偏向于易用性而非安全性。生产环境中，你必须主动采取安全措施，遵循最小权限原则（Principle of Least Privilege）。</p>
+</div>
+
+<h2>二、非 root 用户运行容器</h2>
+
+<p>Docker 容器默认以 root 用户身份运行。这意味着如果攻击者成功入侵你的应用，他们将以 root 权限在容器内执行任意命令。虽然容器内的 root 不等同于宿主机的 root，但这仍然大大增加了风险。</p>
+
+<h3>2.1 在 Dockerfile 中创建非 root 用户</h3>
+
+<p>最佳实践是在构建镜像时创建一个专用的非特权用户，并在运行时切换到该用户：</p>
+
+<pre><code><span class="kw">FROM</span> <span class="val">node:18-alpine</span>
+
+<span class="cmt"># 创建工作目录</span>
+<span class="kw">WORKDIR</span> <span class="val">/app</span>
+
+<span class="cmt"># 复制依赖文件并安装（此时还是 root，可以全局安装）</span>
+<span class="kw">COPY</span> package*.json ./
+<span class="kw">RUN</span> npm ci --production
+
+<span class="cmt"># 创建非 root 用户和组</span>
+<span class="kw">RUN</span> addgroup -g 1001 -S appgroup && \
+    adduser -u 1001 -S appuser -G appgroup
+
+<span class="cmt"># 复制应用代码</span>
+<span class="kw">COPY</span> . .
+
+<span class="cmt"># 更改文件所有权，确保非 root 用户可以访问</span>
+<span class="kw">RUN</span> chown -R appuser:appgroup /app
+
+<span class="cmt"># 切换到非 root 用户</span>
+<span class="kw">USER</span> <span class="val">appuser</span>
+
+<span class="cmt"># 暴露端口</span>
+<span class="kw">EXPOSE</span> <span class="num">3000</span>
+
+<span class="cmt"># 启动应用</span>
+<span class="kw">CMD</span> [<span class="str">"node"</span>, <span class="str">"server.js"</span>]</code></pre>
+
+<p>关键点解释：</p>
+<ul>
+  <li><code>addgroup</code> 和 <code>adduser</code>：Alpine Linux 中创建组和用户的命令（Debian/Ubuntu 中使用 <code>groupadd</code> 和 <code>useradd</code>）</li>
+  <li><code>-S</code> 标志：创建系统用户/组（没有家目录、不能登录 shell）</li>
+  <li><code>chown -R</code>：递归更改文件所有权，确保应用用户可以读取所有文件</li>
+  <li><code>USER</code>：切换后续指令和容器运行时的用户身份</li>
+</ul>
+
+<h3>2.2 验证非 root 用户运行</h3>
+
+<p>构建并运行容器后，你可以验证当前用户：</p>
+
+<pre><code><span class="cmt"># 进入运行中的容器</span>
+<span class="fn">docker</span> <span class="kw">exec</span> <span class="flag">-it</span> <span class="val">&lt;container-id&gt;</span> <span class="fn">sh</span>
+
+<span class="cmt"># 查看当前用户</span>
+<span class="fn">whoami</span>
+<span class="cmt"># 输出: appuser</span>
+
+<span class="cmt"># 尝试执行需要 root 权限的命令（应该失败）</span>
+<span class="fn">apt-get</span> update
+<span class="cmt"># 输出: Permission denied</span></code></pre>
+
+<div class="callout-analogy">
+  <p><strong>前端类比</strong>：以 root 运行容器就像用管理员权限运行 Node.js 进程 —— 一旦有漏洞被利用，攻击者可以做任何事情。使用非 root 用户就像用普通用户权限运行，即使被入侵，破坏范围也被限制在该用户的权限范围内。</p>
+</div>
+
+<h3>2.3 固定 UID/GID 的重要性</h3>
+
+<p>注意上面我们使用了固定的 UID（1001）和 GID（1001），而不是让系统自动分配。这样做的好处是：</p>
+<ul>
+  <li>在多阶段构建中，不同阶段的用户 ID 保持一致</li>
+  <li>在使用 Volume 挂载时，可以精确控制文件权限</li>
+  <li>便于审计和追踪（固定的 ID 比动态分配的更可预测）</li>
+</ul>
+
+<h2>三、敏感信息管理</h2>
+
+<p>应用中经常需要处理敏感信息：数据库密码、API Key、JWT Secret 等。将这些信息硬编码在 Dockerfile 或镜像中是极其危险的。</p>
+
+<h3>3.1 绝对不要做的事</h3>
+
+<div class="callout-pitfall">
+  <p><strong>错误示例 1</strong>：在 Dockerfile 中直接写入密码</p>
+  <pre><code><span class="kw">ENV</span> <span class="val">DB_PASSWORD</span>=<span class="str">"super_secret_123"</span></code></pre>
+  <p>问题：任何能访问镜像的人都可以用 <code>docker history</code> 或 <code>docker inspect</code> 看到这个密码。而且它会被永久保存在镜像层中，即使用后面的层覆盖，历史层中仍然存在。</p>
+</div>
+
+<div class="callout-pitfall">
+  <p><strong>错误示例 2</strong>：将包含密码的文件 COPY 进镜像</p>
+  <pre><code><span class="kw">COPY</span> .env /app/.env</code></pre>
+  <p>问题：同上，.env 文件的内容会被永久保存在镜像层中。</p>
+</div>
+
+<h3>3.2 正确做法：运行时注入</h3>
+
+<p>敏感信息应该在<strong>容器运行时</strong>通过以下方式注入：</p>
+
+<h4>方式一：环境变量（适合开发环境）</h4>
+
+<pre><code><span class="cmt"># docker run 时传入</span>
+<span class="fn">docker</span> <span class="kw">run</span> \
+  <span class="flag">-e</span> <span class="val">DB_HOST</span>=<span class="str">"db.example.com"</span> \
+  <span class="flag">-e</span> <span class="val">DB_PASSWORD</span>=<span class="str">"super_secret_123"</span> \
+  <span class="val">myapp:latest</span>
+
+<span class="cmt"># 或使用 .env 文件（但不要提交到版本控制！）</span>
+<span class="fn">docker</span> <span class="kw">run</span> <span class="flag">--env-file</span> <span class="val">.env</span> <span class="val">myapp:latest</span></code></pre>
+
+<p>在代码中读取环境变量：</p>
+
+<pre><code><span class="cmt">// Node.js 示例</span>
+<span class="kw">const</span> dbPassword = process.env.DB_PASSWORD;
+<span class="kw">const</span> dbHost = process.env.DB_HOST;</code></pre>
+
+<h4>方式二：Docker Secrets（适合 Swarm 模式）</h4>
+
+<p>Docker Secrets 是 Docker Swarm 提供的敏感信息管理机制。它将敏感信息加密存储在 Raft 日志中，并以 tmpfs 挂载的方式提供给容器：</p>
+
+<pre><code><span class="cmt"># 创建 secret</span>
+<span class="fn">echo</span> <span class="str">"super_secret_123"</span> | <span class="fn">docker</span> <span class="kw">secret</span> <span class="kw">create</span> <span class="val">db_password</span> -
+
+<span class="cmt"># 在服务中使用 secret</span>
+<span class="fn">docker</span> <span class="kw">service</span> <span class="kw">create</span> \
+  <span class="flag">--secret</span> <span class="val">db_password</span> \
+  <span class="val">myapp:latest</span></code></pre>
+
+<p>在容器中，secret 会以文件形式出现在 <code>/run/secrets/&lt;secret_name&gt;</code>：</p>
+
+<pre><code><span class="cmt">// Node.js 示例</span>
+<span class="kw">const</span> fs = <span class="kw">require</span>(<span class="str">'fs'</span>);
+<span class="kw">const</span> dbPassword = fs.readFileSync(<span class="str">'/run/secrets/db_password'</span>, <span class="str">'utf8'</span>).trim();</code></pre>
+
+<h4>方式三：外部密钥管理服务（生产环境推荐）</h4>
+
+<p>在生产环境中，建议使用专业的密钥管理服务：</p>
+<ul>
+  <li><strong>HashiCorp Vault</strong>：功能强大的密钥管理系统</li>
+  <li><strong>AWS Secrets Manager</strong>：AWS 云平台的密钥管理服务</li>
+  <li><strong>Kubernetes Secrets</strong>：K8s 集群的密钥管理</li>
+  <li><strong>Azure Key Vault</strong>：Azure 云平台的密钥管理</li>
+</ul>
+
+<div class="callout-deep">
+  <p><strong>深入理解</strong>：为什么环境变量也不是最安全的？因为环境变量会出现在 <code>/proc/&lt;pid&gt;/environ</code> 文件中，任何能访问容器进程的人都可以读取。此外，环境变量可能会泄露到日志中（如某些框架的调试日志）。对于高安全要求的场景，应该使用 tmpfs 挂载或外部密钥管理服务。</p>
+</div>
+
+<h3>3.3 敏感信息管理的 Mermaid 流程图</h3>
+
+<div class="mermaid">
+flowchart TD
+    A[敏感信息] --> B{存储位置?}
+    B -->|❌ 禁止| C[Dockerfile ENV]
+    B -->|❌ 禁止| D[COPY .env 进镜像]
+    B -->|✅ 开发环境| E[docker run -e]
+    B -->|✅ Swarm 模式| F[Docker Secrets]
+    B -->|✅ 生产环境| G[Vault / AWS Secrets]
+    
+    C --> H[镜像层永久保存
+docker history 可见]
+    D --> H
+    E --> I[运行时注入
+不留在镜像中]
+    F --> J[加密存储 + tmpfs 挂载]
+    G --> K[专业密钥管理
+审计 + 轮换]
+    
+    H --> L[❌ 安全风险高]
+    I --> M[⚠️ 中等风险
+适合开发]
+    J --> N[✅ 较高安全性]
+    K --> O[✅ 最高安全性
+生产推荐]
+    
+    style H fill:#fee2e2,stroke:#dc2626
+    style L fill:#fee2e2,stroke:#dc2626
+    style M fill:#fffbeb,stroke:#d97706
+    style N fill:#dcfce7,stroke:#16a34a
+    style O fill:#dcfce7,stroke:#16a34a
+</div>
+
+<h2>四、镜像安全扫描</h2>
+
+<p>你的应用镜像可能包含已知漏洞的基础镜像或依赖包。定期扫描镜像可以发现这些安全问题。</p>
+
+<h3>4.1 Trivy：开源镜像扫描工具</h3>
+
+<p><a href="https://github.com/aquasecurity/trivy">Trivy</a> 是最流行的开源容器镜像扫描工具，它可以检测：</p>
+<ul>
+  <li>OS 包漏洞（Alpine、Debian、Ubuntu 等）</li>
+  <li>应用依赖漏洞（npm、pip、maven 等）</li>
+  <li>配置文件中的敏感信息泄露</li>
+  <li>不符合最佳实践的 Dockerfile 指令</li>
+</ul>
+
+<p>安装和使用：</p>
+
+<pre><code><span class="cmt"># 安装 Trivy（macOS）</span>
+<span class="fn">brew</span> install aquasecurity/trivy/trivy
+
+<span class="cmt"># 扫描本地镜像</span>
+<span class="fn">trivy</span> image <span class="val">myapp:latest</span>
+
+<span class="cmt"># 扫描并生成 JSON 报告</span>
+<span class="fn">trivy</span> image <span class="flag">-f</span> <span class="val">json</span> <span class="flag">-o</span> <span class="val">report.json</span> <span class="val">myapp:latest</span>
+
+<span class="cmt"># 只扫描高危漏洞</span>
+<span class="fn">trivy</span> image <span class="flag">--severity</span> <span class="val">HIGH,CRITICAL</span> <span class="val">myapp:latest</span></code></pre>
+
+<p>扫描结果示例：</p>
+
+<pre><code><span class="val">myapp:latest (alpine 3.18.3)</span>
+=====================================
+Total: 3 (UNKNOWN: 0, LOW: 1, MEDIUM: 1, HIGH: 1, CRITICAL: 0)
+
+┌───────────┬──────────────────┬──────────┬───────────────────┬───────────────┐
+│  Library  │ Vulnerability ID │ Severity │ Installed Version │ Fixed Version │
+├───────────┼──────────────────┼──────────┼───────────────────┼───────────────┤
+│ openssl   │ CVE-2023-XXXXX   │ HIGH     │ 3.1.2-r0          │ 3.1.3-r0      │
+│ busybox   │ CVE-2023-YYYYY   │ MEDIUM   │ 1.36.1-r5         │ 1.36.1-r7     │
+│ libssl    │ CVE-2023-ZZZZZ   │ LOW      │ 3.1.2-r0          │ 3.1.3-r0      │
+└───────────┴──────────────────┴──────────┴───────────────────┴───────────────┘</code></pre>
+
+<h3>4.2 Docker Scout（Docker 官方工具）</h3>
+
+<p>Docker Scout 是 Docker 官方推出的镜像分析工具，集成在 Docker Desktop 中：</p>
+
+<pre><code><span class="cmt"># 分析镜像</span>
+<span class="fn">docker</span> <span class="kw">scout</span> <span class="kw">quickview</span> <span class="val">myapp:latest</span>
+
+<span class="cmt"># 生成详细报告</span>
+<span class="fn">docker</span> <span class="kw">scout</span> <span class="kw">cves</span> <span class="val">myapp:latest</span></code></pre>
+
+<h3>4.3 CI/CD 集成</h3>
+
+<p>在 CI/CD 流水线中集成镜像扫描，可以在构建阶段就发现安全问题：</p>
+
+<pre><code><span class="cmt"># GitHub Actions 示例</span>
+<span class="kw">name</span>: <span class="val">Docker Image Scan</span>
+<span class="kw">on</span>: [push]
+
+<span class="kw">jobs</span>:
+  <span class="kw">scan</span>:
+    <span class="kw">runs-on</span>: <span class="val">ubuntu-latest</span>
+    <span class="kw">steps</span>:
+      - <span class="kw">uses</span>: <span class="val">actions/checkout@v3</span>
+      
+      - <span class="kw">name</span>: <span class="val">Build image</span>
+        <span class="kw">run</span>: <span class="val">docker build -t myapp:${{ github.sha }} .</span>
+      
+      - <span class="kw">name</span>: <span class="val">Run Trivy scan</span>
+        <span class="kw">uses</span>: <span class="val">aquasecurity/trivy-action@master</span>
+        <span class="kw">with</span>:
+          <span class="kw">image-ref</span>: <span class="val">'myapp:${{ github.sha }}'</span>
+          <span class="kw">format</span>: <span class="val">'table'</span>
+          <span class="kw">exit-code</span>: <span class="val">'1'</span>
+          <span class="kw">severity</span>: <span class="val">'CRITICAL,HIGH'</span></code></pre>
+
+<div class="callout-tip">
+  <p><strong>提示</strong>：设置 <code>exit-code: '1'</code> 可以让 Trivy 在发现高危漏洞时使 CI 流程失败，阻止有安全问题的镜像被部署。</p>
+</div>
+
+<h2>五、最小权限原则</h2>
+
+<p>最小权限原则（Principle of Least Privilege）要求容器只拥有完成其任务所需的最小权限。以下是几个关键的实践：</p>
+
+<h3>5.1 删除不必要的 Linux Capabilities</h3>
+
+<p>Linux 将 root 权限细分为多个 capabilities（能力），如 <code>NET_BIND_SERVICE</code>（绑定低端口）、<code>SYS_ADMIN</code>（系统管理）等。Docker 默认会给容器一组 capabilities，但你可以通过 <code>--cap-drop</code> 删除不需要的：</p>
+
+<pre><code><span class="cmt"># 删除所有 capabilities，然后只添加需要的</span>
+<span class="fn">docker</span> <span class="kw">run</span> \
+  <span class="flag">--cap-drop</span> <span class="val">ALL</span> \
+  <span class="flag">--cap-add</span> <span class="val">NET_BIND_SERVICE</span> \
+  <span class="val">myapp:latest</span></code></pre>
+
+<p>在 docker-compose.yml 中：</p>
+
+<pre><code><span class="key">version</span>: <span class="str">'3.8'</span>
+<span class="key">services</span>:
+  <span class="key">app</span>:
+    <span class="key">image</span>: <span class="val">myapp:latest</span>
+    <span class="key">cap_drop</span>:
+      - <span class="val">ALL</span>
+    <span class="key">cap_add</span>:
+      - <span class="val">NET_BIND_SERVICE</span></code></pre>
+
+<h3>5.2 以只读模式运行文件系统</h3>
+
+<p>如果应用不需要写入文件系统，可以以只读模式运行：</p>
+
+<pre><code><span class="fn">docker</span> <span class="kw">run</span> \
+  <span class="flag">--read-only</span> \
+  <span class="flag">--tmpfs</span> <span class="val">/tmp</span> \
+  <span class="val">myapp:latest</span></code></pre>
+
+<p><code>--read-only</code> 使容器的根文件系统变为只读，<code>--tmpfs /tmp</code> 在内存中挂载一个临时的 /tmp 目录供应用使用。</p>
+
+<h3>5.3 禁用特权模式</h3>
+
+<div class="callout-pitfall">
+  <p><strong>危险操作</strong>：<code>docker run --privileged</code></p>
+  <p><code>--privileged</code> 标志会给容器几乎等同于宿主机的权限，包括访问所有设备、修改内核参数等。<strong>永远不要在生产环境中使用这个标志</strong>，除非你完全清楚自己在做什么（例如运行 Docker-in-Docker）。</p>
+</div>
+
+<h3>5.4 限制资源使用</h3>
+
+<p>防止单个容器消耗过多资源导致宿主机崩溃：</p>
+
+<pre><code><span class="fn">docker</span> <span class="kw">run</span> \
+  <span class="flag">--cpus</span>=<span class="num">1.0</span> \
+  <span class="flag">--memory</span>=<span class="num">512m</span> \
+  <span class="flag">--memory-swap</span>=<span class="num">512m</span> \
+  <span class="flag">--pids-limit</span>=<span class="num">100</span> \
+  <span class="val">myapp:latest</span></code></pre>
+
+<p>参数说明：</p>
+<ul>
+  <li><code>--cpus</code>：限制 CPU 使用量（1.0 表示 1 个核心）</li>
+  <li><code>--memory</code>：限制最大内存使用量</li>
+  <li><code>--memory-swap</code>：限制内存+swap 总量（设置为与 memory 相同可禁用 swap）</li>
+  <li><code>--pids-limit</code>：限制进程数量（防止 fork bomb 攻击）</li>
+</ul>
+
+<h2>六、容器逃逸防护</h2>
+
+<p>容器逃逸是指攻击者从容器内部突破隔离，获得宿主机的访问权限。虽然这种情况相对罕见，但一旦发生后果严重。</p>
+
+<h3>6.1 常见的容器逃逸方式</h3>
+
+<div class="mermaid">
+flowchart LR
+    A[容器内部] --> B{逃逸途径}
+    B --> C[内核漏洞]
+    B --> D[挂载 Docker Socket]
+    B --> E[特权模式]
+    B --> F[Procfs 滥用]
+    
+    C --> G[Dirty Cow
+CVE-2016-5195]
+    C --> H[runc 漏洞
+CVE-2019-5736]
+    
+    D --> I[通过 socket
+控制 Docker Daemon]
+    
+    E --> J[--privileged
+获得所有能力]
+    
+    F --> K[修改 host PID namespace
+影响宿主机进程]
+    
+    G --> L[✅ 防护: 保持内核更新]
+    H --> L
+    I --> M[✅ 防护: 不要挂载 socket]
+    J --> N[✅ 防护: 禁用 privileged]
+    K --> O[✅ 防护: 使用 user namespace]
+    
+    style L fill:#dcfce7,stroke:#16a34a
+    style M fill:#dcfce7,stroke:#16a34a
+    style N fill:#dcfce7,stroke:#16a34a
+    style O fill:#dcfce7,stroke:#16a34a
+</div>
+
+<h3>6.2 防护措施</h3>
+
+<h4>措施一：保持内核和 Docker 版本更新</h4>
+
+<p>许多容器逃逸漏洞都是通过内核或 Docker 本身的漏洞实现的。定期更新可以修复已知漏洞：</p>
+
+<pre><code><span class="cmt"># 检查 Docker 版本</span>
+<span class="fn">docker</span> <span class="kw">version</span>
+
+<span class="cmt"># 检查内核版本</span>
+<span class="fn">uname</span> -r
+
+<span class="cmt"># 更新 Docker（Ubuntu）</span>
+<span class="fn">sudo</span> apt-get update && <span class="fn">sudo</span> apt-get upgrade docker-ce</code></pre>
+
+<h4>措施二：不要挂载 Docker Socket</h4>
+
+<p>很多教程会让你这样挂载 Docker Socket 以便在容器内控制 Docker：</p>
+
+<pre><code><span class="cmt"># ❌ 危险！不要这样做</span>
+<span class="fn">docker</span> <span class="kw">run</span> \
+  <span class="flag">-v</span> <span class="val">/var/run/docker.sock:/var/run/docker.sock</span> \
+  <span class="val">myapp:latest</span></code></pre>
+
+<p>这样做相当于给了容器控制整个 Docker Daemon 的能力，攻击者可以通过 socket 启动新的特权容器，从而完全控制宿主机。</p>
+
+<p>如果确实需要在容器内使用 Docker（如 CI/CD 场景），可以考虑：</p>
+<ul>
+  <li>使用 <a href="https://github.com/Tecnativa/docker-socket-proxy">Docker Socket Proxy</a> 进行权限过滤</li>
+  <li>使用 Rootless Docker</li>
+</ul>
+
+<h4>措施三：使用 User Namespace Remapping</h4>
+
+<p>User Namespace Remapping 可以将容器内的 root 用户映射到宿主机上的非特权用户，即使攻击者在容器内获得 root 权限，在宿主机上也只是普通用户：</p>
+
+<pre><code><span class="cmt"># /etc/docker/daemon.json</span>
+{
+  <span class="str">"userns-remap"</span>: <span class="str">"default"</span>
+}</code></pre>
+
+<p>重启 Docker Daemon 后生效。</p>
+
+<h4>措施四：启用 Seccomp 和 AppArmor</h4>
+
+<p>Seccomp（Secure Computing Mode）可以限制容器可以调用的系统调用，AppArmor 可以限制容器的文件访问权限。Docker 默认启用了基本的 seccomp 配置文件，但你可以根据需要自定义：</p>
+
+<pre><code><span class="fn">docker</span> <span class="kw">run</span> \
+  <span class="flag">--security-opt</span> <span class="val">seccomp=/path/to/seccomp/profile.json</span> \
+  <span class="flag">--security-opt</span> <span class="val">apparmor=docker-default</span> \
+  <span class="val">myapp:latest</span></code></pre>
+
+<div class="callout-deep">
+  <p><strong>深入理解</strong>：Seccomp 配置文件是一个 JSON 文件，定义了允许/禁止的系统调用列表。Docker 默认的 seccomp 配置文件禁用了约 44 个危险的系统调用（如 <code>mount</code>、<code>umount</code>、<code>ptrace</code>）。你可以通过 <code>docker info</code> 查看当前使用的 seccomp 配置文件。</p>
+</div>
+
+<h2>七、镜像层中的敏感信息泄露</h2>
+
+<p>即使你没有在最终镜像中保留敏感信息，它们可能仍然存在于中间层中。</p>
+
+<h3>7.1 问题示例</h3>
+
+<pre><code><span class="kw">FROM</span> <span class="val">node:18-alpine</span>
+
+<span class="cmt"># ❌ 错误：虽然后面删除了，但密码仍在中间层中</span>
+<span class="kw">COPY</span> .env /app/.env
+<span class="kw">RUN</span> <span class="kw">cat</span> /app/.env | <span class="kw">grep</span> <span class="val">DB_PASSWORD</span> > /tmp/password.txt
+<span class="kw">RUN</span> <span class="kw">rm</span> /app/.env /tmp/password.txt
+
+<span class="kw">CMD</span> [<span class="str">"node"</span>, <span class="str">"server.js"</span>]</code></pre>
+
+<p>虽然最终的镜像中没有 .env 文件，但任何人执行 <code>docker history --no-trunc myapp:latest</code> 都可以看到之前层中的内容。</p>
+
+<h3>7.2 解决方案：多阶段构建或合并 RUN</h3>
+
+<p><strong>方案一：多阶段构建</strong></p>
+
+<pre><code><span class="kw">FROM</span> <span class="val">node:18-alpine</span> <span class="kw">AS</span> <span class="val">builder</span>
+<span class="kw">WORKDIR</span> <span class="val">/app</span>
+<span class="kw">COPY</span> . .
+<span class="kw">RUN</span> npm ci && npm run build
+
+<span class="cmt"># 新阶段，不包含之前的层</span>
+<span class="kw">FROM</span> <span class="val">node:18-alpine</span>
+<span class="kw">WORKDIR</span> <span class="val">/app</span>
+<span class="kw">COPY</span> --from=builder /app/dist ./dist
+<span class="kw">COPY</span> package*.json ./
+<span class="kw">RUN</span> npm ci --production
+<span class="kw">CMD</span> [<span class="str">"node"</span>, <span class="str">"dist/server.js"</span>]</code></pre>
+
+<p><strong>方案二：合并 RUN 指令</strong></p>
+
+<pre><code><span class="kw">FROM</span> <span class="val">node:18-alpine</span>
+<span class="kw">WORKDIR</span> <span class="val">/app</span>
+
+<span class="cmt"># 在同一层中完成下载、解压、清理</span>
+<span class="kw">RUN</span> <span class="kw">wget</span> https://example.com/config.tar.gz && \
+    <span class="kw">tar</span> xzf config.tar.gz && \
+    <span class="kw">rm</span> config.tar.gz && \
+    npm ci</code></pre>
+
+<h2>八、安全检查清单</h2>
+
+<p>在将容器部署到生产环境之前，请对照以下清单进行检查：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>检查项</th>
+      <th>状态</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>✅ 使用非 root 用户运行容器</td>
+      <td>☐</td>
+    </tr>
+    <tr>
+      <td>✅ 敏感信息未硬编码在 Dockerfile 或镜像中</td>
+      <td>☐</td>
+    </tr>
+    <tr>
+      <td>✅ 已使用最新的基础镜像（无已知漏洞）</td>
+      <td>☐</td>
+    </tr>
+    <tr>
+      <td>✅ 已通过 Trivy 或 Docker Scout 扫描镜像</td>
+      <td>☐</td>
+    </tr>
+    <tr>
+      <td>✅ 已删除不必要的 capabilities（--cap-drop ALL）</td>
+      <td>☐</td>
+    </tr>
+    <tr>
+      <td>✅ 未使用 --privileged 标志</td>
+      <td>☐</td>
+    </tr>
+    <tr>
+      <td>✅ 已限制资源使用（CPU、内存、PIDs）</td>
+      <td>☐</td>
+    </tr>
+    <tr>
+      <td>✅ 未挂载 Docker Socket（除非必要）</td>
+      <td>☐</td>
+    </tr>
+    <tr>
+      <td>✅ 已配置健康检查和重启策略</td>
+      <td>☐</td>
+    </tr>
+    <tr>
+      <td>✅ 已使用 .dockerignore 排除敏感文件</td>
+      <td>☐</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2>九、互动测验</h2>
+
+<div class="quiz" id="quiz1">
+  <h3>测验：检查你的理解</h3>
+
+  <div class="quiz-question">
+    <p>1. 关于在 Dockerfile 中处理敏感信息，以下哪种做法是正确的？</p>
+    <ul class="quiz-options" data-correct="2">
+      <li data-index="0" data-explanation="ENV 指令会将密码明文写入镜像层和元数据，任何能 pull 镜像的人都能看到。">使用 ENV 指令设置密码</li>
+      <li data-index="1" data-explanation="COPY .env 会将敏感文件永久包含在镜像中，即使后续删除也能从层历史中恢复。">将 .env 文件 COPY 进镜像</li>
+      <li data-index="2" data-explanation="运行时通过 -e 参数、Docker Secrets 或外部配置中心注入敏感信息，不会留在镜像中，是最安全的做法。">在运行时通过 -e 参数或 secrets 注入</li>
+      <li data-index="3" data-explanation="注释中的内容仍然存在于 Dockerfile 源码中，而且删除注释前的版本已经在 git 历史中了。">将密码写在注释中然后删除注释</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question">
+    <p>2. 以下哪个命令可以删除容器的所有 Linux capabilities？</p>
+    <ul class="quiz-options" data-correct="1">
+      <li data-index="0" data-explanation="--cap-add 用于添加 capability，不是移除。--cap-add NONE 没有实际意义。"><code>--cap-add NONE</code></li>
+      <li data-index="1" data-explanation="--cap-drop ALL 会移除所有 Linux capabilities，然后可以用 --cap-add 只添加需要的，这是最小权限原则的最佳实践。"><code>--cap-drop ALL</code></li>
+      <li data-index="2" data-explanation="--privileged=false 是默认行为，不会移除 capabilities。--privileged=true 反而会赋予所有权限。"><code>--privileged=false</code></li>
+      <li data-index="3" data-explanation="--user nobody 切换运行用户，但不影响 capabilities。"><code>--user nobody</code></li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question">
+    <p>3. 为什么不应该在容器内挂载 Docker Socket（/var/run/docker.sock）？</p>
+    <ul class="quiz-options" data-correct="2">
+      <li data-index="0" data-explanation="挂载 Docker Socket 不会直接影响性能。">会导致容器性能下降</li>
+      <li data-index="1" data-explanation="挂载 Docker Socket 不影响网络功能。">会使容器无法访问网络</li>
+      <li data-index="2" data-explanation="Docker Socket 是 Docker Daemon 的控制接口，挂载它等于给容器 root 级别的控制权。攻击者可以通过 socket 创建特权容器、访问宿主机文件系统，实现容器逃逸。">攻击者可以通过 socket 控制 Docker Daemon，实现容器逃逸</li>
+      <li data-index="3" data-explanation="挂载 Socket 不会导致 Daemon 崩溃，但会带来严重的安全风险。">会导致 Docker Daemon 崩溃</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question">
+    <p>4. 关于镜像层中的敏感信息，以下说法正确的是？</p>
+    <ul class="quiz-options" data-correct="3">
+      <li data-index="0" data-explanation="在 Docker 中，删除文件只是在新层中标记删除，旧层中的数据仍然存在，可以通过 docker diff 查看。">只要最后删除了文件，就不会有安全问题</li>
+      <li data-index="1" data-explanation="所有层（包括中间层）的文件都可以被访问和查看。">只有最终层的文件可以被访问</li>
+      <li data-index="2" data-explanation="Docker 不会自动加密任何层的内容。">Docker 会自动加密包含敏感信息的层</li>
+      <li data-index="3" data-explanation="中间层的内容可以通过 docker history 和 docker save 查看。应使用多阶段构建（敏感信息只存在于不导出的阶段）或在单个 RUN 中创建并使用后合并层。">中间层的内容可以通过 docker history 查看，应使用多阶段构建或合并 RUN</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+</div>
+
+<script>
+document.querySelectorAll('.quiz-options').forEach(options => {
+  const correctIndex = parseInt(options.dataset.correct);
+  const feedbackEl = options.nextElementSibling;
+  const items = options.querySelectorAll('li');
+
+  items.forEach(item => {
+    item.addEventListener('click', () => {
+      if (item.classList.contains('correct') || item.classList.contains('wrong')) return;
+
+      const selectedIndex = parseInt(item.dataset.index);
+      const explanation = item.dataset.explanation || '';
+      items.forEach(li => li.style.pointerEvents = 'none');
+
+      if (selectedIndex === correctIndex) {
+        item.classList.add('correct');
+        feedbackEl.innerHTML = '✅ 正确！' + (explanation ? '<br>' + explanation : '');
+        feedbackEl.className = 'quiz-feedback show correct-fb';
+      } else {
+        item.classList.add('wrong');
+        const correctItem = items[correctIndex];
+        correctItem.classList.add('correct');
+        const correctExplanation = correctItem.dataset.explanation || '';
+        feedbackEl.innerHTML = '❌ 不正确。' + (explanation || correctExplanation || '正确答案已标绿。');
+        feedbackEl.className = 'quiz-feedback show wrong-fb';
+      }
+    });
+  });
+});
+</script>
+
+<h2>十、本课小结</h2>
+
+<p>这一课我们学习了 Docker 安全的最佳实践：</p>
+<ul>
+  <li><strong>非 root 用户</strong>：在 Dockerfile 中创建专用用户，使用 USER 指令切换</li>
+  <li><strong>敏感信息管理</strong>：不在 Dockerfile 或镜像中硬编码，运行时通过环境变量、Secrets 或外部密钥管理服务注入</li>
+  <li><strong>镜像扫描</strong>：使用 Trivy 或 Docker Scout 定期扫描漏洞</li>
+  <li><strong>最小权限原则</strong>：删除不必要的 capabilities，禁用特权模式，限制资源使用</li>
+  <li><strong>容器逃逸防护</strong>：保持内核更新，不挂载 Docker Socket，使用 user namespace remapping</li>
+  <li><strong>镜像层安全</strong>：敏感信息可能留在中间层，使用多阶段构建或合并 RUN 指令</li>
+</ul>
+
+<p>下一课我们将进入<strong>第三阶段：Docker 网络与存储</strong>，学习 Docker 的网络模式和数据持久化机制。</p>
+
+<div class="lesson-footer">
+  <p>📖 推荐阅读：<a href="https://docs.docker.com/engine/security/">Docker 安全官方文档</a> | <a href="https://github.com/aquasecurity/trivy">Trivy GitHub</a></p>
+  <p>💡 有疑问？随时向我提问，我会帮你解答任何不清楚的地方。</p>
+  <p>➡️ <a href="0007-docker-networking.html">下一课：Docker 网络模式</a></p>
+</div>
+
+</body>
+</html>

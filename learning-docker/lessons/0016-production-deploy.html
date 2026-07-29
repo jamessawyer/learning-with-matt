@@ -1,0 +1,904 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>第 16 课：生产部署准备 - Docker Mastery Course</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <script>
+    mermaid.initialize({ startOnLoad: true, theme: 'default' });
+  </script>
+  <style>
+    body { background-color: #fafbfc; }
+    
+    /* Quiz styles for lesson 16 */
+    .quiz {
+      background: #fff;
+      border: 1px solid #d0d7de;
+      border-radius: 12px;
+      padding: 24px;
+      margin: 32px 0;
+    }
+    .quiz h3 {
+      margin-top: 0;
+      font-size: 1.1rem;
+      color: #1a1a2e;
+    }
+    .quiz p {
+      margin-bottom: 16px;
+      line-height: 1.7;
+    }
+    .quiz-options {
+      margin: 16px 0;
+    }
+    .quiz-options label {
+      display: block;
+      padding: 12px 16px;
+      margin-bottom: 8px;
+      border: 1px solid #d0d7de;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: all 0.2s;
+      font-family: 'Inter', -apple-system, 'PingFang SC', sans-serif;
+      font-size: 0.92rem;
+      background: #fafbfc;
+    }
+    .quiz-options label:hover {
+      background: #ddf4ff;
+      border-color: #0969da;
+    }
+    .quiz-options input[type="radio"] {
+      margin-right: 8px;
+    }
+    .quiz button {
+      background: #0969da;
+      color: white;
+      border: none;
+      padding: 10px 20px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-family: 'Inter', -apple-system, 'PingFang SC', sans-serif;
+      font-size: 0.9rem;
+      margin-top: 12px;
+    }
+    .quiz button:hover {
+      background: #0550ae;
+    }
+    .quiz-result {
+      margin-top: 12px;
+      padding: 12px 16px;
+      border-radius: 6px;
+      font-family: 'Inter', -apple-system, 'PingFang SC', sans-serif;
+      font-size: 0.9rem;
+      display: none;
+    }
+    .quiz-result.success {
+      display: block;
+      background: #dcfce7;
+      color: #166534;
+      border: 1px solid #16a34a;
+    }
+    .quiz-result.error {
+      display: block;
+      background: #fee2e2;
+      color: #991b1b;
+      border: 1px solid #dc2626;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="container">
+      <h1>🐳 Docker Mastery Course</h1>
+      <nav>
+        <a href="0015-dev-environment.html">← 第十五课</a>
+        <a href="../CURRICULUM.md">课程大纲</a>
+        <a href="0017-advanced-tricks.html">第十七课 →</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <h1>第 16 课：生产部署准备</h1>
+    
+<div class="progress-bar">
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step active"></div>
+  <div class="progress-step"></div>
+</div>
+
+    <div class="callout-info">
+      <p><strong>本课目标</strong>：掌握生产环境部署的核心技能，包括镜像标签策略、推送到镜像仓库、生产环境 Compose 配置优化、容器资源限制，以及实现零停机部署的滚动更新与回滚策略。</p>
+    </div>
+
+    <h2>一、镜像标签策略</h2>
+
+    <h3>1.1 为什么不能只用 latest？</h3>
+
+    <p>很多开发者习惯使用 <code>latest</code> 标签：</p>
+
+    <pre><code><span class="fn">docker</span> <span class="kw">build</span> <span class="flag">-t</span> <span class="val">myapp:latest</span> <span class="val">.</span>
+<span class="fn">docker</span> <span class="kw">push</span> <span class="val">myapp:latest</span></code></pre>
+
+    <p><strong>问题</strong>：</p>
+    <ul>
+      <li><strong>不可追溯</strong>：无法知道生产环境运行的是哪个版本的代码</li>
+      <li><strong>不可复现</strong>：<code>latest</code> 随时可能变化，无法重现之前的部署</li>
+      <li><strong>回滚困难</strong>：出现问题时不知道回滚到哪个具体版本</li>
+      <li><strong>缓存失效</strong>：Kubernetes 和 Docker 对 <code>latest</code> 标签的缓存策略不同，可能导致意外行为</li>
+    </ul>
+
+    <h3>1.2 语义化版本（SemVer）</h3>
+
+    <p>推荐使用<strong>语义化版本</strong>作为镜像标签：</p>
+
+    <pre><code><span class="cmt"># 格式：MAJOR.MINOR.PATCH</span>
+<span class="fn">docker</span> <span class="kw">build</span> <span class="flag">-t</span> <span class="val">myapp:1.2.3</span> <span class="val">.</span>
+<span class="fn">docker</span> <span class="kw">push</span> <span class="val">myapp:1.2.3</span></code></pre>
+
+    <table>
+      <thead>
+        <tr>
+          <th>部分</th>
+          <th>含义</th>
+          <th>示例</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>MAJOR</td>
+          <td>不兼容的 API 变更</td>
+          <td>1.x.x → 2.0.0</td>
+        </tr>
+        <tr>
+          <td>MINOR</td>
+          <td>向后兼容的功能新增</td>
+          <td>1.2.x → 1.3.0</td>
+        </tr>
+        <tr>
+          <td>PATCH</td>
+          <td>向后兼容的问题修复</td>
+          <td>1.2.3 → 1.2.4</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h3>1.3 多标签策略</h3>
+
+    <p>最佳实践是同时打多个标签：</p>
+
+    <pre><code><span class="cmt"># 构建时打多个标签</span>
+<span class="fn">docker</span> <span class="kw">build</span> \
+  <span class="flag">-t</span> <span class="val">myapp:1.2.3</span> \
+  <span class="flag">-t</span> <span class="val">myapp:1.2</span> \
+  <span class="flag">-t</span> <span class="val">myapp:1</span> \
+  <span class="flag">-t</span> <span class="val">myapp:latest</span> \
+  <span class="val">.</span>
+
+<span class="cmt"># 推送所有标签</span>
+<span class="fn">docker</span> <span class="kw">push</span> <span class="val">myapp:1.2.3</span>
+<span class="fn">docker</span> <span class="kw">push</span> <span class="val">myapp:1.2</span>
+<span class="fn">docker</span> <span class="kw">push</span> <span class="val">myapp:1</span>
+<span class="fn">docker</span> <span class="kw">push</span> <span class="val">myapp:latest</span></code></pre>
+
+    <p><strong>各标签的用途</strong>：</p>
+    <ul>
+      <li><code>1.2.3</code>：精确版本，用于生产环境部署和回滚</li>
+      <li><code>1.2</code>：小版本，用于获取最新的 patch 更新</li>
+      <li><code>1</code>：大版本，用于获取最新的 minor 更新</li>
+      <li><code>latest</code>：始终指向最新稳定版，用于快速测试</li>
+    </ul>
+
+    <div class="callout-analogy">
+      <p><strong>前端类比</strong>：这类似于 npm 包的版本管理。<code>1.2.3</code> 是精确版本，<code>^1.2.3</code> 允许自动升级 patch 和 minor，<code>latest</code> 是默认安装的版本。</p>
+    </div>
+
+    <h3>1.4 Git Commit SHA 作为标签</h3>
+
+    <p>对于需要精确追溯的场景，可以使用 Git commit SHA 作为标签：</p>
+
+    <pre><code><span class="cmt"># 获取短 SHA</span>
+<span class="fn">GIT_SHA</span>=<span class="str">$(git rev-parse --short HEAD)</span>
+
+<span class="cmt"># 构建镜像</span>
+<span class="fn">docker</span> <span class="kw">build</span> <span class="flag">-t</span> <span class="val">myapp:${GIT_SHA}</span> <span class="val">.</span>
+
+<span class="cmt"># 输出：myapp:a1b2c3d</span></code></pre>
+
+    <p>这样可以精确对应到某次代码提交。</p>
+
+    <h2>二、镜像推送到仓库</h2>
+
+    <h3>2.1 Docker Hub</h3>
+
+    <p>Docker Hub 是最常用的公共镜像仓库。</p>
+
+    <p><strong>步骤 1：登录</strong></p>
+
+    <pre><code><span class="fn">docker</span> <span class="kw">login</span>
+<span class="cmt"># 输入用户名和密码</span></code></pre>
+
+    <p><strong>步骤 2：标记镜像</strong></p>
+
+    <pre><code><span class="cmt"># 格式：dockerhub_username/repository_name:tag</span>
+<span class="fn">docker</span> <span class="kw">tag</span> <span class="val">myapp:1.2.3</span> <span class="val">hkzc/myapp:1.2.3</span></code></pre>
+
+    <p><strong>步骤 3：推送</strong></p>
+
+    <pre><code><span class="fn">docker</span> <span class="kw">push</span> <span class="val">hkzc/myapp:1.2.3</span></code></pre>
+
+    <p><strong>步骤 4：拉取</strong></p>
+
+    <pre><code><span class="fn">docker</span> <span class="kw">pull</span> <span class="val">hkzc/myapp:1.2.3</span></code></pre>
+
+    <div class="callout-warn">
+      <p><strong>注意</strong>：Docker Hub 免费账户有拉取速率限制（每 6 小时 100 次）。生产环境建议使用私有仓库或付费账户。</p>
+    </div>
+
+    <h3>2.2 阿里云镜像仓库</h3>
+
+    <p>阿里云容器镜像服务（ACR）是国内常用的私有镜像仓库。</p>
+
+    <p><strong>步骤 1：创建命名空间和仓库</strong></p>
+    <ol>
+      <li>登录<a href="https://cr.console.aliyun.com/" target="_blank">阿里云容器镜像控制台</a></li>
+      <li>创建命名空间（如 <code>my-namespace</code>）</li>
+      <li>创建仓库（如 <code>myapp</code>），选择类型为<strong>私有</strong></li>
+    </ol>
+
+    <p><strong>步骤 2：登录阿里云仓库</strong></p>
+
+    <pre><code><span class="cmt"># 地域以杭州为例</span>
+<span class="fn">docker</span> <span class="kw">login</span> <span class="val">registry.cn-hangzhou.aliyuncs.com</span>
+<span class="cmt"># 用户名：阿里云账号全名</span>
+<span class="cmt"># 密码：容器镜像服务访问凭证（在控制台生成）</span></code></pre>
+
+    <p><strong>步骤 3：标记并推送</strong></p>
+
+    <pre><code><span class="cmt"># 标记镜像</span>
+<span class="fn">docker</span> <span class="kw">tag</span> <span class="val">myapp:1.2.3</span> \
+  <span class="val">registry.cn-hangzhou.aliyuncs.com/my-namespace/myapp:1.2.3</span>
+
+<span class="cmt"># 推送</span>
+<span class="fn">docker</span> <span class="kw">push</span> \
+  <span class="val">registry.cn-hangzhou.aliyuncs.com/my-namespace/myapp:1.2.3</span></code></pre>
+
+    <p><strong>步骤 4：在服务器上拉取</strong></p>
+
+    <pre><code><span class="fn">docker</span> <span class="kw">pull</span> \
+  <span class="val">registry.cn-hangzhou.aliyuncs.com/my-namespace/myapp:1.2.3</span></code></pre>
+
+    <h3>2.3 其他常见仓库</h3>
+
+    <table>
+      <thead>
+        <tr>
+          <th>仓库</th>
+          <th>地址格式</th>
+          <th>特点</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Docker Hub</td>
+          <td><code>username/repo:tag</code></td>
+          <td>最常用，公共免费</td>
+        </tr>
+        <tr>
+          <td>阿里云 ACR</td>
+          <td><code>registry.cn-hangzhou.aliyuncs.com/namespace/repo:tag</code></td>
+          <td>国内速度快，支持私有</td>
+        </tr>
+        <tr>
+          <td>腾讯云 TCR</td>
+          <td><code>ccr.ccs.tencentyun.com/namespace/repo:tag</code></td>
+          <td>腾讯云生态集成</td>
+        </tr>
+        <tr>
+          <td>GitHub Container Registry</td>
+          <td><code>ghcr.io/owner/repo:tag</code></td>
+          <td>与 GitHub Actions 集成</td>
+        </tr>
+        <tr>
+          <td>自建 Harbor</td>
+          <td><code>harbor.example.com/project/repo:tag</code></td>
+          <td>完全可控，适合企业</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2>三、生产环境 Compose 配置优化</h2>
+
+    <h3>3.1 完整的 docker-compose.prod.yml</h3>
+
+    <pre><code><span class="cmt"># docker-compose.prod.yml</span>
+<span class="key">version</span>: <span class="str">'3.8'</span>
+
+<span class="key">services</span>:
+  <span class="key">api</span>:
+    <span class="key">image</span>: <span class="val">registry.cn-hangzhou.aliyuncs.com/my-namespace/myapp:1.2.3</span>
+    <span class="key">container_name</span>: <span class="val">myapp-api</span>
+    <span class="key">restart</span>: <span class="val">always</span>
+    <span class="key">environment</span>:
+      <span class="key">SPRING_PROFILES_ACTIVE</span>: <span class="val">prod</span>
+      <span class="key">JAVA_OPTS</span>: <span class="str">"-XX:MaxRAMPercentage=75.0 -XX:+UseG1GC"</span>
+    <span class="key">env_file</span>:
+      <span class="val">- .env.prod</span>
+    <span class="key">deploy</span>:
+      <span class="key">resources</span>:
+        <span class="key">limits</span>:
+          <span class="key">cpus</span>: <span class="val">'0.5'</span>
+          <span class="key">memory</span>: <span class="val">512M</span>
+        <span class="key">reservations</span>:
+          <span class="key">cpus</span>: <span class="val">'0.25'</span>
+          <span class="key">memory</span>: <span class="val">256M</span>
+    <span class="key">healthcheck</span>:
+      <span class="key">test</span>: [<span class="str">"CMD"</span>, <span class="str">"curl"</span>, <span class="str">"-f"</span>, <span class="str">"http://localhost:8080/actuator/health/readiness"</span>]
+      <span class="key">interval</span>: <span class="val">30s</span>
+      <span class="key">timeout</span>: <span class="val">10s</span>
+      <span class="key">retries</span>: <span class="num">3</span>
+      <span class="key">start_period</span>: <span class="val">60s</span>
+    <span class="key">logging</span>:
+      <span class="key">driver</span>: <span class="val">json-file</span>
+      <span class="key">options</span>:
+        <span class="key">max-size</span>: <span class="str">"10m"</span>
+        <span class="key">max-file</span>: <span class="str">"3"</span>
+    <span class="key">networks</span>:
+      <span class="val">- app-network</span>
+
+  <span class="key">db</span>:
+    <span class="key">image</span>: <span class="val">mysql:8.0</span>
+    <span class="key">container_name</span>: <span class="val">myapp-db</span>
+    <span class="key">restart</span>: <span class="val">always</span>
+    <span class="key">environment</span>:
+      <span class="key">MYSQL_ROOT_PASSWORD_FILE</span>: <span class="val">/run/secrets/db_root_password</span>
+      <span class="key">MYSQL_DATABASE</span>: <span class="val">myapp</span>
+      <span class="key">MYSQL_USER_FILE</span>: <span class="val">/run/secrets/db_user</span>
+      <span class="key">MYSQL_PASSWORD_FILE</span>: <span class="val">/run/secrets/db_password</span>
+    <span class="key">volumes</span>:
+      <span class="val">- db-data:/var/lib/mysql</span>
+    <span class="key">deploy</span>:
+      <span class="key">resources</span>:
+        <span class="key">limits</span>:
+          <span class="key">cpus</span>: <span class="val">'1.0'</span>
+          <span class="key">memory</span>: <span class="val">1G</span>
+    <span class="key">healthcheck</span>:
+      <span class="key">test</span>: [<span class="str">"CMD"</span>, <span class="str">"mysqladmin"</span>, <span class="str">"ping"</span>, <span class="str">"-h"</span>, <span class="str">"localhost"</span>]
+      <span class="key">interval</span>: <span class="val">10s</span>
+      <span class="key">timeout</span>: <span class="val">5s</span>
+      <span class="key">retries</span>: <span class="num">5</span>
+    <span class="key">secrets</span>:
+      <span class="val">- db_root_password</span>
+      <span class="val">- db_user</span>
+      <span class="val">- db_password</span>
+    <span class="key">networks</span>:
+      <span class="val">- app-network</span>
+
+  <span class="key">redis</span>:
+    <span class="key">image</span>: <span class="val">redis:7-alpine</span>
+    <span class="key">container_name</span>: <span class="val">myapp-redis</span>
+    <span class="key">restart</span>: <span class="val">always</span>
+    <span class="key">command</span>: <span class="val">redis-server --appendonly yes --requirepass ${REDIS_PASSWORD}</span>
+    <span class="key">volumes</span>:
+      <span class="val">- redis-data:/data</span>
+    <span class="key">deploy</span>:
+      <span class="key">resources</span>:
+        <span class="key">limits</span>:
+          <span class="key">cpus</span>: <span class="val">'0.25'</span>
+          <span class="key">memory</span>: <span class="val">256M</span>
+    <span class="key">healthcheck</span>:
+      <span class="key">test</span>: [<span class="str">"CMD"</span>, <span class="str">"redis-cli"</span>, <span class="str">"ping"</span>]
+      <span class="key">interval</span>: <span class="val">10s</span>
+      <span class="key">timeout</span>: <span class="val">5s</span>
+      <span class="key">retries</span>: <span class="num">5</span>
+    <span class="key">networks</span>:
+      <span class="val">- app-network</span>
+
+  <span class="key">nginx</span>:
+    <span class="key">image</span>: <span class="val">nginx:alpine</span>
+    <span class="key">container_name</span>: <span class="val">myapp-nginx</span>
+    <span class="key">restart</span>: <span class="val">always</span>
+    <span class="key">ports</span>:
+      <span class="val">- "80:80"</span>
+      <span class="val">- "443:443"</span>
+    <span class="key">volumes</span>:
+      <span class="val">- ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro</span>
+      <span class="val">- ./ssl:/etc/nginx/ssl:ro</span>
+    <span class="key">depends_on</span>:
+      <span class="key">api</span>:
+        <span class="key">condition</span>: <span class="val">service_healthy</span>
+    <span class="key">deploy</span>:
+      <span class="key">resources</span>:
+        <span class="key">limits</span>:
+          <span class="key">cpus</span>: <span class="val">'0.25'</span>
+          <span class="key">memory</span>: <span class="val">128M</span>
+    <span class="key">logging</span>:
+      <span class="key">driver</span>: <span class="val">json-file</span>
+      <span class="key">options</span>:
+        <span class="key">max-size</span>: <span class="str">"10m"</span>
+        <span class="key">max-file</span>: <span class="str">"3"</span>
+    <span class="key">networks</span>:
+      <span class="val">- app-network</span>
+
+<span class="key">volumes</span>:
+  <span class="key">db-data</span>:
+    <span class="key">driver</span>: <span class="val">local</span>
+  <span class="key">redis-data</span>:
+    <span class="key">driver</span>: <span class="val">local</span>
+
+<span class="key">networks</span>:
+  <span class="key">app-network</span>:
+    <span class="key">driver</span>: <span class="val">bridge</span>
+
+<span class="key">secrets</span>:
+  <span class="key">db_root_password</span>:
+    <span class="key">file</span>: <span class="val">./secrets/db_root_password.txt</span>
+  <span class="key">db_user</span>:
+    <span class="key">file</span>: <span class="val">./secrets/db_user.txt</span>
+  <span class="key">db_password</span>:
+    <span class="key">file</span>: <span class="val">./secrets/db_password.txt</span></code></pre>
+
+    <h3>3.2 关键优化点</h3>
+
+    <table>
+      <thead>
+        <tr>
+          <th>优化项</th>
+          <th>说明</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>固定镜像版本</td>
+          <td>不使用 <code>latest</code>，使用精确版本号</td>
+        </tr>
+        <tr>
+          <td>容器名称</td>
+          <td>使用 <code>container_name</code> 便于识别和管理</td>
+        </tr>
+        <tr>
+          <td>重启策略</td>
+          <td><code>restart: always</code> 确保容器崩溃后自动重启</td>
+        </tr>
+        <tr>
+          <td>资源限制</td>
+          <td>为每个服务设置 CPU 和内存上限</td>
+        </tr>
+        <tr>
+          <td>健康检查</td>
+          <td>所有关键服务都配置健康检查</td>
+        </tr>
+        <tr>
+          <td>日志轮转</td>
+          <td>限制日志文件大小和数量</td>
+        </tr>
+        <tr>
+          <td>Secrets 管理</td>
+          <td>敏感信息通过 secrets 传递，不暴露在环境变量中</td>
+        </tr>
+        <tr>
+          <td>网络隔离</td>
+          <td>使用自定义网络，不暴露数据库端口到宿主机</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2>四、容器资源限制</h2>
+
+    <h3>4.1 为什么需要资源限制？</h3>
+
+    <p>如果不设置资源限制，单个容器可能占用所有系统资源，导致：</p>
+    <ul>
+      <li>其他容器无法正常运行</li>
+      <li>宿主机响应缓慢甚至宕机</li>
+      <li>无法预测应用的性能表现</li>
+    </ul>
+
+    <h3>4.2 CPU 和内存限制</h3>
+
+    <pre><code><span class="cmt"># docker-compose.yml</span>
+<span class="key">services</span>:
+  <span class="key">api</span>:
+    <span class="key">deploy</span>:
+      <span class="key">resources</span>:
+        <span class="key">limits</span>:
+          <span class="key">cpus</span>: <span class="val">'0.5'</span>    <span class="cmt"># 最多使用 0.5 个 CPU 核心</span>
+          <span class="key">memory</span>: <span class="val">512M</span>   <span class="cmt"># 最多使用 512MB 内存</span>
+        <span class="key">reservations</span>:
+          <span class="key">cpus</span>: <span class="val">'0.25'</span>   <span class="cmt"># 保证至少 0.25 个 CPU 核心</span>
+          <span class="key">memory</span>: <span class="val">256M</span>   <span class="cmt"># 保证至少 256MB 内存</span></code></pre>
+
+    <p><strong>参数解释</strong>：</p>
+    <ul>
+      <li><code>limits</code>：硬限制，容器不能超过这个值，超过会被 OOM Killer 杀死或 CPU 节流</li>
+      <li><code>reservations</code>：软限制（预留），保证容器至少能获得这么多资源</li>
+    </ul>
+
+    <h3>4.3 CPU 限制的另一种写法</h3>
+
+    <p>除了 <code>deploy.resources</code>，还可以使用传统的 <code>cpus</code> 和 <code>mem_limit</code>（仅适用于非 Swarm 模式）：</p>
+
+    <pre><code><span class="key">services</span>:
+  <span class="key">api</span>:
+    <span class="key">cpus</span>: <span class="val">'0.5'</span>
+    <span class="key">mem_limit</span>: <span class="val">512m</span>
+    <span class="key">mem_reservation</span>: <span class="val">256m</span></code></pre>
+
+    <div class="callout-warn">
+      <p><strong>注意</strong>：<code>deploy.resources</code> 是推荐的方式，它在 Swarm 和非 Swarm 模式下都能工作。传统写法仅适用于单机模式。</p>
+    </div>
+
+    <h3>4.4 查看资源使用情况</h3>
+
+    <pre><code><span class="cmt"># 实时查看所有容器的资源使用</span>
+<span class="fn">docker</span> <span class="kw">stats</span>
+
+<span class="cmt"># 查看特定容器</span>
+<span class="fn">docker</span> <span class="kw">stats</span> <span class="val">myapp-api</span>
+
+<span class="cmt"># 输出示例：</span>
+<span class="cmt"># CONTAINER   CPU %   MEM USAGE / LIMIT   MEM %   NET I/O   BLOCK I/O   PIDS</span>
+<span class="cmt"># myapp-api   12.5%   256MiB / 512MiB     50%     1.2kB / 0B   0B / 0B   45</span></code></pre>
+
+    <h3>4.5 JVM 与容器资源限制的配合</h3>
+
+    <p>JVM 需要感知容器的内存限制，否则可能分配过多堆内存导致被 OOM Killer 杀死。</p>
+
+    <pre><code><span class="cmt"># docker-compose.yml</span>
+<span class="key">services</span>:
+  <span class="key">api</span>:
+    <span class="key">deploy</span>:
+      <span class="key">resources</span>:
+        <span class="key">limits</span>:
+          <span class="key">memory</span>: <span class="val">512M</span>
+    <span class="key">environment</span>:
+      <span class="key">JAVA_OPTS</span>: <span class="str">"-XX:MaxRAMPercentage=75.0"</span></code></pre>
+
+    <p>这样 JVM 会使用 512MB × 75% = 384MB 作为最大堆内存，留下 128MB 给非堆内存和操作系统。</p>
+
+    <div class="mermaid">
+flowchart TD
+    A[容器内存限制: 512MB] --> B[JVM MaxRAMPercentage=75%]
+    B --> C[Heap: 384MB]
+    A --> D[Non-Heap: 128MB]
+    D --> E[Metaspace: 64MB]
+    D --> F[Thread Stacks: 32MB]
+    D --> G[Direct Buffers: 32MB]
+    
+    style A fill:#dbeafe,stroke:#2563eb
+    style C fill:#dcfce7,stroke:#16a34a
+    style D fill:#fffbeb,stroke:#d97706
+</div>
+
+    <h2>五、零停机部署策略</h2>
+
+    <h3>5.1 什么是零停机部署？</h3>
+
+    <p>零停机部署（Zero-Downtime Deployment）指在更新应用时，用户不会感知到服务中断。这对于高可用性要求的生产系统至关重要。</p>
+
+    <h3>5.2 滚动更新（Rolling Update）</h3>
+
+    <p>滚动更新是 Docker Swarm 和 Kubernetes 原生支持的部署策略。在 Docker Compose 中，我们可以通过手动操作实现类似效果。</p>
+
+    <div class="mermaid">
+sequenceDiagram
+    participant LB as 负载均衡器
+    participant V1 as 旧版本容器(v1.2.2)
+    participant V2 as 新版本容器(v1.2.3)
+
+    Note over LB,V1: 初始状态：流量全部指向 v1.2.2
+
+    LB->>V1: 用户请求
+
+    Note over V2: 启动新容器 v1.2.3
+    V2->>V2: 健康检查通过
+
+    Note over LB: 将流量逐步切换到 v1.2.3
+    LB->>V1: 50% 流量
+    LB->>V2: 50% 流量
+
+    Note over V1: 观察无错误后
+    LB->>V2: 100% 流量
+
+    Note over V1: 停止并移除旧容器
+    V1--xV1: 容器销毁
+</div>
+
+    <h3>5.3 使用 Docker Compose 实现滚动更新</h3>
+
+    <p><strong>步骤 1：启动新版本</strong></p>
+
+    <pre><code><span class="cmt"># 拉取新镜像</span>
+<span class="fn">docker</span> <span class="kw">pull</span> <span class="val">registry.cn-hangzhou.aliyuncs.com/my-namespace/myapp:1.2.3</span>
+
+<span class="cmt"># 更新服务（Compose v2 支持）</span>
+<span class="fn">docker</span> <span class="kw">compose</span> <span class="flag">-f</span> <span class="val">docker-compose.prod.yml</span> <span class="kw">up</span> <span class="flag">-d</span> <span class="flag">--no-deps</span> <span class="val">api</span></code></pre>
+
+    <p><strong>步骤 2：等待健康检查通过</strong></p>
+
+    <pre><code><span class="cmt"># 监控健康状态</span>
+<span class="fn">while</span> [ <span class="str">"$(docker inspect --format='{{.State.Health.Status}}' myapp-api)"</span> != <span class="str">"healthy"</span> ]; <span class="fn">do</span>
+  <span class="fn">echo</span> <span class="str">"Waiting for health check..."</span>
+  <span class="fn">sleep</span> <span class="num">5</span>
+<span class="fn">done</span>
+<span class="fn">echo</span> <span class="str">"New version is healthy!"</span></code></pre>
+
+    <p><strong>步骤 3：验证新版本</strong></p>
+
+    <pre><code><span class="cmt"># 运行冒烟测试</span>
+<span class="fn">curl</span> <span class="flag">-f</span> <span class="val">http://localhost/api/health</span>
+<span class="fn">curl</span> <span class="flag">-f</span> <span class="val">http://localhost/api/version</span></code></pre>
+
+    <p><strong>步骤 4：如果失败，回滚</strong></p>
+
+    <pre><code><span class="cmt"># 回滚到旧版本</span>
+<span class="fn">docker</span> <span class="kw">compose</span> <span class="flag">-f</span> <span class="val">docker-compose.prod.yml</span> <span class="kw">up</span> <span class="flag">-d</span> <span class="flag">--no-deps</span> <span class="val">api</span>
+<span class="cmt"># 假设 docker-compose.prod.yml 中的镜像版本改回了 1.2.2</span></code></pre>
+
+    <h3>5.4 蓝绿部署（Blue-Green Deployment）</h3>
+
+    <p>蓝绿部署是更安全的零停机策略：同时运行两个完全相同的环境（蓝和绿），通过切换负载均衡器来切换流量。</p>
+
+    <div class="mermaid">
+flowchart LR
+    A[用户] -->|初始| B[负载均衡器]
+    B -->|100%| C["蓝环境\nv1.2.2"]
+    B -.->|0%| D["绿环境\nv1.2.3"]
+
+    E[部署新版本] -->|发布到| D
+    D -->|健康检查| F{"是否通过?"}
+    F -->|是| G[切换流量]
+    F -->|否| H["回滚：销毁绿环境"]
+    G -->|100%| D
+    B -.->|0%| C
+    C -->|闲置| I[可销毁或保留]
+</div>
+
+    <p><strong>实现步骤</strong>：</p>
+
+    <pre><code><span class="cmt"># 1. 启动绿环境（新版本）</span>
+<span class="fn">docker</span> <span class="kw">compose</span> <span class="flag">-f</span> <span class="val">docker-compose.green.yml</span> <span class="kw">up</span> <span class="flag">-d</span>
+
+<span class="cmt"># 2. 等待健康检查</span>
+<span class="fn">docker</span> <span class="kw">compose</span> <span class="flag">-f</span> <span class="val">docker-compose.green.yml</span> <span class="kw">exec</span> <span class="val">api</span> <span class="fn">curl</span> <span class="flag">-f</span> <span class="val">http://localhost:8080/actuator/health/readiness</span>
+
+<span class="cmt"># 3. 切换 Nginx  upstream 指向绿环境</span>
+<span class="cmt"># 修改 nginx.conf 中的 upstream 从 blue_api:8080 改为 green_api:8080</span>
+<span class="fn">docker</span> <span class="kw">compose</span> <span class="kw">exec</span> <span class="val">nginx</span> <span class="fn">nginx</span> <span class="flag">-s</span> <span class="val">reload</span>
+
+<span class="cmt"># 4. 验证无误后，停止蓝环境</span>
+<span class="fn">docker</span> <span class="kw">compose</span> <span class="flag">-f</span> <span class="val">docker-compose.blue.yml</span> <span class="kw">down</span></code></pre>
+
+    <h3>5.5 回滚策略</h3>
+
+    <p>无论使用哪种部署策略，都必须准备好回滚方案：</p>
+
+    <ol>
+      <li><strong>保留旧镜像</strong>：不要立即删除旧版本镜像，至少保留最近 3 个版本</li>
+      <li><strong>自动化回滚脚本</strong>：编写一键回滚脚本，减少人为错误</li>
+      <li><strong>监控告警</strong>：部署后立即监控系统指标，发现异常及时回滚</li>
+      <li><strong>数据库迁移兼容</strong>：确保数据库 schema 变更向后兼容，避免回滚时数据不一致</li>
+    </ol>
+
+    <pre><code><span class="cmt"># rollback.sh 示例</span>
+#!/bin/bash
+<span class="kw">set</span> <span class="flag">-e</span>
+
+<span class="val">OLD_VERSION</span>=<span class="str">"1.2.2"</span>
+<span class="val">NEW_VERSION</span>=<span class="str">"1.2.3"</span>
+
+<span class="fn">echo</span> <span class="str">"Rolling back from $NEW_VERSION to $OLD_VERSION..."</span>
+
+<span class="cmt"># 更新 compose 文件中的镜像版本</span>
+<span class="fn">sed</span> <span class="flag">-i</span> <span class="str">"s/myapp:$NEW_VERSION/myapp:$OLD_VERSION/g"</span> <span class="val">docker-compose.prod.yml</span>
+
+<span class="cmt"># 重新部署</span>
+<span class="fn">docker</span> <span class="kw">compose</span> <span class="flag">-f</span> <span class="val">docker-compose.prod.yml</span> <span class="kw">up</span> <span class="flag">-d</span> <span class="flag">--no-deps</span> <span class="val">api</span>
+
+<span class="cmt"># 等待健康检查</span>
+<span class="fn">echo</span> <span class="str">"Waiting for health check..."</span>
+<span class="fn">sleep</span> <span class="num">30</span>
+
+<span class="cmt"># 验证</span>
+<span class="fn">if</span> <span class="fn">curl</span> <span class="flag">-f</span> <span class="val">http://localhost/api/health</span>; <span class="fn">then</span>
+  <span class="fn">echo</span> <span class="str">"Rollback successful!"</span>
+<span class="fn">else</span>
+  <span class="fn">echo</span> <span class="str">"Rollback failed! Manual intervention required."</span>
+  <span class="fn">exit</span> <span class="num">1</span>
+<span class="fn">fi</span></code></pre>
+
+    <h2>六、完整部署流程示例</h2>
+
+    <p>结合以上所有内容，一个完整的生产部署流程如下：</p>
+
+    <pre><code><span class="cmt"># ===== 1. 本地构建和测试 =====</span>
+<span class="fn">mvn</span> <span class="kw">clean</span> <span class="kw">package</span> <span class="flag">-DskipTests</span>
+<span class="fn">docker</span> <span class="kw">build</span> <span class="flag">-t</span> <span class="val">myapp:1.2.3</span> <span class="val">.</span>
+<span class="fn">docker</span> <span class="kw">run</span> <span class="flag">--rm</span> <span class="val">myapp:1.2.3</span> <span class="fn">java</span> <span class="flag">-jar</span> <span class="val">app.jar</span> <span class="flag">--spring.profiles.active=test</span>
+
+<span class="cmt"># ===== 2. 推送到镜像仓库 =====</span>
+<span class="fn">docker</span> <span class="kw">tag</span> <span class="val">myapp:1.2.3</span> <span class="val">registry.cn-hangzhou.aliyuncs.com/my-namespace/myapp:1.2.3</span>
+<span class="fn">docker</span> <span class="kw">push</span> <span class="val">registry.cn-hangzhou.aliyuncs.com/my-namespace/myapp:1.2.3</span>
+
+<span class="cmt"># ===== 3. SSH 登录生产服务器 =====</span>
+<span class="fn">ssh</span> <span class="val">user@production-server</span>
+
+<span class="cmt"># ===== 4. 拉取新镜像 =====</span>
+<span class="fn">docker</span> <span class="kw">pull</span> <span class="val">registry.cn-hangzhou.aliyuncs.com/my-namespace/myapp:1.2.3</span>
+
+<span class="cmt"># ===== 5. 备份当前配置和数据 =====</span>
+<span class="fn">cp</span> <span class="val">docker-compose.prod.yml</span> <span class="val">docker-compose.prod.yml.bak</span>
+<span class="fn">docker</span> <span class="kw">compose</span> <span class="kw">exec</span> <span class="val">db</span> <span class="fn">mysqldump</span> <span class="flag">-u</span> <span class="val">root</span> <span class="flag">-p</span> <span class="val">myapp</span> > <span class="val">backup-$(date +%Y%m%d).sql</span>
+
+<span class="cmt"># ===== 6. 更新 compose 文件中的镜像版本 =====</span>
+<span class="fn">sed</span> <span class="flag">-i</span> <span class="str">"s/myapp:[0-9.]*/myapp:1.2.3/g"</span> <span class="val">docker-compose.prod.yml</span>
+
+<span class="cmt"># ===== 7. 执行滚动更新 =====</span>
+<span class="fn">docker</span> <span class="kw">compose</span> <span class="flag">-f</span> <span class="val">docker-compose.prod.yml</span> <span class="kw">up</span> <span class="flag">-d</span> <span class="flag">--no-deps</span> <span class="val">api</span>
+
+<span class="cmt"># ===== 8. 等待健康检查 =====</span>
+<span class="fn">for</span> i <span class="fn">in</span> {1..12}; <span class="fn">do</span>
+  <span class="val">STATUS</span>=<span class="str">$(docker inspect --format='{{.State.Health.Status}}' myapp-api)</span>
+  <span class="fn">if</span> [ <span class="str">"$STATUS"</span> == <span class="str">"healthy"</span> ]; <span class="fn">then</span>
+    <span class="fn">echo</span> <span class="str">"Health check passed!"</span>
+    <span class="fn">break</span>
+  <span class="fn">fi</span>
+  <span class="fn">echo</span> <span class="str">"Waiting... ($i/12)"</span>
+  <span class="fn">sleep</span> <span class="num">5</span>
+<span class="fn">done</span>
+
+<span class="cmt"># ===== 9. 验证部署 =====</span>
+<span class="fn">curl</span> <span class="flag">-f</span> <span class="val">http://localhost/api/health</span>
+<span class="fn">curl</span> <span class="flag">-f</span> <span class="val">http://localhost/api/version</span>
+
+<span class="cmt"># ===== 10. 清理旧镜像（保留最近 3 个版本）=====</span>
+<span class="fn">docker</span> <span class="kw">image</span> <span class="kw">prune</span> <span class="flag">-f</span> <span class="flag">--filter</span> <span class="str">"until=24h"</span></code></pre>
+
+    <h2>七、常见陷阱与解决方案</h2>
+
+    <h3>7.1 陷阱 1：忘记更新 .env.prod 文件</h3>
+
+    <p><strong>问题</strong>：新版本需要新的环境变量，但忘记更新 <code>.env.prod</code>。</p>
+
+    <p><strong>解决</strong>：</p>
+    <ul>
+      <li>在 CI/CD 流程中加入配置验证步骤</li>
+      <li>使用 <code>${VAR:?error}</code> 语法强制要求变量必须设置</li>
+      <li>维护一份配置变更清单，部署前人工核对</li>
+    </ul>
+
+    <h3>7.2 陷阱 2：数据库迁移不兼容</h3>
+
+    <p><strong>问题</strong>：新版本修改了数据库 schema，回滚后旧版本代码无法读取新 schema。</p>
+
+    <p><strong>解决</strong>：</p>
+    <ul>
+      <li>数据库变更遵循"扩展-迁移-收缩"三步走</li>
+      <li>先添加新字段（扩展），再迁移数据，最后删除旧字段（收缩）</li>
+      <li>每次只做一个方向的变更，确保向后兼容</li>
+    </ul>
+
+    <h3>7.3 陷阱 3：资源限制设置不当</h3>
+
+    <p><strong>问题</strong>：内存限制过小，JVM 启动失败；或限制过大，导致 OOM Killer 杀死容器。</p>
+
+    <p><strong>解决</strong>：</p>
+    <ul>
+      <li>根据应用的实际情况设置合理的限制</li>
+      <li>使用 <code>docker stats</code> 监控实际资源使用情况</li>
+      <li>JVM 堆内存设置为容器限制的 70-75%</li>
+      <li>留足非堆内存空间（Metaspace、线程栈等）</li>
+    </ul>
+
+    <h2>八、互动测验</h2>
+
+    <div class="quiz">
+      <h3>测验 1：镜像标签</h3>
+      <p>关于镜像标签策略，以下哪项是最佳实践？</p>
+      <div class="quiz-options">
+        <label><input type="radio" name="q1" value="a"> A. 只使用 latest 标签，简单方便</label>
+        <label><input type="radio" name="q1" value="b"> B. 同时使用语义化版本和 latest 标签</label>
+        <label><input type="radio" name="q1" value="c"> C. 只使用 Git commit SHA 作为标签</label>
+        <label><input type="radio" name="q1" value="d"> D. 不使用任何标签，让 Docker 自动生成</label>
+      </div>
+      <button onclick="checkQuiz('q1', 'b')">检查答案</button>
+      <div id="q1-result" class="quiz-result"></div>
+    </div>
+
+    <div class="quiz">
+      <h3>测验 2：资源限制</h3>
+      <p>如果容器内存限制为 512MB，JVM 的 -XX:MaxRAMPercentage 应该设置为多少？</p>
+      <div class="quiz-options">
+        <label><input type="radio" name="q2" value="a"> A. 100.0（使用全部内存）</label>
+        <label><input type="radio" name="q2" value="b"> B. 75.0（留出非堆内存空间）</label>
+        <label><input type="radio" name="q2" value="c"> C. 50.0（过于保守）</label>
+        <label><input type="radio" name="q2" value="d"> D. 不需要设置，JVM 会自动检测</label>
+      </div>
+      <button onclick="checkQuiz('q2', 'b')">检查答案</button>
+      <div id="q2-result" class="quiz-result"></div>
+    </div>
+
+    <div class="quiz">
+      <h3>测验 3：零停机部署</h3>
+      <p>滚动更新和蓝绿部署的主要区别是？</p>
+      <div class="quiz-options">
+        <label><input type="radio" name="q3" value="a"> A. 滚动更新更快，蓝绿部署更安全</label>
+        <label><input type="radio" name="q3" value="b"> B. 滚动更新需要更多资源</label>
+        <label><input type="radio" name="q3" value="c"> C. 蓝绿部署不能回滚</label>
+        <label><input type="radio" name="q3" value="d"> D. 两者没有本质区别</label>
+      </div>
+      <button onclick="checkQuiz('q3', 'a')">检查答案</button>
+      <div id="q3-result" class="quiz-result"></div>
+    </div>
+
+    <div class="quiz">
+      <h3>测验 4：镜像仓库</h3>
+      <p>在国内生产环境中，推荐使用哪种镜像仓库？</p>
+      <div class="quiz-options">
+        <label><input type="radio" name="q4" value="a"> A. Docker Hub（国际通用）</label>
+        <label><input type="radio" name="q4" value="b"> B. 阿里云 ACR 或腾讯云 TCR（国内速度快）</label>
+        <label><input type="radio" name="q4" value="c"> C. GitHub Container Registry（与 CI/CD 集成）</label>
+        <label><input type="radio" name="q4" value="d"> D. 本地文件系统（最简单）</label>
+      </div>
+      <button onclick="checkQuiz('q4', 'b')">检查答案</button>
+      <div id="q4-result" class="quiz-result"></div>
+    </div>
+
+    <h2>九、总结</h2>
+
+    <p>本课涵盖了生产部署准备的核心知识：</p>
+    <ul>
+      <li><strong>镜像标签策略</strong>：使用语义化版本 + latest 的多标签策略，避免只用 latest</li>
+      <li><strong>镜像仓库</strong>：Docker Hub、阿里云 ACR、腾讯云 TCR 等常见仓库的使用</li>
+      <li><strong>生产环境配置</strong>：固定版本、资源限制、健康检查、日志轮转、Secrets 管理</li>
+      <li><strong>资源限制</strong>：CPU 和内存的 limits/reservations，JVM 与容器限制的配合</li>
+      <li><strong>零停机部署</strong>：滚动更新和蓝绿部署的实现策略，以及回滚方案</li>
+    </ul>
+
+    <div class="callout-tip">
+      <p><strong>下一步</strong>：从下一课开始，我们进入第六阶段——进阶技巧与排错。第一课将学习 Docker BuildKit、高级网络调试、容器内问题排查、性能分析和安全扫描等高级技能。</p>
+    </div>
+  </main>
+
+  <footer>
+    <div class="container">
+      <p>© 2026 Docker Mastery Course | 
+        <a href="0015-dev-environment.html">← 第十五课</a> | 
+        <a href="../CURRICULUM.md">课程大纲</a> | 
+        <a href="0017-advanced-tricks.html">第十七课 →</a>
+      </p>
+    </div>
+  </footer>
+
+  <script>
+    function checkQuiz(questionId, correctAnswer) {
+      const selected = document.querySelector(`input[name="${questionId}"]:checked`);
+      const resultDiv = document.getElementById(`${questionId}-result`);
+      
+      if (!selected) {
+        resultDiv.textContent = '请先选择一个答案！';
+        resultDiv.className = 'quiz-result error';
+        return;
+      }
+      
+      if (selected.value === correctAnswer) {
+        resultDiv.textContent = '✅ 正确！你对生产部署准备理解得很到位。';
+        resultDiv.className = 'quiz-result success';
+      } else {
+        const explanations = {
+          q1: '最佳实践是同时使用语义化版本（如 1.2.3）和 latest 标签。语义化版本用于精确追溯和回滚，latest 用于快速获取最新版本。',
+          q2: 'JVM 的 MaxRAMPercentage 应该设置为 70-75%，留出足够的非堆内存空间（Metaspace、线程栈、直接缓冲区等）。设置为 100% 会导致 JVM 尝试使用全部内存，容易被 OOM Killer 杀死。',
+          q3: '滚动更新逐步替换容器，资源占用少但风险稍高；蓝绿部署同时运行两个完整环境，切换瞬间完成且回滚容易，但需要双倍资源。',
+          q4: '在国内生产环境中，阿里云 ACR 或腾讯云 TCR 的速度远快于 Docker Hub，且支持私有仓库，是更好的选择。'
+        };
+        resultDiv.textContent = `❌ 不正确。${explanations[questionId]}`;
+        resultDiv.className = 'quiz-result error';
+      }
+    }
+  </script>
+</body>
+</html>

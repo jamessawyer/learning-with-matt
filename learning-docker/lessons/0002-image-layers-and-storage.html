@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>镜像分层与存储</title>
+  <link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+
+<h1>镜像分层与存储</h1>
+
+<div class="lesson-meta">
+  <span>阶段：第一阶段 · 第 2 课</span>
+  <span>预计用时：35 分钟</span>
+  <span><a href="../CURRICULUM.md">返回课程大纲</a></span>
+</div>
+<div class="progress-bar">
+  <div class="progress-step active"></div>
+  <div class="progress-step"></div>
+  <div class="progress-step"></div>
+  <div class="progress-step"></div>
+  <div class="progress-step"></div>
+  <div class="progress-step"></div>
+</div>
+
+
+<p>在上一课中，我们了解到镜像是由多个层（layer）组成的。这一课我们将深入探讨 Docker 镜像的分层机制，理解它如何实现高效的镜像构建、存储和传输。这不仅有助于编写更优的 Dockerfile，还能让你理解为什么某些镜像构建策略能显著提升构建速度。</p>
+
+<h2>一、镜像的分层结构</h2>
+
+<p>Docker 镜像不是单一的大文件，而是由多个只读层（read-only layers）叠加而成的。每一层代表 Dockerfile 中的一个指令。例如，以下 Dockerfile：</p>
+
+<pre><code><span class="kw">FROM</span> node:<span class="num">18</span>-alpine
+<span class="kw">WORKDIR</span> /app
+<span class="kw">COPY</span> package*.json ./
+<span class="kw">RUN</span> npm install
+<span class="kw">COPY</span> . .
+<span class="kw">EXPOSE</span> <span class="num">3000</span>
+<span class="kw">CMD</span> [<span class="str">"node"</span>, <span class="str">"server.js"</span>]</code></pre>
+
+<p>会生成如下 6 个层：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>层编号</th>
+      <th>Dockerfile 指令</th>
+      <th>内容</th>
+      <th>特点</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Layer 1</td>
+      <td><code>FROM node:18-alpine</code></td>
+      <td>基础镜像 node:18-alpine 的所有内容</td>
+      <td>只读，可被复用</td>
+    </tr>
+    <tr>
+      <td>Layer 2</td>
+      <td><code>WORKDIR /app</code></td>
+      <td>创建并切换到 /app 目录</td>
+      <td>只读，元数据变更</td>
+    </tr>
+    <tr>
+      <td>Layer 3</td>
+      <td><code>COPY package*.json ./</code></td>
+      <td>复制 package.json 文件</td>
+      <td>只读，文件变更</td>
+    </tr>
+    <tr>
+      <td>Layer 4</td>
+      <td><code>RUN npm install</code></td>
+      <td>安装依赖包，生成 node_modules</td>
+      <td>只读，大量文件变更</td>
+    </tr>
+    <tr>
+      <td>Layer 5</td>
+      <td><code>COPY . .</code></td>
+      <td>复制项目源代码</td>
+      <td>只读，代码变更</td>
+    </tr>
+    <tr>
+      <td>Layer 6</td>
+      <td><code>EXPOSE 3000</code> + <code>CMD ["node", "server.js"]</code></td>
+      <td>暴露端口和启动命令</td>
+      <td>只读，元数据变更</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="callout-analogy">
+  <p><strong>前端类比</strong>：镜像分层类似于 Git 的提交历史。每次 <code>git commit</code> 都创建一个新的提交，记录相对于上一次提交的变更。Docker 镜像的每一层也记录了相对于下一层的变更。Git 通过增量存储节省空间，Docker 通过层共享节省空间。</p>
+</div>
+
+<div class="callout-deep">
+  <p><strong>深入理解</strong>：Docker 使用 <code>diff</code> 算法来计算每一层相对于前一层的变更。这意味着每一层实际上只存储了"差异"，而不是完整的文件副本。当多层中存在相同的文件时，Docker 会通过内容哈希（content hash）识别并共享这些文件，进一步节省存储空间。</p>
+</div>
+
+<h2>二、联合文件系统（UnionFS）工作原理</h2>
+
+<p>联合文件系统（Union File System）是 Docker 镜像分层的核心技术。它将多个文件系统层"联合"在一起，呈现为一个统一的文件系统视图。关键特性是<strong>写时复制（Copy-on-Write, CoW）</strong>：</p>
+
+<h3>读取文件</h3>
+
+<p>当容器需要读取一个文件时：</p>
+<ol>
+  <li>从最顶层（容器的可写层）开始向下搜索</li>
+  <li>找到第一个匹配的文件就返回</li>
+  <li>不会遍历所有层</li>
+</ol>
+
+<h3>修改文件</h3>
+
+<p>当容器需要修改一个只读层中的文件时：</p>
+<ol>
+  <li>将该文件从只读层复制到容器的可写层</li>
+  <li>在可写层中进行修改</li>
+  <li>后续读取操作直接返回可写层中的文件</li>
+</ol>
+
+<h3>删除文件</h3>
+
+<p>当容器需要删除一个只读层中的文件时：</p>
+<ol>
+  <li>在可写层创建一个"白出"（whiteout）文件，标记该文件已被删除</li>
+  <li>后续读取操作会跳过下层的同名文件</li>
+</ol>
+
+<div class="callout-tip">
+  <p><strong>提示</strong>：你可以通过 <code>docker history &lt;image&gt;</code> 命令查看镜像的分层信息，包括每层的大小和创建指令。例如：<code>docker history nginx:latest</code>。</p>
+</div>
+
+<h2>三、镜像缓存与构建优化</h2>
+
+<p>Docker 构建镜像时会利用层缓存来加速构建过程。理解缓存机制是优化 Dockerfile 的关键：</p>
+
+<h3>缓存命中条件</h3>
+
+<p>某一层能够使用缓存的前提是：</p>
+<ol>
+  <li>该层之前的层都使用了缓存（缓存链必须连续）</li>
+  <li>当前层的构建指令与缓存中的指令完全相同</li>
+  <li>对于 COPY 和 ADD 指令，源文件的内容没有发生变化（通过内容哈希判断）</li>
+</ol>
+
+<h3>缓存失效场景</h3>
+
+<p>以下情况会导致缓存失效，后续层都需要重新构建：</p>
+<ul>
+  <li>Dockerfile 中的指令发生变化</li>
+  <li>COPY/ADD 的源文件发生变更</li>
+  <li>基础镜像更新（FROM 指向的新版本）</li>
+  <li>使用 <code>--no-cache</code> 参数强制跳过缓存</li>
+</ul>
+
+<h3>优化策略</h3>
+
+<p>基于缓存机制，我们可以制定以下优化策略：</p>
+
+<div class="callout-tip">
+  <p><strong>策略 1：将不变的部分放在前面</strong><br>
+  将经常变动的文件（如源代码）放在 Dockerfile 的后面，将较少变动的文件（如依赖包）放在前面。这样当源代码变化时，依赖安装步骤仍然可以使用缓存。</p>
+
+  <pre><code><span class="cmt"># 好的做法</span>
+<span class="kw">COPY</span> package*.json ./
+<span class="kw">RUN</span> npm install
+<span class="kw">COPY</span> . .
+
+<span class="cmt"># 不好的做法</span>
+<span class="kw">COPY</span> . .
+<span class="kw">RUN</span> npm install  <span class="cmt"># 每次代码变化都会导致 npm install 重新执行</span></code></pre>
+</div>
+
+<div class="callout-tip">
+  <p><strong>策略 2：合并相关的 RUN 指令</strong><br>
+  将多个相关的 RUN 指令合并为一个，减少不必要的层。但要注意，合并后的指令中任何一个部分发生变化都会导致整个层重新构建。</p>
+
+  <pre><code><span class="cmt"># 好的做法（减少层数）</span>
+<span class="kw">RUN</span> apt-get update && apt-get install -y \
+    curl \
+    vim \
+    git \
+    && rm -rf /var/lib/apt/lists/*
+
+<span class="cmt"># 不好的做法（创建多余层）</span>
+<span class="kw">RUN</span> apt-get update
+<span class="kw">RUN</span> apt-get install -y curl
+<span class="kw">RUN</span> apt-get install -y vim
+<span class="kw">RUN</span> apt-get install -y git</code></pre>
+</div>
+
+<div class="callout-tip">
+  <p><strong>策略 3：合理使用 .dockerignore</strong><br>
+  通过 .dockerignore 文件排除不需要的文件（如 node_modules、.git、日志文件），避免因无关文件变化导致缓存失效。</p>
+
+  <pre><code><span class="cmt"># .dockerignore 示例</span>
+node_modules
+.git
+*.log
+.env
+.nyc_output
+coverage
+.nyc_output
+.DS_Store
+.vscode</code></pre>
+</div>
+
+<h2>四、动手实践：分析镜像层</h2>
+
+<p>让我们实际查看镜像的分层结构。首先拉取一个常用的镜像：</p>
+
+<pre><code><span class="fn">docker</span> <span class="kw">pull</span> <span class="val">nginx:latest</span></code></pre>
+
+<p>然后查看镜像的历史（分层信息）：</p>
+
+<pre><code><span class="fn">docker</span> <span class="kw">history</span> <span class="val">nginx:latest</span></code></pre>
+
+<p>输出类似这样：</p>
+
+<pre><code>IMAGE          CREATED        CREATED BY                                      SIZE      COMMENT
+d1a36ca629d9   2 weeks ago    /bin/sh -c #(nop)  CMD ["nginx" "-g" "daemon…   0B        
+<none>         2 weeks ago    /bin/sh -c #(nop)  EXPOSE 80                    0B        
+<none>         2 weeks ago    /bin/sh -c #(nop) COPY file:09a214a3e07de90d5…   1.54kB    
+<none>         2 weeks ago    /bin/sh -c #(nop) COPY file:4d1266d52282b663d…   1.54kB    
+<none>         2 weeks ago    /bin/sh -c set -x     && addgroup --system -…   61.1MB    
+<none>         2 weeks ago    /bin/sh -c #(nop)  ENV PKG_RELEASE=1~bullseye   0B        
+<none>         2 weeks ago    /bin/sh -c #(nop)  ENV NJS_VERSION=0.7.4        0B        
+<none>         2 weeks ago    /bin/sh -c #(nop)  ENV NGINX_VERSION=1.21.6     0B        
+<none>         2 weeks ago    /bin/sh -c #(nop)  LABEL maintainer=NGINX Doc…   0B        
+<none>         2 weeks ago    /bin/sh -c apt-get update  && apt-get install…   55.3MB    
+<none>         2 weeks ago    /bin/sh -c set -x  && echo "deb http://nginx.…   2,859kB   
+<none>         2 weeks ago    /bin/sh -c #(nop)  ENV NJS_VERSION=0.7.3-1~de…   0B        
+<none>         2 weeks ago    /bin/sh -c #(nop)  ENV NGINX_VERSION=1.21.5-1…   0B        
+<none>         2 weeks ago    /bin/sh -c #(nop)  MAINTAINER NGINX Docker Ma…   0B        
+<none>         2 weeks ago    /bin/sh -c groupadd --system --gid 101 nginx  …   61.1MB    
+<none>         2 weeks ago    /bin/sh -c #(nop)  CMD ["bash"]                 0B        
+<none>         2 weeks ago    /bin/sh -c #(nop) ADD file:e9e6f8ec7f87f8e316…   80.4MB    </code></pre>
+
+<p>可以看到，每一行代表一个层，显示了创建时间、创建指令、大小等信息。大小为 0B 的层通常只包含元数据变更（如环境变量、暴露端口等），而较大的层（如 61.1MB、55.3MB）包含实际的文件内容。</p>
+
+<div class="callout-tip">
+  <p><strong>提示</strong>：使用 <code>docker history --no-trunc &lt;image&gt;</code> 可以显示完整的创建指令，而不截断长命令。</p>
+</div>
+
+<h2>五、存储驱动（Storage Driver）</h2>
+
+<p>Docker 使用不同的存储驱动来实现联合文件系统。不同的存储驱动有不同的性能特性和适用场景：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>存储驱动</th>
+      <th>适用平台</th>
+      <th>优点</th>
+      <th>缺点</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>overlay2</td>
+      <td>Linux（推荐）</td>
+      <td>性能好、稳定性高、广泛支持</td>
+      <td>需要较新的内核（3.18+）</td>
+    </tr>
+    <tr>
+      <td>zfs</td>
+      <td>Linux with ZFS</td>
+      <td>快照功能强大、压缩效果好</td>
+      <td>配置复杂、资源消耗大</td>
+    </tr>
+    <td>btrfs</td>
+    <td>Linux with Btrfs</td>
+    <td>快照和克隆性能优秀</td>
+    <td>相对较新、稳定性有待验证</td>
+    </tr>
+    <tr>
+      <td>devicemapper</td>
+      <td>Linux（旧版本）</td>
+      <td>兼容性好</td>
+      <td>性能较差、空间利用率低</td>
+    </tr>
+    <tr>
+      <td>virtiofs</td>
+      <td>macOS/Windows（Docker Desktop）</td>
+      <td>跨平台兼容性好</td>
+      <td>文件 I/O 性能较低</td>
+    </tr>
+  </tbody>
+</table>
+
+<p>你可以通过 <code>docker info</code> 命令查看当前使用的存储驱动：</p>
+
+<pre><code><span class="fn">docker</span> <span class="kw">info</span> | <span class="fn">grep</span> -i storage</code></pre>
+
+<div class="callout-deep">
+  <p><strong>深入理解</strong>：在生产环境中，存储驱动的选择对性能有重要影响。overlay2 是目前 Linux 平台上最推荐的存储驱动，因为它在性能和稳定性之间取得了很好的平衡。在 macOS 和 Windows 上，Docker Desktop 使用虚拟化技术（HyperKit/QEMU）运行一个轻量级 Linux 虚拟机，并使用 virtiofs 进行文件共享，这可能导致文件 I/O 性能不如原生 Linux 环境。</p>
+</div>
+
+<h2>六、镜像存储位置与管理</h2>
+
+<p>Docker 镜像存储在本地，但具体的存储位置取决于操作系统和存储驱动：</p>
+
+<ul>
+  <li><strong>Linux</strong>：通常在 <code>/var/lib/docker/&lt;storage-driver&gt;/</code> 目录下</li>
+  <li><strong>macOS</strong>：在 Docker Desktop 的虚拟机内部，可通过 <code>docker image ls</code> 查看</li>
+  <li><strong>Windows</strong>：在 WSL 2 或 Hyper-V 虚拟机内部</li>
+</ul>
+
+<p>你可以使用以下命令管理镜像：</p>
+
+<pre><code><span class="cmt"># 列出所有镜像</span>
+<span class="fn">docker</span> <span class="kw">image</span> <span class="kw">ls</span>
+
+<span class="cmt"># 查看镜像详细信息</span>
+<span class="fn">docker</span> <span class="kw">image</span> <span class="kw">inspect</span> &lt;image&gt;
+
+<span class="cmt"># 删除镜像</span>
+<span class="fn">docker</span> <span class="kw">image</span> <span class="kw">rm</span> &lt;image&gt;
+
+<span class="cmt"># 清理无用镜像（悬空镜像、未使用的镜像）</span>
+<span class="fn">docker</span> <span class="kw">image</span> <span class="kw">prune</span> -a</code></pre>
+
+<div class="callout-pitfall">
+  <p><strong>避坑指南</strong>：不要手动删除 <code>/var/lib/docker</code> 目录下的文件！这可能导致 Docker 状态混乱。始终使用 Docker CLI 命令来管理镜像和容器。定期运行 <code>docker system prune</code> 清理无用的构建缓存、网络、镜像和容器，释放磁盘空间。</p>
+</div>
+
+<h2>七、动手实践：构建优化实验</h2>
+
+<p>让我们通过一个实际例子来体验镜像优化的效果。创建一个简单的 Node.js 项目：</p>
+
+<pre><code><span class="cmt"># 创建项目目录</span>
+<span class="fn">mkdir</span> -p ~/docker-layer-test
+<span class="fn">cd</span> ~/docker-layer-test
+
+<span class="cmt"># 创建 package.json</span>
+<span class="fn">cat</span> &gt; package.json &lt;&lt; <span class="str">EOF
+{
+  "name": "docker-layer-test",
+  "version": "1.0.0",
+  "dependencies": {
+    "express": "^4.18.0"
+  }
+}
+EOF</span>
+
+<span class="cmt"># 创建简单的 server.js</span>
+<span class="fn">cat</span> &gt; server.js &lt;&lt; <span class="str">EOF
+const express = require('express');
+const app = express();
+const port = 3000;
+
+app.get('/', (req, res) => {
+  res.send('Hello Docker Layer Test!');
+});
+
+app.listen(port, () => {
+  console.log(`Server running at http://localhost:${port}`);
+});
+EOF</span>
+
+<span class="cmt"># 创建 Dockerfile（优化版）</span>
+<span class="fn">cat</span> &gt; Dockerfile &lt;&lt; <span class="str">EOF
+FROM node:18-alpine
+
+WORKDIR /app
+
+<span class="cmt"># 先复制依赖文件，利用缓存</span>
+COPY package*.json ./
+
+<span class="cmt"># 安装依赖</span>
+RUN npm install --production
+
+<span class="cmt"># 复制源代码</span>
+COPY . .
+
+EXPOSE 3000
+
+CMD ["node", "server.js"]
+EOF</span></code></pre>
+
+<p>构建镜像并观察构建过程：</p>
+
+<pre><code><span class="fn">docker</span> <span class="kw">build</span> -t <span class="val">layer-test:v1</span> .</code></pre>
+
+<p>现在修改 server.js 文件（比如更改输出文本），然后再次构建：</p>
+
+<pre><code><span class="cmt"># 修改 server.js</span>
+<span class="fn">sed</span> -i.bak <span class="str">'s/Hello Docker Layer Test!/Hello Optimized Docker Build!/'</span> server.js
+
+<span class="cmt"># 再次构建，观察哪些层被缓存了</span>
+<span class="fn">docker</span> <span class="kw">build</span> -t <span class="val">layer-test:v2</span> .</code></pre>
+
+<p>你会发现，由于 package.json 没有变化，依赖安装的层会被缓存，只有最后复制源代码的层需要重新构建。这就是优化的效果！</p>
+
+<h2>八、互动测验</h2>
+
+<div class="quiz" id="quiz1">
+  <h3>测验：检查你的理解</h3>
+
+  <div class="quiz-question">
+    <p>1. Docker 镜像的分层机制主要带来什么好处？</p>
+    <ul class="quiz-options" data-correct="2">
+      <li data-index="0" data-explanation="分层本身不提高运行速度，容器的运行性能取决于应用本身。">提高容器运行速度</li>
+      <li data-index="1" data-explanation="分层不直接减少内存占用，内存使用取决于运行的进程。">减少容器内存占用</li>
+      <li data-index="2" data-explanation="分层机制让多个镜像可以共享相同的底层（如基础 OS 层），节省存储空间；同时 pull/push 时只需传输变化的层，加速传输。">节省存储空间和传输时间，加速构建</li>
+      <li data-index="3" data-explanation="分层主要是存储和传输优化，安全性不是其主要目标。">增强容器安全性</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question">
+    <p>2. 当容器修改一个只读层中的文件时，Docker 如何处理？</p>
+    <ul class="quiz-options" data-correct="0">
+      <li data-index="0" data-explanation="这就是 Copy-on-Write（写时复制）机制——Docker 先将文件复制到可写层，然后在可写层中修改，原始只读层保持不变。">将文件复制到容器的可写层再修改</li>
+      <li data-index="1" data-explanation="只读层无法被修改，这是 Docker 分层机制的核心原则。">直接修改只读层中的文件</li>
+      <li data-index="2" data-explanation="Docker 不使用符号链接，而是使用 CoW 机制。">创建符号链接指向新文件</li>
+      <li data-index="3" data-explanation="修改操作是允许的，Docker 会通过 CoW 机制在可写层中完成。">拒绝修改操作</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question">
+    <p>3. 以下哪种 Dockerfile 写法更有利于利用缓存？</p>
+    <ul class="quiz-options" data-correct="1">
+      <li data-index="0" data-explanation="先 COPY 全部文件会使 npm install 的缓存频繁失效——任何文件变动都会导致重新安装依赖。">COPY . . RUN npm install</li>
+      <li data-index="1" data-explanation="先 COPY package.json 并安装依赖，只要依赖不变，这层就会命中缓存；之后再 COPY 源码，源码变动不影响依赖层。">COPY package.json . RUN npm install COPY . .</li>
+      <li data-index="2" data-explanation="RUN 放在 COPY 之前会导致首次构建就失败（没有 package.json），且无法利用缓存。">RUN npm install COPY package.json . COPY . .</li>
+      <li data-index="3" data-explanation="两次 COPY 没有优化效果，npm install 仍然会在每次源码变动时重新执行。">COPY . . COPY package.json . RUN npm install</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+</div>
+
+<script>
+document.querySelectorAll('.quiz-options').forEach(options => {
+  const correctIndex = parseInt(options.dataset.correct);
+  const feedbackEl = options.nextElementSibling;
+  const items = options.querySelectorAll('li');
+
+  items.forEach(item => {
+    item.addEventListener('click', () => {
+      if (item.classList.contains('correct') || item.classList.contains('wrong')) return;
+
+      const selectedIndex = parseInt(item.dataset.index);
+      const explanation = item.dataset.explanation || '';
+      items.forEach(li => li.style.pointerEvents = 'none');
+
+      if (selectedIndex === correctIndex) {
+        item.classList.add('correct');
+        feedbackEl.innerHTML = '✅ 正确！' + (explanation ? '<br>' + explanation : '');
+        feedbackEl.className = 'quiz-feedback show correct-fb';
+      } else {
+        item.classList.add('wrong');
+        const correctItem = items[correctIndex];
+        correctItem.classList.add('correct');
+        const correctExplanation = correctItem.dataset.explanation || '';
+        feedbackEl.innerHTML = '❌ 不正确。' + (explanation || correctExplanation || '正确答案已标绿。');
+        feedbackEl.className = 'quiz-feedback show wrong-fb';
+      }
+    });
+  });
+});
+</script>
+
+<h2>九、本课小结</h2>
+
+<p>这一课我们深入了解了 Docker 镜像的分层机制：</p>
+<ul>
+  <li><strong>分层结构</strong>：镜像由多个只读层叠加而成，每一层对应 Dockerfile 中的一个指令</li>
+  <li><strong>UnionFS</strong>：联合文件系统通过写时复制（CoW）实现层的联合和隔离</li>
+  <li><strong>缓存机制</strong>：理解缓存命中条件，合理组织 Dockerfile 指令顺序以优化构建</li>
+  <li><strong>优化策略</strong>：将不变部分前置、合并 RUN 指令、使用 .dockerignore</li>
+  <li><strong>存储管理</strong>：不同平台的存储驱动，镜像管理和清理</li>
+</ul>
+
+<p>下一课我们将学习<strong>容器生命周期管理</strong>，掌握容器的创建、启动、停止、删除等基本操作，以及一些重要的运行参数。</p>
+
+<div class="lesson-footer">
+  <p>📖 推荐阅读：<a href="https://docs.docker.com/storage/storagedriver/">Docker 存储驱动官方文档</a></p>
+  <p>📖 推荐阅读：<a href="https://docs.docker.com/develop/develop-images/dockerfile_best-practices/">Dockerfile 最佳实践</a></p>
+  <p>💡 有疑问？随时向我提问，我会帮你解答任何不清楚的地方。</p>
+  <p>⬅️ <a href="0001-docker-fundamentals.html">上一课：Docker 核心概念与架构</a> | ➡️ <a href="0003-container-lifecycle.html">下一课：容器生命周期管理</a></p>
+</div>
+
+</body>
+</html>

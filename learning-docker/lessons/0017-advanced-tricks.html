@@ -1,0 +1,609 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>第 17 课：Docker 高级技巧 — Learning Docker</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    body { background-color: #fafbfc; }
+    .quiz button {
+      display: inline-block;
+      padding: var(--space-sm) var(--space-lg);
+      background: var(--accent);
+      color: white;
+      border: none;
+      border-radius: 6px;
+      cursor: pointer;
+      font-family: var(--font-ui);
+      font-size: 0.92rem;
+      margin-top: var(--space-md);
+    }
+    .quiz button:hover { background: #0550ae; }
+    .quiz-result {
+      padding: var(--space-md);
+      border-radius: 6px;
+      margin-top: var(--space-md);
+      font-family: var(--font-ui);
+      font-size: 0.9rem;
+      display: none;
+    }
+    .quiz-result.success { background: #dcfce7; color: #166534; display: block; }
+    .quiz-result.error { background: #fee2e2; color: #991b1b; display: block; }
+  </style>
+</head>
+<body>
+
+<h1>第 17 课：Docker 高级技巧</h1>
+
+<div class="lesson-meta">
+  <span>阶段：第六阶段 · 进阶技巧与排错</span>
+  <span>预计学习时间：90 分钟</span>
+</div>
+<div class="progress-bar">
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step active"></div>
+</div>
+
+
+<p>前面我们已经掌握了 Docker Compose、Spring Boot 容器化、生产部署等核心技能。这一课将深入 Docker 的高级特性，帮助你进一步优化构建速度、减小镜像体积、管理日志，并掌握多环境切换的技巧。</p>
+
+<h2>一、Docker BuildKit：下一代构建引擎</h2>
+
+<p>Docker 18.09 引入了 BuildKit，这是一个全新的构建后端，带来了显著的性能提升和新功能。从 Docker 23.0 开始，BuildKit 已成为默认构建引擎。</p>
+
+<h3>1.1 启用 BuildKit</h3>
+
+<pre><code><span class="cmt"># 方法 1：环境变量（临时启用）</span>
+<span class="kw">export</span> <span class="key">DOCKER_BUILDKIT</span>=<span class="val">1</span>
+<span class="fn">docker</span> build -t myapp .
+
+<span class="cmt"># 方法 2：Docker CLI 参数（推荐）</span>
+<span class="fn">docker</span> buildx build -t myapp .
+
+<span class="cmt"># 方法 3：全局配置（永久启用）</span>
+<span class="cmt"># 在 ~/.docker/config.json 中添加：</span>
+{
+  <span class="str">"features"</span>: {
+    <span class="str">"buildkit"</span>: <span class="kw">true</span>
+  }
+}</code></pre>
+
+<div class="callout callout-tip">
+  <strong>提示</strong>：如果你使用的是较新版本的 Docker（23.0+），BuildKit 已经是默认引擎，无需额外配置。可以通过 <code>docker info | grep BuildKit</code> 验证是否启用。
+</div>
+
+<h3>1.2 BuildKit 的核心优势</h3>
+
+<table>
+  <thead>
+    <tr>
+      <th>特性</th>
+      <th>传统构建</th>
+      <th>BuildKit</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>并行构建</td>
+      <td>串行执行</td>
+      <td>自动并行化独立步骤</td>
+    </tr>
+    <tr>
+      <td>缓存挂载</td>
+      <td>不支持</td>
+      <td>--mount=type=cache</td>
+    </tr>
+    <tr>
+      <td>密钥管理</td>
+      <td>需 COPY 进镜像</td>
+      <td>--mount=type=secret（不留在镜像中）</td>
+    </tr>
+    <tr>
+      <td>前端解析器</td>
+      <td>仅 Dockerfile</td>
+      <td>支持多种格式（HCL, JSON 等）</td>
+    </tr>
+    <tr>
+      <td>构建输出</td>
+      <td>仅本地镜像</td>
+      <td>支持 OCI、tar、registry 等多种输出</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3>1.3 缓存挂载：加速依赖安装</h3>
+
+<p>在传统 Dockerfile 中，每次构建都会重新下载依赖。BuildKit 提供了 <code>--mount=type=cache</code> 指令，可以挂载持久化缓存目录，大幅加速构建。</p>
+
+<pre><code><span class="cmt"># Dockerfile.buildkit</span>
+<span class="kw">FROM</span> <span class="typ">node:18-alpine</span> <span class="kw">AS</span> builder
+
+<span class="cmt"># 挂载 npm 缓存目录</span>
+<span class="kw">RUN</span> <span class="flag">--mount=type=cache,target=/root/.npm</span> \
+    npm install
+
+<span class="kw">COPY</span> . .
+<span class="kw">RUN</span> npm run build
+
+<span class="cmt"># Maven 项目示例</span>
+<span class="kw">FROM</span> <span class="typ">maven:3.9-eclipse-temurin-17</span> <span class="kw">AS</span> maven-builder
+
+<span class="cmt"># 挂载 Maven 本地仓库缓存</span>
+<span class="kw">RUN</span> <span class="flag">--mount=type=cache,target=/root/.m2</span> \
+    mvn dependency:go-offline
+
+<span class="kw">COPY</span> pom.xml .
+<span class="kw">COPY</span> src ./src
+<span class="kw">RUN</span> <span class="flag">--mount=type=cache,target=/root/.m2</span> \
+    mvn package -DskipTests</code></pre>
+
+<div class="callout callout-analogy">
+  <strong>🔗 前端类比</strong>：这就像在前端项目中，你不再每次 <code>npm install</code> 都从零开始下载，而是复用本地的 <code>node_modules/.cache</code> 或 pnpm/yarn 的全局缓存。BuildKit 的缓存挂载让 Docker 也能享受这种"增量安装"的便利。
+</div>
+
+<h3>1.4 密钥管理：安全地传递敏感信息</h3>
+
+<p>在传统构建中，如果需要访问私有 npm 包或私有 Git 仓库，通常需要把 SSH key 或 token COPY 进镜像，这会留下安全隐患。BuildKit 的 <code>--mount=type=secret</code> 可以在构建时使用密钥，但不会将其留在最终镜像中。</p>
+
+<pre><code><span class="cmt"># Dockerfile</span>
+<span class="kw">FROM</span> <span class="typ">node:18-alpine</span>
+
+<span class="cmt"># 挂载 secret（仅在构建时可用）</span>
+<span class="kw">RUN</span> <span class="flag">--mount=type=secret,id=npm_token</span> \
+    NPM_TOKEN=$(cat /run/secrets/npm_token) \
+    echo "//registry.npmjs.org/:_authToken=$NPM_TOKEN" > .npmrc && \
+    npm install && \
+    rm .npmrc  <span class="cmt"># 即使忘记删除，也不会留在镜像中</span>
+
+<span class="kw">COPY</span> . .
+<span class="kw">CMD</span> [<span class="str">"node"</span>, <span class="str">"server.js"</span>]</code></pre>
+
+<pre><code><span class="cmt"># 构建时传递 secret</span>
+<span class="fn">echo</span> <span class="str">"npm_xxxxxxxxxxxx"</span> | <span class="fn">docker</span> build \
+  <span class="flag">--secret</span> id=npm_token,src=- \
+  -t myapp .</code></pre>
+
+<div class="callout callout-pitfall">
+  <strong>⚠️ 避坑指南</strong>：使用 secret 时，确保 Dockerfile 中的 <code>id</code> 与构建命令中的 <code>id</code> 一致。另外，secret 文件的路径必须是绝对路径，或使用 <code>src=-</code> 从 stdin 读取。
+</div>
+
+<h2>二、镜像瘦身实战：从 800MB 到 100MB</h2>
+
+<p>镜像体积直接影响拉取速度、存储成本和启动时间。下面通过一个 Spring Boot 项目的优化过程，展示如何系统性地减小镜像体积。</p>
+
+<h3>2.1 初始版本：800MB+</h3>
+
+<pre><code><span class="cmt"># 糟糕的 Dockerfile</span>
+<span class="kw">FROM</span> <span class="typ">openjdk:17</span>
+
+<span class="kw">COPY</span> . /app
+<span class="kw">WORKDIR</span> /app
+<span class="kw">RUN</span> mvn package
+
+<span class="kw">CMD</span> [<span class="str">"java"</span>, <span class="str">"-jar"</span>, <span class="str">"target/app.jar"</span>]</code></pre>
+
+<p>问题：<code>openjdk:17</code> 基于完整 Ubuntu，包含大量不必要的系统工具；<code>mvn package</code> 在容器中执行，每次构建都要重新下载依赖；没有清理构建产物。</p>
+
+<h3>2.2 第一步优化：使用 Alpine 基础镜像（~400MB）</h3>
+
+<pre><code><span class="kw">FROM</span> <span class="typ">eclipse-temurin:17-jre-alpine</span>
+
+<span class="kw">COPY</span> target/app.jar /app.jar
+<span class="kw">CMD</span> [<span class="str">"java"</span>, <span class="str">"-jar"</span>, <span class="str">"/app.jar"</span>]</code></pre>
+
+<p>改进：Alpine Linux 只有 ~5MB，JRE 比 JDK 小很多（不需要编译器）。但依赖仍然在每次构建时重新下载。</p>
+
+<h3>2.3 第二步优化：多阶段构建 + 依赖层缓存（~250MB）</h3>
+
+<pre><code><span class="cmt"># 第一阶段：构建</span>
+<span class="kw">FROM</span> <span class="typ">maven:3.9-eclipse-temurin-17</span> <span class="kw">AS</span> builder
+<span class="kw">WORKDIR</span> /app
+
+<span class="cmt"># 先复制 pom.xml，利用 Docker 层缓存</span>
+<span class="kw">COPY</span> pom.xml .
+<span class="kw">RUN</span> mvn dependency:go-offline
+
+<span class="cmt"># 再复制源代码</span>
+<span class="kw">COPY</span> src ./src
+<span class="kw">RUN</span> mvn package -DskipTests
+
+<span class="cmt"># 第二阶段：运行</span>
+<span class="kw">FROM</span> <span class="typ">eclipse-temurin:17-jre-alpine</span>
+<span class="kw">WORKDIR</span> /app
+
+<span class="kw">COPY</span> --from=builder /app/target/*.jar app.jar
+<span class="kw">CMD</span> [<span class="str">"java"</span>, <span class="str">"-jar"</span>, <span class="str">"app.jar"</span>]</code></pre>
+
+<h3>2.4 第三步优化：使用 distroless 镜像（~100MB）</h3>
+
+<p>Google 的 <a href="https://github.com/GoogleContainerTools/distroless">distroless</a> 镜像只包含运行时必需的最小文件系统，没有包管理器、shell 或其他调试工具，体积极小且安全性更高。</p>
+
+<pre><code><span class="cmt"># 第一阶段：构建（同上）</span>
+<span class="kw">FROM</span> <span class="typ">maven:3.9-eclipse-temurin-17</span> <span class="kw">AS</span> builder
+<span class="kw">WORKDIR</span> /app
+<span class="kw">COPY</span> pom.xml .
+<span class="kw">RUN</span> mvn dependency:go-offline
+<span class="kw">COPY</span> src ./src
+<span class="kw">RUN</span> mvn package -DskipTests
+
+<span class="cmt"># 第二阶段：使用 distroless 镜像</span>
+<span class="kw">FROM</span> <span class="typ">gcr.io/distroless/java17-debian12</span>
+<span class="kw">WORKDIR</span> /app
+
+<span class="kw">COPY</span> --from=builder /app/target/*.jar app.jar
+
+<span class="cmt"># distroless 镜像没有 shell，必须使用 exec 形式</span>
+<span class="kw">ENTRYPOINT</span> [<span class="str">"java"</span>]
+<span class="kw">CMD</span> [<span class="str">"-jar"</span>, <span class="str">"app.jar"</span>]</code></pre>
+
+<div class="callout callout-deep">
+  <strong>📊 深入理解</strong>：为什么 distroless 这么小？它移除了所有非必要的组件：没有 <code>/bin/sh</code>、没有 <code>apt-get</code>、没有 <code>ps</code> 命令。这意味着你无法 <code>docker exec -it</code> 进入容器调试，但也意味着攻击面极小。对于生产环境，这是理想的选择；对于开发环境，可能需要保留一些调试工具。
+</div>
+
+<h3>2.5 镜像体积对比</h3>
+
+<table>
+  <thead>
+    <tr>
+      <th>优化阶段</th>
+      <th>基础镜像</th>
+      <th>体积</th>
+      <th>缩减比例</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>初始版本</td>
+      <td>openjdk:17</td>
+      <td>~800 MB</td>
+      <td>-</td>
+    </tr>
+    <tr>
+      <td>Alpine JRE</td>
+      <td>eclipse-temurin:17-jre-alpine</td>
+      <td>~400 MB</td>
+      <td>50%</td>
+    </tr>
+    <tr>
+      <td>多阶段构建</td>
+      <td>maven + Alpine JRE</td>
+      <td>~250 MB</td>
+      <td>69%</td>
+    </tr>
+    <tr>
+      <td>distroless</td>
+      <td>gcr.io/distroless/java17</td>
+      <td>~100 MB</td>
+      <td>87.5%</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2>三、容器日志管理</h2>
+
+<p>容器的 stdout/stderr 输出会被 Docker 守护进程捕获并存储。如果不加限制，日志文件会无限增长，最终占满磁盘空间。</p>
+
+<h3>3.1 查看容器日志</h3>
+
+<pre><code><span class="cmt"># 查看实时日志</span>
+<span class="fn">docker</span> logs -f mycontainer
+
+<span class="cmt"># 查看最近 100 行</span>
+<span class="fn">docker</span> logs --tail 100 mycontainer
+
+<span class="cmt"># 查看最近 1 小时的日志</span>
+<span class="fn">docker</span> logs --since 1h mycontainer
+
+<span class="cmt"># 查看特定时间范围的日志</span>
+<span class="fn">docker</span> logs --since 2024-01-01T00:00:00 --until 2024-01-01T23:59:59 mycontainer</code></pre>
+
+<h3>3.2 配置日志轮转（Log Rotation）</h3>
+
+<p>在 <code>docker-compose.yml</code> 或 <code>daemon.json</code> 中配置日志驱动和轮转策略。</p>
+
+<pre><code><span class="cmt"># docker-compose.yml</span>
+<span class="key">services</span>:
+  <span class="key">app</span>:
+    <span class="key">image</span>: <span class="val">myapp:latest</span>
+    <span class="key">logging</span>:
+      <span class="key">driver</span>: <span class="val">json-file</span>
+      <span class="key">options</span>:
+        <span class="key">max-size</span>: <span class="val">"10m"</span>      <span class="cmt"># 单个日志文件最大 10MB</span>
+        <span class="key">max-file</span>: <span class="val">"3"</span>        <span class="cmt"># 最多保留 3 个日志文件</span>
+
+  <span class="key">nginx</span>:
+    <span class="key">image</span>: <span class="val">nginx:alpine</span>
+    <span class="key">logging</span>:
+      <span class="key">driver</span>: <span class="val">syslog</span>         <span class="cmt"># 发送到系统日志</span>
+      <span class="key">options</span>:
+        <span class="key">syslog-address</span>: <span class="val">"tcp://192.168.1.100:514"</span></code></pre>
+
+<h3>3.3 常用日志驱动</h3>
+
+<table>
+  <thead>
+    <tr>
+      <th>驱动</th>
+      <th>说明</th>
+      <th>适用场景</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>json-file</code></td>
+      <td>默认驱动，JSON 格式存储</td>
+      <td>开发环境、小型项目</td>
+    </tr>
+    <tr>
+      <td><code>syslog</code></td>
+      <td>发送到 syslog 服务</td>
+      <td>Linux 服务器，集中式日志</td>
+    </tr>
+    <tr>
+      <td><code>journald</code></td>
+      <td>发送到 systemd journal</td>
+      <td>使用 systemd 的系统</td>
+    </tr>
+    <tr>
+      <td><code>fluentd</code></td>
+      <td>发送到 Fluentd</td>
+      <td>云原生日志聚合</td>
+    </tr>
+    <tr>
+      <td><code>none</code></td>
+      <td>不存储日志</td>
+      <td>高性能要求、日志由应用自行处理</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="callout callout-warn">
+  <strong>⚠️ 注意</strong>：如果未配置日志轮转，Docker 的日志文件可能增长到几十 GB，导致磁盘空间耗尽。务必在生产环境中配置 <code>max-size</code> 和 <code>max-file</code>。
+</div>
+
+<h2>四、Docker 上下文管理：多环境切换</h2>
+
+<p>当你需要在本地、远程服务器、Kubernetes 集群之间切换时，Docker Context 可以帮助你快速切换目标环境，而无需反复修改 <code>DOCKER_HOST</code> 环境变量。</p>
+
+<h3>4.1 创建和管理上下文</h3>
+
+<pre><code><span class="cmt"># 查看当前上下文</span>
+<span class="fn">docker</span> context ls
+
+<span class="cmt"># 创建远程 Docker 主机上下文</span>
+<span class="fn">docker</span> context create prod \
+  <span class="flag">--description</span> <span class="str">"Production server"</span> \
+  <span class="flag">--docker</span> <span class="str">"host=ssh://user@prod.example.com"</span>
+
+<span class="cmt"># 创建 Kubernetes 上下文</span>
+<span class="fn">docker</span> context create k8s-prod \
+  <span class="flag">--description</span> <span class="str">"Production K8s cluster"</span> \
+  <span class="flag">--kubernetes</span> <span class="str">"config-file=~/.kube/config-prod"</span>
+
+<span class="cmt"># 切换上下文</span>
+<span class="fn">docker</span> context use prod
+
+<span class="cmt"># 现在所有 docker 命令都指向远程服务器</span>
+<span class="fn">docker</span> ps
+<span class="fn">docker</span> compose up -d
+
+<span class="cmt"># 切回本地</span>
+<span class="fn">docker</span> context use default</code></pre>
+
+<h3>4.2 结合 Compose 使用</h3>
+
+<pre><code><span class="cmt"># 在远程服务器上部署</span>
+<span class="fn">docker</span> context use prod
+<span class="fn">docker</span> compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+
+<span class="cmt"># 在本地测试</span>
+<span class="fn">docker</span> context use default
+<span class="fn">docker</span> compose -f docker-compose.yml -f docker-compose.dev.yml up -d</code></pre>
+
+<div class="callout callout-analogy">
+  <strong>🔗 前端类比</strong>：Docker Context 类似于前端的 <code>.env.development</code>、<code>.env.production</code> 配置文件，或者像 Vercel/Netlify 的多环境部署。你可以在不同环境之间快速切换，而无需手动修改每个配置项。
+</div>
+
+<h2>五、BuildKit 缓存机制深度解析</h2>
+
+<p>BuildKit 的缓存系统是构建性能优化的核心。理解其工作原理，可以帮助你编写更高效的 Dockerfile。</p>
+
+<h3>5.1 缓存层级</h3>
+
+<pre><code class="mermaid">graph TD
+    A[Layer Cache] -->|最常用| B[指令级别缓存]
+    B --> C[RUN 命令结果缓存]
+    B --> D[COPY/ADD 文件内容哈希]
+    
+    E[Mount Cache] -->|BuildKit 特有| F[--mount=type=cache]
+    F --> G[持久化目录挂载]
+    G --> H[npm/pip/maven 缓存]
+    
+    I[Registry Cache] -->|跨构建共享| J[导入/导出缓存]
+    J --> K[CI/CD 加速]
+    J --> L[团队协作]</code></pre>
+
+<h3>5.2 --mount=type=cache 的使用场景</h3>
+
+<pre><code><span class="cmt"># Go 项目：缓存 go mod 下载</span>
+<span class="kw">FROM</span> <span class="typ">golang:1.21</span>
+<span class="kw">WORKDIR</span> /app
+<span class="kw">COPY</span> go.* ./
+<span class="kw">RUN</span> <span class="flag">--mount=type=cache,target=/go/pkg/mod</span> \
+    go mod download
+<span class="kw">COPY</span> . .
+<span class="kw">RUN</span> <span class="flag">--mount=type=cache,target=/go/pkg/mod</span> \
+    go build -o /app/server
+
+<span class="cmt"># Python 项目：缓存 pip 下载</span>
+<span class="kw">FROM</span> <span class="typ">python:3.11-slim</span>
+<span class="kw">WORKDIR</span> /app
+<span class="kw">COPY</span> requirements.txt .
+<span class="kw">RUN</span> <span class="flag">--mount=type=cache,target=/root/.cache/pip</span> \
+    pip install -r requirements.txt
+<span class="kw">COPY</span> . .
+<span class="kw">CMD</span> [<span class="str">"python"</span>, <span class="str">"app.py"</span>]</code></pre>
+
+<h3>5.3 导出/导入缓存（CI/CD 场景）</h3>
+
+<pre><code><span class="cmt"># 构建时导出缓存到 registry</span>
+<span class="fn">docker</span> buildx build \
+  <span class="flag">--cache-to</span> type=registry,ref=myapp:buildcache,mode=max \
+  <span class="flag">--cache-from</span> type=registry,ref=myapp:buildcache \
+  -t myapp:latest .
+
+<span class="cmt"># CI 中使用缓存</span>
+<span class="cmt"># GitHub Actions 示例</span>
+<span class="kw">steps</span>:
+  - <span class="key">name</span>: <span class="val">Set up Docker Buildx</span>
+    <span class="key">uses</span>: <span class="val">docker/setup-buildx-action@v3</span>
+  
+  - <span class="key">name</span>: <span class="val">Build and push</span>
+    <span class="key">uses</span>: <span class="val">docker/build-push-action@v5</span>
+    <span class="key">with</span>:
+      <span class="key">cache-from</span>: <span class="val">type=gha</span>
+      <span class="key">cache-to</span>: <span class="val">type=gha,mode=max</span>
+      <span class="key">push</span>: <span class="val">true</span>
+      <span class="key">tags</span>: <span class="val">myapp:latest</span></code></pre>
+
+<div class="callout callout-deep">
+  <strong>📊 深入理解</strong>：<code>mode=max</code> 会导出所有层的缓存，包括中间层；默认的 <code>mode=min</code> 只导出最终镜像的层。在 CI/CD 中，使用 <code>mode=max</code> 可以最大化缓存命中率，但会增加存储成本。
+</div>
+
+<h2>六、互动测验</h2>
+
+<div class="quiz">
+  <h3>测试你的理解</h3>
+  
+  <div class="quiz-question">
+    <p>1. BuildKit 的 <code>--mount=type=cache</code> 与传统 COPY 方式的主要区别是什么？</p>
+    <div class="quiz-options">
+      <label><input type="radio" name="q1" value="a"> A. cache 挂载的内容不会留在最终镜像中</label>
+      <label><input type="radio" name="q1" value="b"> B. cache 挂载可以跨机器共享</label>
+      <label><input type="radio" name="q1" value="c"> C. cache 挂载会自动压缩数据</label>
+      <label><input type="radio" name="q1" value="d"> D. 没有区别，只是语法糖</label>
+    </div>
+    <button onclick="checkAnswer('q1', 'a')">提交答案</button>
+    <div id="q1-result" class="quiz-result"></div>
+  </div>
+
+  <div class="quiz-question">
+    <p>2. 以下哪种方式最能显著减小 Spring Boot 应用的镜像体积？</p>
+    <div class="quiz-options">
+      <label><input type="radio" name="q2" value="a"> A. 使用 Alpine 基础镜像</label>
+      <label><input type="radio" name="q2" value="b"> B. 使用多阶段构建</label>
+      <label><input type="radio" name="q2" value="c"> C. 使用 distroless 镜像</label>
+      <label><input type="radio" name="q2" value="d"> D. 删除不必要的文件</label>
+    </div>
+    <button onclick="checkAnswer('q2', 'c')">提交答案</button>
+    <div id="q2-result" class="quiz-result"></div>
+  </div>
+
+  <div class="quiz-question">
+    <p>3. 关于 Docker 日志轮转，以下说法错误的是？</p>
+    <div class="quiz-options">
+      <label><input type="radio" name="q3" value="a"> A. json-file 是默认的日志驱动</label>
+      <label><input type="radio" name="q3" value="b"> B. max-size 限制单个日志文件大小</label>
+      <label><input type="radio" name="q3" value="c"> C. max-file 限制日志文件总数</label>
+      <label><input type="radio" name="q3" value="d"> D. 日志轮转只在开发环境需要配置</label>
+    </div>
+    <button onclick="checkAnswer('q3', 'd')">提交答案</button>
+    <div id="q3-result" class="quiz-result"></div>
+  </div>
+
+  <div class="quiz-question">
+    <p>4. Docker Context 的主要用途是什么？</p>
+    <div class="quiz-options">
+      <label><input type="radio" name="q4" value="a"> A. 管理多个 Dockerfile</label>
+      <label><input type="radio" name="q4" value="b"> B. 在不同 Docker 主机之间快速切换</label>
+      <label><input type="radio" name="q4" value="c"> C. 配置容器的网络上下文</label>
+      <label><input type="radio" name="q4" value="d"> D. 设置容器的环境变量</label>
+    </div>
+    <button onclick="checkAnswer('q4', 'b')">提交答案</button>
+    <div id="q4-result" class="quiz-result"></div>
+  </div>
+</div>
+
+<h2>七、总结</h2>
+
+<p>本课我们深入探讨了 Docker 的高级技巧：</p>
+
+<ul style="margin-bottom: var(--space-lg); padding-left: var(--space-xl);">
+  <li><strong>BuildKit</strong>：下一代构建引擎，提供并行构建、缓存挂载、密钥管理等高级功能</li>
+  <li><strong>镜像瘦身</strong>：从 800MB 到 100MB 的优化路径，关键在于选择合适的基础镜像和多阶段构建</li>
+  <li><strong>日志管理</strong>：配置日志轮转防止磁盘空间耗尽，选择合适的日志驱动</li>
+  <li><strong>Context 管理</strong>：在本地、远程服务器、K8s 集群之间快速切换</li>
+  <li><strong>缓存机制</strong>：理解 BuildKit 的三层缓存，在 CI/CD 中最大化缓存命中</li>
+</ul>
+
+<p>下一课我们将学习常见问题排查与调试技巧，掌握 <code>docker inspect</code> 的高级用法和容器内调试工具。</p>
+
+<div class="lesson-nav">
+  <a href="0016-production-deploy.html">← 上一课</a>
+  <a href="../CURRICULUM.md">课程大纲</a>
+  <a href="0018-debugging.html">下一课 →</a>
+</div>
+
+<div class="lesson-footer">
+  <p>© 2026 Learning Docker · <a href="../CURRICULUM.md">返回课程大纲</a></p>
+</div>
+
+<script>
+const explanations = {
+  q1: {
+    a: 'BuildKit 的 --mount=type=cache 将缓存目录挂载到构建环境中，加速重复构建（如 npm install），但缓存内容不会写入最终镜像层。',
+    b: 'cache 挂载是本地的，不能跨机器共享。如需跨机器共享缓存，需要使用远程缓存存储（如 registry 的 cache-from）。',
+    c: 'cache 挂载不做压缩，它只是将指定目录缓存起来供下次构建复用。',
+    d: '不是语法糖——cache 挂载有实际功能：将构建缓存（如 node_modules、.cache）持久化到宿主机，加速后续构建。',
+  },
+  q2: {
+    a: 'Alpine 虽然小（约 5MB），但仍包含包管理器、shell 等不必要的运行时组件。',
+    b: '多阶段构建可以减小镜像体积，但不专门针对安全性优化。',
+    c: 'distroless 镜像只包含应用运行时所需的最小依赖（如 libc），没有 shell、包管理器或其他工具，攻击面最小化。',
+    d: '删除文件在 Docker 分层中不会真正减少镜像大小（旧层数据仍在），多阶段构建才是正确做法。',
+  },
+  q3: {
+    a: 'json-file 确实是默认日志驱动，这个说法本身正确。',
+    b: 'max-size 确实限制单个日志文件大小，这个说法本身正确。',
+    c: 'max-file 确实限制日志文件总数，这个说法本身正确。',
+    d: '日志轮转在生产环境更重要！不配置日志轮转，日志文件会无限增长，最终耗尽磁盘空间。这是必须配置的生产级设置。',
+  },
+  q4: {
+    a: 'Docker Context 与管理多个 Dockerfile 无关。',
+    b: 'Docker Context 用于在本地管理多个 Docker 守护进程的配置（如本地 Docker Desktop、远程服务器），快速切换 docker 命令的目标主机。',
+    c: 'Docker Context 不是配置容器的网络上下文，那是 docker network 的功能。',
+    d: 'Docker Context 与容器环境变量无关，那是 -e 参数或 ENV 指令的功能。',
+  },
+};
+
+function checkAnswer(questionId, correctAnswer) {
+  const selected = document.querySelector(`input[name="${questionId}"]:checked`);
+  const resultDiv = document.getElementById(`${questionId}-result`);
+
+  if (!selected) {
+    resultDiv.textContent = '请先选择一个答案';
+    resultDiv.className = 'quiz-result error';
+    return;
+  }
+
+  const qExpl = explanations[questionId] || {};
+  const selectedExpl = qExpl[selected.value] || '';
+  const correctExpl = qExpl[correctAnswer] || '';
+
+  if (selected.value === correctAnswer) {
+    resultDiv.innerHTML = '✅ 正确！<br>' + correctExpl;
+    resultDiv.className = 'quiz-result success';
+  } else {
+    resultDiv.innerHTML = '❌ 不正确。' + selectedExpl + '<br><strong>正确答案：</strong>' + correctExpl;
+    resultDiv.className = 'quiz-result error';
+  }
+}
+</script>
+
+</body>
+</html>

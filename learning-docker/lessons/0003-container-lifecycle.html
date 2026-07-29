@@ -1,0 +1,493 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>容器生命周期管理</title>
+  <link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+
+<h1>容器生命周期管理</h1>
+
+<div class="lesson-meta">
+  <span>阶段：第一阶段 · 第 3 课</span>
+  <span>预计用时：40 分钟</span>
+  <span><a href="../CURRICULUM.md">返回课程大纲</a></span>
+</div>
+<div class="progress-bar">
+  <div class="progress-step active"></div>
+  <div class="progress-step"></div>
+  <div class="progress-step"></div>
+  <div class="progress-step"></div>
+  <div class="progress-step"></div>
+  <div class="progress-step"></div>
+</div>
+
+
+<p>在理解了镜像分层机制后，我们需要掌握容器的完整生命周期。容器不是简单的"启动"和"停止"，它有一系列状态转换，理解这些状态对于排查问题和编写健壮的容器化应用至关重要。</p>
+
+<h2>一、容器状态机</h2>
+
+<p>Docker 容器有五种主要状态，它们之间的转换构成了容器的生命周期：</p>
+
+<pre><code>created → running ↔ paused → exited → dead</code></pre>
+
+<table>
+  <thead>
+    <tr>
+      <th>状态</th>
+      <th>说明</th>
+      <th>触发条件</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>created</strong></td>
+      <td>容器已创建但未启动</td>
+      <td>执行 <code>docker create</code> 后</td>
+    </tr>
+    <tr>
+      <td><strong>running</strong></td>
+      <td>容器正在运行</td>
+      <td>执行 <code>docker start</code> 或 <code>docker run</code> 后</td>
+    </tr>
+    <tr>
+      <td><strong>paused</strong></td>
+      <td>容器进程被暂停（冻结）</td>
+      <td>执行 <code>docker pause</code> 后</td>
+    </tr>
+    <tr>
+      <td><strong>exited</strong></td>
+      <td>容器已停止（正常退出或异常终止）</td>
+      <td>主进程结束或执行 <code>docker stop</code> 后</td>
+    </tr>
+    <tr>
+      <td><strong>dead</strong></td>
+      <td>容器处于死亡状态，等待清理</td>
+      <td>容器删除失败时可能出现</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="callout-analogy">
+  <p><strong>前端类比</strong>：容器状态类似于浏览器标签页的生命周期。<code>created</code> ≈ 新建标签页但还没加载页面；<code>running</code> ≈ 页面正常渲染并交互；<code>paused</code> ≈ 标签页被后台挂起（Chrome 的内存优化）；<code>exited</code> ≈ 关闭标签页；<code>dead</code> ≈ 标签页崩溃后残留的僵尸进程。</p>
+</div>
+
+<p>你可以使用以下命令查看容器当前状态：</p>
+
+<pre><code><span class="cmt"># 查看所有容器及其状态</span>
+<span class="fn">docker</span> <span class="kw">ps</span> -a
+
+<span class="cmt"># 查看特定容器的详细状态</span>
+<span class="fn">docker</span> <span class="kw">inspect</span> --format=<span class="str">'{{.State.Status}}'</span> &lt;container_name&gt;</code></pre>
+
+<h2>二、容器创建与启动</h2>
+
+<h3>docker create vs docker run</h3>
+
+<p><code>docker create</code> 只创建容器但不启动，容器处于 <code>created</code> 状态：<code>docker run</code> 是 <code>docker create</code> + <code>docker start</code> 的组合，直接启动容器。</p>
+
+<pre><code><span class="cmt"># 只创建不启动</span>
+<span class="fn">docker</span> <span class="kw">create</span> --name myweb nginx:latest
+
+<span class="cmt"># 创建并启动</span>
+<span class="fn">docker</span> <span class="kw">run</span> --name myweb -d nginx:latest</code></pre>
+
+<p>大多数情况下直接使用 <code>docker run</code> 即可。<code>docker create</code> 适用于需要预先配置容器但不立即启动的场景。</p>
+
+<h3>常用启动参数详解</h3>
+
+<p><code>docker run</code> 有丰富的参数来控制容器行为：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>参数</th>
+      <th>说明</th>
+      <th>示例</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>-d</code></td>
+      <td>后台运行（detached mode）</td>
+      <td><code>docker run -d nginx</code></td>
+    </tr>
+    <tr>
+      <td><code>-it</code></td>
+      <td>交互式模式（interactive + tty）</td>
+      <td><code>docker run -it ubuntu bash</code></td>
+    </tr>
+    <tr>
+      <td><code>--name</code></td>
+      <td>指定容器名称</td>
+      <td><code>docker run --name web nginx</code></td>
+    </tr>
+    <tr>
+      <td><code>-p</code></td>
+      <td>端口映射（host:container）</td>
+      <td><code>docker run -p 8080:80 nginx</code></td>
+    </tr>
+    <tr>
+      <td><code>-v</code></td>
+      <td>挂载卷（host:container）</td>
+      <td><code>docker run -v /data:/app/data nginx</code></td>
+    </tr>
+    <tr>
+      <td><code>-e</code></td>
+      <td>设置环境变量</td>
+      <td><code>docker run -e DB_HOST=localhost nginx</code></td>
+    </tr>
+    <tr>
+      <td><code>--rm</code></td>
+      <td>容器退出后自动删除</td>
+      <td><code>docker run --rm alpine echo hello</code></td>
+    </tr>
+    <tr>
+      <td><code>--network</code></td>
+      <td>指定网络</td>
+      <td><code>docker run --network mynet nginx</code></td>
+    </tr>
+    <tr>
+      <td><code>--cpus</code></td>
+      <td>限制 CPU 使用</td>
+      <td><code>docker run --cpus=0.5 nginx</code></td>
+    </tr>
+    <tr>
+      <td><code>--memory</code></td>
+      <td>限制内存使用</td>
+      <td><code>docker run --memory=256m nginx</code></td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="callout-tip">
+  <p><strong>提示</strong>：端口映射格式为 <code>-p host_port:container_port</code>。例如 <code>-p 8080:80</code> 表示将宿主机的 8080 端口映射到容器的 80 端口。可以多次使用 <code>-p</code> 映射多个端口。</p>
+</div>
+
+<h2>三、容器停止与重启</h2>
+
+<h3>docker stop vs docker kill</h3>
+
+<p>这两个命令都能停止容器，但机制不同：</p>
+
+<ul>
+  <li><strong>docker stop</strong>：发送 SIGTERM 信号，给容器 10 秒（默认）时间优雅退出，超时后发送 SIGKILL 强制终止</li>
+  <li><strong>docker kill</strong>：直接发送 SIGKILL 信号，立即终止容器进程，不给清理机会</li>
+</ul>
+
+<pre><code><span class="cmt"># 优雅停止（推荐）</span>
+<span class="fn">docker</span> <span class="kw">stop</span> myweb
+
+<span class="cmt"># 强制终止（紧急情况使用）</span>
+<span class="fn">docker</span> <span class="kw">kill</span> myweb
+
+<span class="cmt"># 自定义停止超时时间（秒）</span>
+<span class="fn">docker</span> <span class="kw">stop</span> --time=30 myweb</code></pre>
+
+<div class="callout-pitfall">
+  <p><strong>避坑指南</strong>：生产环境中应优先使用 <code>docker stop</code>，让应用有机会完成正在处理的请求、关闭数据库连接、刷新日志缓冲等。<code>docker kill</code> 可能导致数据丢失或连接泄漏。只有在容器无响应时才使用 <code>docker kill</code>。</p>
+</div>
+
+<h3>重启策略</h3>
+
+<p>Docker 支持多种重启策略，控制容器退出后的行为：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>策略</th>
+      <th>说明</th>
+      <th>适用场景</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>no</code></td>
+      <td>不自动重启（默认）</td>
+      <td>一次性任务、调试容器</td>
+    </tr>
+    <tr>
+      <td><code>on-failure</code></td>
+      <td>仅在非零退出码时重启</td>
+      <td>批处理任务、可能失败的服务</td>
+    </tr>
+    <tr>
+      <td><code>always</code></td>
+      <td>总是重启（包括 Docker 重启后）</td>
+      <td>关键服务、需要高可用的应用</td>
+    </tr>
+    <tr>
+      <td><code>unless-stopped</code></td>
+      <td>除非手动停止，否则总是重启</td>
+      <td>长期运行的服务</td>
+    </tr>
+  </tbody>
+</table>
+
+<pre><code><span class="cmt"># 设置重启策略</span>
+<span class="fn">docker</span> <span class="kw">run</span> -d --name web --restart=always nginx
+
+<span class="cmt"># 最多重启 5 次</span>
+<span class="fn">docker</span> <span class="kw">run</span> -d --name worker --restart=on-failure:5 myworker
+
+<span class="cmt"># 更新已有容器的重启策略</span>
+<span class="fn">docker</span> <span class="kw">update</span> --restart=unless-stopped web</code></pre>
+
+<h2>四、容器日志与调试</h2>
+
+<h3>查看容器日志</h3>
+
+<p>容器的标准输出（stdout）和标准错误（stderr）会被 Docker 捕获，可以通过 <code>docker logs</code> 查看：</p>
+
+<pre><code><span class="cmt"># 查看最新日志</span>
+<span class="fn">docker</span> <span class="kw">logs</span> myweb
+
+<span class="cmt"># 实时跟踪日志（类似 tail -f）</span>
+<span class="fn">docker</span> <span class="kw">logs</span> -f myweb
+
+<span class="cmt"># 查看最近 100 行日志</span>
+<span class="fn">docker</span> <span class="kw">logs</span> --tail=100 myweb
+
+<span class="cmt"># 查看带时间戳的日志</span>
+<span class="fn">docker</span> <span class="kw">logs</span> -t myweb
+
+<span class="cmt"># 查看指定时间范围的日志</span>
+<span class="fn">docker</span> <span class="kw">logs</span> --since=2024-01-01T00:00:00 --until=2024-01-01T23:59:59 myweb</code></pre>
+
+<div class="callout-deep">
+  <p><strong>深入理解</strong>：Docker 默认使用 <code>json-file</code> 日志驱动，将日志以 JSON 格式存储在 <code>/var/lib/docker/containers/&lt;container_id&gt;/&lt;container_id&gt;-json.log</code>。如果不加限制，日志文件可能无限增长占满磁盘。生产环境建议配置日志轮转：</p>
+
+  <pre><code><span class="fn">docker</span> <span class="kw">run</span> -d \
+  --log-opt max-size=10m \
+  --log-opt max-file=3 \
+  nginx</code></pre>
+
+  <p>这会将单个日志文件限制为 10MB，最多保留 3 个历史文件。</p>
+</div>
+
+<h3>进入运行中的容器</h3>
+
+<p>当需要调试容器内部时，可以使用 <code>docker exec</code> 在运行中的容器中执行命令：</p>
+
+<pre><code><span class="cmt"># 进入容器的 shell</span>
+<span class="fn">docker</span> <span class="kw">exec</span> -it myweb sh
+
+<span class="cmt"># 在容器中执行特定命令</span>
+<span class="fn">docker</span> <span class="kw">exec</span> myweb ps aux
+
+<span class="cmt"># 以 root 用户身份进入（用于调试权限问题）</span>
+<span class="fn">docker</span> <span class="kw">exec</span> -it -u root myweb sh</code></pre>
+
+<div class="callout-pitfall">
+  <p><strong>避坑指南</strong>：<code>docker exec</code> 只能进入正在运行的容器。如果容器已经退出，需要使用 <code>docker start</code> 先启动它。另外，Alpine 镜像默认没有 <code>bash</code>，需要使用 <code>sh</code>。</p>
+</div>
+
+<h2>五、PID 1 问题与信号处理</h2>
+
+<p>这是容器化应用中一个非常重要但常被忽视的问题。</p>
+
+<h3>什么是 PID 1 问题？</h3>
+
+<p>在 Linux 中，PID 1 是 init 进程，有特殊职责：</p>
+<ul>
+  <li>接收和处理信号（如 SIGTERM、SIGINT）</li>
+  <li>回收僵尸进程（zombie processes）</li>
+</ul>
+
+<p>当容器的主进程是 PID 1 时，如果它没有正确实现信号处理，会导致两个问题：</p>
+<ol>
+  <li><strong>无法优雅停止</strong>：发送 SIGTERM 信号后，进程不响应，只能等待超时后被 SIGKILL 强制终止</li>
+  <li><strong>僵尸进程积累</strong>：子进程退出后变成僵尸进程，占用系统资源</li>
+</ol>
+
+<h3>解决方案</h3>
+
+<p><strong>方案 1：使用 exec 形式启动命令</strong></p>
+
+<p>Dockerfile 中使用 exec 格式的 CMD/ENTRYPOINT，让应用进程直接成为 PID 1：</p>
+
+<pre><code><span class="cmt"># 好的做法（exec 格式）</span>
+<span class="kw">CMD</span> [<span class="str">"node"</span>, <span class="str">"server.js"</span>]
+
+<span class="cmt"># 不好的做法（shell 格式，会多一层 sh 进程）</span>
+<span class="kw">CMD</span> node server.js</code></pre>
+
+<p><strong>方案 2：使用 init 系统</strong></p>
+
+<p>使用 <code>--init</code> 参数或 tini 作为 init 进程：</p>
+
+<pre><code><span class="cmt"># 使用 Docker 内置 init</span>
+<span class="fn">docker</span> <span class="kw">run</span> -d --init myapp
+
+<span class="cmt"># 或在 Dockerfile 中使用 tini</span>
+<span class="kw">RUN</span> apt-get update && apt-get install -y tini
+<span class="kw">ENTRYPOINT</span> [<span class="str">"/usr/bin/tini"</span>, <span class="str">"--"</span>]
+<span class="kw">CMD</span> [<span class="str">"node"</span>, <span class="str">"server.js"</span>]</code></pre>
+
+<div class="callout-deep">
+  <p><strong>深入理解</strong>：Shell 格式的 CMD（如 <code>CMD node server.js</code>）实际上会被转换为 <code>CMD ["/bin/sh", "-c", "node server.js"]</code>。这意味着 <code>/bin/sh</code> 成为 PID 1，而 <code>node</code> 是它的子进程。当 Docker 发送 SIGTERM 时，只有 <code>/bin/sh</code> 收到信号，它不会转发给子进程，导致 Node.js 进程无法正常退出。</p>
+</div>
+
+<h2>六、容器的不可变性与一次性原则</h2>
+
+<p>容器设计的核心理念是<strong>不可变性</strong>和<strong>一次性</strong>：</p>
+
+<ul>
+  <li><strong>不可变性</strong>：容器启动后不应修改其文件系统。任何配置变更都应通过重新构建镜像来实现</li>
+  <li><strong>一次性</strong>：容器应该被视为临时资源，可以随时销毁和重建，重要数据应存储在 Volume 中</li>
+</ul>
+
+<div class="callout-analogy">
+  <p><strong>前端类比</strong>：容器类似于函数式编程中的纯函数 —— 给定相同的输入（镜像 + 环境变量），总是产生相同的行为。不应该有"副作用"（修改容器内部状态）。如果需要持久化状态，应该通过外部存储（Volume）传入，就像函数的参数一样。</p>
+</div>
+
+<div class="callout-pitfall">
+  <p><strong>避坑指南</strong>：不要在容器中执行以下操作：</p>
+  <ul>
+    <li>安装额外的软件包（应在 Dockerfile 中完成）</li>
+    <li>修改配置文件（应通过环境变量或挂载配置文件实现）</li>
+    <li>保存业务数据（应使用 Volume 或外部数据库）</li>
+    <li>手动修复问题（应重新构建镜像）</li>
+  </ul>
+  <p>遵循这些原则可以确保容器的可重现性和可维护性。</p>
+</div>
+
+<h2>七、动手实践：完整生命周期演练</h2>
+
+<p>让我们通过实际操作来熟悉容器的完整生命周期：</p>
+
+<pre><code><span class="cmt"># 1. 创建并启动一个 Nginx 容器</span>
+<span class="fn">docker</span> <span class="kw">run</span> -d --name test-web -p 8080:80 nginx:latest
+
+<span class="cmt"># 2. 查看容器状态</span>
+<span class="fn">docker</span> <span class="kw">ps</span>
+
+<span class="cmt"># 3. 查看容器日志</span>
+<span class="fn">docker</span> <span class="kw">logs</span> test-web
+
+<span class="cmt"># 4. 进入容器内部</span>
+<span class="fn">docker</span> <span class="kw">exec</span> -it test-web sh
+
+<span class="cmt"># 在容器内执行一些命令</span>
+<span class="fn">ls</span> /usr/share/nginx/html
+<span class="fn">cat</span> /etc/nginx/nginx.conf
+<span class="fn">exit</span>
+
+<span class="cmt"># 5. 暂停容器（冻结进程）</span>
+<span class="fn">docker</span> <span class="kw">pause</span> test-web
+<span class="fn">docker</span> <span class="kw">ps</span>  <span class="cmt"># 状态变为 Paused</span>
+
+<span class="cmt"># 6. 恢复容器</span>
+<span class="fn">docker</span> <span class="kw">unpause</span> test-web
+
+<span class="cmt"># 7. 优雅停止容器</span>
+<span class="fn">docker</span> <span class="kw">stop</span> test-web
+
+<span class="cmt"># 8. 重新启动容器</span>
+<span class="fn">docker</span> <span class="kw">start</span> test-web
+
+<span class="cmt"># 9. 查看容器详细信息</span>
+<span class="fn">docker</span> <span class="kw">inspect</span> test-web | <span class="fn">grep</span> -i status
+
+<span class="cmt"># 10. 停止并删除容器</span>
+<span class="fn">docker</span> <span class="kw">stop</span> test-web
+<span class="fn">docker</span> <span class="kw">rm</span> test-web
+
+<span class="cmt"># 或者一步完成（强制删除运行中的容器）</span>
+<span class="fn">docker</span> <span class="kw">rm</span> -f test-web</code></pre>
+
+<h2>八、互动测验</h2>
+
+<div class="quiz" id="quiz1">
+  <h3>测验：检查你的理解</h3>
+
+  <div class="quiz-question">
+    <p>1. <code>docker stop</code> 和 <code>docker kill</code> 的主要区别是什么？</p>
+    <ul class="quiz-options" data-correct="1">
+      <li data-index="0" data-explanation="它们发送不同的信号，行为有本质区别。">没有区别，只是别名</li>
+      <li data-index="1" data-explanation="docker stop 先发送 SIGTERM 给容器主进程，给应用 10 秒优雅退出的时间；超时后才发 SIGKILL 强制终止。docker kill 直接发送 SIGKILL。">stop 发送 SIGTERM 允许优雅退出，kill 直接发送 SIGKILL</li>
+      <li data-index="2" data-explanation="两者都可以停止运行中的容器，区别在于信号类型而非适用对象。">stop 只能停止运行中的容器，kill 可以停止任何状态的容器</li>
+      <li data-index="3" data-explanation="两者都不会删除容器，删除需要用 docker rm。">stop 会删除容器，kill 不会</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question">
+    <p>2. 为什么容器的主进程应该是 PID 1？</p>
+    <ul class="quiz-options" data-correct="2">
+      <li data-index="0" data-explanation="PID 1 没有更高的 CPU 优先级，Linux 调度器对所有进程一视同仁。">PID 1 有更高的 CPU 优先级</li>
+      <li data-index="1" data-explanation="PID 1 并不比其他进程有更多资源访问权限。">PID 1 可以访问更多系统资源</li>
+      <li data-index="2" data-explanation="PID 1 在 Linux 中有两个特殊职责：接收信号（如 SIGTERM）和回收僵尸进程（orphan processes）。如果容器进程不是 PID 1，信号可能无法正确传递，导致容器无法正常关闭。">PID 1 负责接收信号和回收僵尸进程</li>
+      <li data-index="3" data-explanation="PID 1 有明确的系统级意义，不仅仅是命名约定。">这只是 Docker 的命名约定，没有实际意义</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question">
+    <p>3. 以下哪种做法违反了容器的不可变性原则？</p>
+    <ul class="quiz-options" data-correct="0">
+      <li data-index="0" data-explanation="在运行中的容器里安装软件会改变容器状态，违反不可变性原则。正确做法是在 Dockerfile 中定义所有依赖，重新构建镜像。">在运行的容器中 apt-get install 新软件</li>
+      <li data-index="1" data-explanation="通过环境变量传递配置是推荐做法，符合不可变性原则——同一个镜像可以用不同配置运行。">通过环境变量传递配置</li>
+      <li data-index="2" data-explanation="使用 Volume 持久化数据是标准做法，不违反不可变性原则。">使用 Volume 持久化数据</li>
+      <li data-index="3" data-explanation="通过 Dockerfile 定义依赖正是不可变性原则的体现。">通过 Dockerfile 定义应用依赖</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+</div>
+
+<script>
+document.querySelectorAll('.quiz-options').forEach(options => {
+  const correctIndex = parseInt(options.dataset.correct);
+  const feedbackEl = options.nextElementSibling;
+  const items = options.querySelectorAll('li');
+
+  items.forEach(item => {
+    item.addEventListener('click', () => {
+      if (item.classList.contains('correct') || item.classList.contains('wrong')) return;
+
+      const selectedIndex = parseInt(item.dataset.index);
+      const explanation = item.dataset.explanation || '';
+      items.forEach(li => li.style.pointerEvents = 'none');
+
+      if (selectedIndex === correctIndex) {
+        item.classList.add('correct');
+        feedbackEl.innerHTML = '✅ 正确！' + (explanation ? '<br>' + explanation : '');
+        feedbackEl.className = 'quiz-feedback show correct-fb';
+      } else {
+        item.classList.add('wrong');
+        const correctItem = items[correctIndex];
+        correctItem.classList.add('correct');
+        const correctExplanation = correctItem.dataset.explanation || '';
+        feedbackEl.innerHTML = '❌ 不正确。' + (explanation || correctExplanation || '正确答案已标绿。');
+        feedbackEl.className = 'quiz-feedback show wrong-fb';
+      }
+    });
+  });
+});
+</script>
+
+<h2>九、本课小结</h2>
+
+<p>这一课我们掌握了容器生命周期的完整管理：</p>
+<ul>
+  <li><strong>状态机</strong>：created → running ↔ paused → exited → dead，理解每种状态的含义和转换条件</li>
+  <li><strong>启动参数</strong>：-d、-it、-p、-v、-e、--name、--rm 等常用参数的用法</li>
+  <li><strong>停止与重启</strong>：docker stop（优雅）vs docker kill（强制），重启策略的选择</li>
+  <li><strong>日志与调试</strong>：docker logs 查看日志，docker exec 进入容器调试</li>
+  <li><strong>PID 1 问题</strong>：信号处理和僵尸进程回收，使用 exec 格式或 init 系统解决</li>
+  <li><strong>不可变性原则</strong>：容器应该是临时的、不可变的，数据通过 Volume 持久化</li>
+</ul>
+
+<p>下一课我们将进入第二阶段，学习<strong>Dockerfile 基础指令</strong>，掌握如何编写高效的 Dockerfile 来构建自定义镜像。</p>
+
+<div class="lesson-footer">
+  <p>📖 推荐阅读：<a href="https://docs.docker.com/engine/reference/run/">Docker run 参考文档</a></p>
+  <p>📖 推荐阅读：<a href="https://github.com/Yelp/dumb-init">dumb-init：一个简单的 init 系统</a></p>
+  <p>💡 有疑问？随时向我提问，我会帮你解答任何不清楚的地方。</p>
+  <p>⬅️ <a href="0002-image-layers-and-storage.html">上一课：镜像分层与存储</a> | ➡️ <a href="0004-dockerfile-basics.html">下一课：Dockerfile 基础指令</a></p>
+</div>
+
+</body>
+</html>

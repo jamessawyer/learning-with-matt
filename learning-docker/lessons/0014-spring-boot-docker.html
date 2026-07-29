@@ -1,0 +1,734 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>第 14 课：Spring Boot 应用容器化 - Docker Mastery Course</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <script>
+    mermaid.initialize({ startOnLoad: true, theme: 'default' });
+  </script>
+  <style>
+    body { background-color: #fafbfc; }
+    
+    /* Quiz styles for lesson 14 */
+    .quiz {
+      background: #fff;
+      border: 1px solid #d0d7de;
+      border-radius: 12px;
+      padding: 24px;
+      margin: 32px 0;
+    }
+    .quiz h3 {
+      margin-top: 0;
+      font-size: 1.1rem;
+      color: #1a1a2e;
+    }
+    .quiz p {
+      margin-bottom: 16px;
+      line-height: 1.7;
+    }
+    .quiz-options {
+      margin: 16px 0;
+    }
+    .quiz-options label {
+      display: block;
+      padding: 12px 16px;
+      margin-bottom: 8px;
+      border: 1px solid #d0d7de;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: all 0.2s;
+      font-family: 'Inter', -apple-system, 'PingFang SC', sans-serif;
+      font-size: 0.92rem;
+      background: #fafbfc;
+    }
+    .quiz-options label:hover {
+      background: #ddf4ff;
+      border-color: #0969da;
+    }
+    .quiz-options input[type="radio"] {
+      margin-right: 8px;
+    }
+    .quiz button {
+      background: #0969da;
+      color: white;
+      border: none;
+      padding: 10px 20px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-family: 'Inter', -apple-system, 'PingFang SC', sans-serif;
+      font-size: 0.9rem;
+      margin-top: 12px;
+    }
+    .quiz button:hover {
+      background: #0550ae;
+    }
+    .quiz-result {
+      margin-top: 12px;
+      padding: 12px 16px;
+      border-radius: 6px;
+      font-family: 'Inter', -apple-system, 'PingFang SC', sans-serif;
+      font-size: 0.9rem;
+      display: none;
+    }
+    .quiz-result.success {
+      display: block;
+      background: #dcfce7;
+      color: #166534;
+      border: 1px solid #16a34a;
+    }
+    .quiz-result.error {
+      display: block;
+      background: #fee2e2;
+      color: #991b1b;
+      border: 1px solid #dc2626;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="container">
+      <h1>🐳 Docker Mastery Course</h1>
+      <nav>
+        <a href="0013-compose-advanced.html">← 第十三课</a>
+        <a href="../CURRICULUM.md">课程大纲</a>
+        <a href="0015-dev-environment.html">第十五课 →</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <h1>第 14 课：Spring Boot 应用容器化</h1>
+    
+<div class="progress-bar">
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step active"></div>
+  <div class="progress-step"></div>
+</div>
+
+    <div class="callout-info">
+      <p><strong>本课目标</strong>：掌握为 Spring Boot 应用编写生产级 Dockerfile 的完整技能，包括多阶段构建、JVM 内存优化、日志管理、健康检查配置，以及理解容器环境中的 JVM 行为。</p>
+    </div>
+
+    <h2>一、为什么需要容器化 Spring Boot？</h2>
+
+    <p>在前端开发中，我们把 React/Vue 项目打包成静态资源（<code>npm run build</code>），然后部署到 Nginx 或 CDN。Spring Boot 应用的容器化也是类似的思路：</p>
+
+    <ul>
+      <li><strong>前端类比</strong>：<code>npm run build</code> → 生成 <code>dist/</code> → 放入 Nginx 容器</li>
+      <li><strong>后端对应</strong>：<code>mvn package</code> → 生成 <code>.jar</code> 文件 → 放入 JDK 容器运行</li>
+    </ul>
+
+    <p>容器化的好处：</p>
+    <ol>
+      <li><strong>环境一致性</strong>：开发、测试、生产使用相同的 JDK 版本和配置</li>
+      <li><strong>快速部署</strong>：镜像即交付物，无需在服务器上安装 JDK、Maven</li>
+      <li><strong>资源隔离</strong>：每个应用独立运行，互不干扰</li>
+      <li><strong>弹性伸缩</strong>：配合 Kubernetes 轻松扩缩容</li>
+    </ol>
+
+    <h2>二、基础 Dockerfile：从简单开始</h2>
+
+    <h3>2.1 最简 Dockerfile</h3>
+
+    <pre><code><span class="cmt"># Dockerfile（初版）</span>
+<span class="kw">FROM</span> <span class="typ">eclipse-temurin</span>:<span class="num">17-jre-alpine</span>
+
+<span class="kw">WORKDIR</span> <span class="val">/app</span>
+
+<span class="kw">COPY</span> <span class="val">target/myapp.jar</span> <span class="val">app.jar</span>
+
+<span class="kw">EXPOSE</span> <span class="num">8080</span>
+
+<span class="kw">ENTRYPOINT</span> [<span class="str">"java"</span>, <span class="str">"-jar"</span>, <span class="str">"app.jar"</span>]</code></pre>
+
+    <p><strong>逐行解释</strong>：</p>
+    <ul>
+      <li><code>FROM eclipse-temurin:17-jre-alpine</code>：使用 Temurin（Adoptium 的 OpenJDK 发行版）的 JRE 镜像，Alpine 版本体积小（约 200MB）</li>
+      <li><code>WORKDIR /app</code>：设置工作目录</li>
+      <li><code>COPY target/myapp.jar app.jar</code>：将 Maven 构建生成的 jar 文件复制到容器中</li>
+      <li><code>EXPOSE 8080</code>：声明容器监听的端口（仅文档作用，不实际映射）</li>
+      <li><code>ENTRYPOINT ["java", "-jar", "app.jar"]</code>：容器启动时执行的命令</li>
+    </ul>
+
+    <p><strong>构建与运行</strong>：</p>
+
+    <pre><code><span class="cmt"># 先用 Maven 打包</span>
+<span class="fn">mvn</span> <span class="kw">clean</span> <span class="kw">package</span> <span class="flag">-DskipTests</span>
+
+<span class="cmt"># 构建 Docker 镜像</span>
+<span class="fn">docker</span> <span class="kw">build</span> <span class="flag">-t</span> <span class="val">myapp:latest</span> <span class="val">.</span>
+
+<span class="cmt"># 运行容器</span>
+<span class="fn">docker</span> <span class="kw">run</span> <span class="flag">-d</span> <span class="flag">-p</span> <span class="num">8080</span>:<span class="num">8080</span> <span class="val">myapp:latest</span></code></pre>
+
+    <div class="callout-analogy">
+      <p><strong>前端类比</strong>：这个 Dockerfile 类似于把 <code>dist/</code> 目录复制到 Nginx 容器中。区别在于前端是静态文件，后端是可执行的 jar 包。</p>
+    </div>
+
+    <h3>2.2 问题：每次修改代码都要重新构建整个镜像</h3>
+
+    <p>上面的 Dockerfile 有一个严重问题：<code>COPY target/myapp.jar</code> 会把整个 jar 文件作为一层缓存。即使只改了一行代码，Maven 重新打包后 jar 文件的 hash 值变了，Docker 会认为这一层失效，必须重新复制。</p>
+
+    <p>对于大型项目，jar 文件可能上百 MB，每次全量复制非常慢。</p>
+
+    <h2>三、多阶段构建：优化构建速度</h2>
+
+    <h3>3.1 什么是多阶段构建？</h3>
+
+    <p>多阶段构建允许在一个 Dockerfile 中使用多个 <code>FROM</code> 指令，每个阶段可以有不同的基础镜像。前面的阶段用于编译/构建，最后的阶段只包含运行时需要的文件。</p>
+
+    <div class="mermaid">
+flowchart LR
+    A[Stage 1: Build
+maven:3.9-eclipse-temurin-17] -->|mvn package| B[target/myapp.jar]
+    B -->|COPY --from=builder| C[Stage 2: Runtime
+eclipse-temurin:17-jre-alpine]
+    C -->|java -jar| D[Running App]
+    
+    style A fill:#fffbeb,stroke:#d97706
+    style C fill:#dcfce7,stroke:#16a34a
+</div>
+
+    <h3>3.2 完整的多阶段 Dockerfile</h3>
+
+    <pre><code><span class="cmt"># Dockerfile（多阶段构建）</span>
+
+<span class="cmt"># ===== Stage 1: 构建阶段 =====</span>
+<span class="kw">FROM</span> <span class="typ">maven</span>:<span class="num">3.9</span>-eclipse-temurin-<span class="num">17</span> <span class="kw">AS</span> <span class="val">builder</span>
+
+<span class="kw">WORKDIR</span> <span class="val">/build</span>
+
+<span class="cmt"># 先复制 pom.xml，利用依赖缓存</span>
+<span class="kw">COPY</span> <span class="val">pom.xml</span> <span class="val">.</span>
+<span class="kw">RUN</span> <span class="fn">mvn</span> <span class="kw">dependency:go-offline</span> <span class="flag">-B</span>
+
+<span class="cmt"># 再复制源代码</span>
+<span class="kw">COPY</span> <span class="val">src</span> <span class="val">./src</span>
+
+<span class="cmt"># 构建项目（跳过测试加速构建）</span>
+<span class="kw">RUN</span> <span class="fn">mvn</span> <span class="kw">package</span> <span class="flag">-DskipTests</span> <span class="flag">-B</span>
+
+<span class="cmt"># ===== Stage 2: 运行阶段 =====</span>
+<span class="kw">FROM</span> <span class="typ">eclipse-temurin</span>:<span class="num">17</span>-jre-alpine
+
+<span class="kw">WORKDIR</span> <span class="val">/app</span>
+
+<span class="cmt"># 从 builder 阶段复制 jar 文件</span>
+<span class="kw">COPY</span> <span class="flag">--from</span>=<span class="val">builder</span> <span class="val">/build/target/*.jar</span> <span class="val">app.jar</span>
+
+<span class="cmt"># 创建非 root 用户</span>
+<span class="kw">RUN</span> <span class="fn">addgroup</span> <span class="flag">-S</span> <span class="val">appgroup</span> && \
+    <span class="fn">adduser</span> <span class="flag">-S</span> <span class="val">appuser</span> <span class="flag">-G</span> <span class="val">appgroup</span>
+
+<span class="kw">USER</span> <span class="val">appuser</span>
+
+<span class="kw">EXPOSE</span> <span class="num">8080</span>
+
+<span class="kw">ENTRYPOINT</span> [<span class="str">"java"</span>, <span class="str">"-jar"</span>, <span class="str">"app.jar"</span>]</code></pre>
+
+    <p><strong>关键优化点</strong>：</p>
+    <ol>
+      <li><strong>分层缓存</strong>：先复制 <code>pom.xml</code> 并下载依赖，再复制源代码。如果只改了代码没改依赖，依赖层可以复用缓存</li>
+      <li><strong>小体积运行时镜像</strong>：Stage 1 使用完整的 Maven + JDK 镜像（约 500MB），Stage 2 只使用 JRE Alpine 镜像（约 200MB）</li>
+      <li><strong>非 root 用户</strong>：遵循安全最佳实践</li>
+    </ol>
+
+    <h3>3.3 进一步优化：分离依赖层</h3>
+
+    <p>Spring Boot 的 jar 文件包含三层：依赖库（很少变化）、应用类（经常变化）、资源文件（偶尔变化）。可以使用 <code>spring-boot-maven-plugin</code> 的 <code>layers</code> 功能进一步细化缓存：</p>
+
+    <pre><code><span class="cmt"># pom.xml 配置</span>
+&lt;<span class="kw">plugin</span>&gt;
+  &lt;<span class="kw">groupId</span>&gt;org.springframework.boot&lt;/<span class="kw">groupId</span>&gt;
+  &lt;<span class="kw">artifactId</span>&gt;spring-boot-maven-plugin&lt;/<span class="kw">artifactId</span>&gt;
+  &lt;<span class="kw">configuration</span>&gt;
+    &lt;<span class="kw">layers</span>&gt;
+      &lt;<span class="kw">enabled</span>&gt;true&lt;/<span class="kw">enabled</span>&gt;
+    &lt;/<span class="kw">layers</span>&gt;
+  &lt;/<span class="kw">configuration</span>&gt;
+&lt;/<span class="kw">plugin</span>&gt;</code></pre>
+
+    <pre><code><span class="cmt"># Dockerfile（分层优化）</span>
+<span class="kw">FROM</span> <span class="typ">eclipse-temurin</span>:<span class="num">17</span>-jdk-alpine <span class="kw">AS</span> <span class="val">builder</span>
+
+<span class="kw">WORKDIR</span> <span class="val">/build</span>
+<span class="kw">COPY</span> <span class="val">.</span> <span class="val">.</span>
+<span class="kw">RUN</span> <span class="fn">java</span> <span class="flag">-Djarmode=layertools</span> <span class="flag">-jar</span> <span class="val">target/*.jar</span> <span class="kw">extract</span>
+
+<span class="kw">FROM</span> <span class="typ">eclipse-temurin</span>:<span class="num">17</span>-jre-alpine
+
+<span class="kw">WORKDIR</span> <span class="val">/app</span>
+<span class="kw">COPY</span> <span class="flag">--from</span>=<span class="val">builder</span> <span class="val">/build/dependencies/</span> <span class="val">./</span>
+<span class="kw">COPY</span> <span class="flag">--from</span>=<span class="val">builder</span> <span class="val">/build/spring-boot-loader/</span> <span class="val">./</span>
+<span class="kw">COPY</span> <span class="flag">--from</span>=<span class="val">builder</span> <span class="val">/build/snapshot-dependencies/</span> <span class="val">./</span>
+<span class="kw">COPY</span> <span class="flag">--from</span>=<span class="val">builder</span> <span class="val">/build/application/</span> <span class="val">./</span>
+
+<span class="kw">ENTRYPOINT</span> [<span class="str">"java"</span>, <span class="str">"org.springframework.boot.loader.launch.JarLauncher"</span>]</code></pre>
+
+    <p>这样，只有应用代码变化时，只需要重建最后一层，前面三层都可以复用缓存。</p>
+
+    <h2>四、JVM 在容器中的内存管理</h2>
+
+    <h3>4.1 问题：JVM 不知道自己在容器中</h3>
+
+    <p>在容器中运行 Java 应用时，JVM 默认会根据<strong>宿主机的总内存</strong>来计算堆大小，而不是容器的内存限制。这可能导致：</p>
+    <ul>
+      <li>容器限制 512MB，但 JVM 尝试分配 2GB 堆内存</li>
+      <li>触发 OOM Killer，容器被强制杀死</li>
+    </ul>
+
+    <h3>4.2 解决方案：-XX:MaxRAMPercentage</h3>
+
+    <p>从 Java 10 开始，JVM 可以识别容器的内存限制（通过 cgroups）。使用 <code>-XX:MaxRAMPercentage</code> 参数让 JVM 根据容器限制自动计算堆大小：</p>
+
+    <pre><code><span class="kw">ENTRYPOINT</span> [<span class="str">"java"</span>, \
+  <span class="str">"-XX:MaxRAMPercentage=75.0"</span>, \
+  <span class="str">"-XX:InitialRAMPercentage=50.0"</span>, \
+  <span class="str">"-jar"</span>, <span class="str">"app.jar"</span>]</code></pre>
+
+    <p><strong>参数解释</strong>：</p>
+    <ul>
+      <li><code>-XX:MaxRAMPercentage=75.0</code>：最大堆内存占容器内存限制的 75%</li>
+      <li><code>-XX:InitialRAMPercentage=50.0</code>：初始堆内存占容器内存限制的 50%</li>
+    </ul>
+
+    <p><strong>示例</strong>：如果容器限制为 512MB，则：</p>
+    <ul>
+      <li>最大堆内存 = 512MB × 75% = 384MB</li>
+      <li>初始堆内存 = 512MB × 50% = 256MB</li>
+      <li>剩余 25% 留给非堆内存（Metaspace、线程栈、直接缓冲等）</li>
+    </ul>
+
+    <div class="mermaid">
+flowchart TD
+    A[容器内存限制
+512MB] --> B[JVM 识别 cgroups]
+    B --> C{MaxRAMPercentage=75%}
+    C -->|计算| D[最大堆内存: 384MB]
+    C -->|计算| E[初始堆内存: 256MB]
+    D --> F[Heap: 384MB]
+    E --> F
+    A --> G[非堆内存: 128MB
+Metaspace + 线程栈 + NIO]
+    
+    style A fill:#dbeafe,stroke:#2563eb
+    style D fill:#dcfce7,stroke:#16a34a
+    style E fill:#dcfce7,stroke:#16a34a
+    style G fill:#fffbeb,stroke:#d97706
+</div>
+
+    <h3>4.3 其他重要的 JVM 参数</h3>
+
+    <pre><code><span class="kw">ENTRYPOINT</span> [<span class="str">"java"</span>, \
+  <span class="str">"-XX:MaxRAMPercentage=75.0"</span>, \
+  <span class="str">"-XX:InitialRAMPercentage=50.0"</span>, \
+  <span class="str">"-XX:+UseContainerSupport"</span>, \
+  <span class="str">"-XX:MaxMetaspaceSize=128m"</span>, \
+  <span class="str">"-XX:+UseG1GC"</span>, \
+  <span class="str">"-XX:MaxGCPauseMillis=200"</span>, \
+  <span class="str">"-jar"</span>, <span class="val">app.jar"</span>]</code></pre>
+
+    <table>
+      <thead>
+        <tr>
+          <th>参数</th>
+          <th>作用</th>
+          <th>推荐值</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>-XX:+UseContainerSupport</code></td>
+          <td>启用容器感知（Java 10+ 默认开启）</td>
+          <td>默认开启，可省略</td>
+        </tr>
+        <tr>
+          <td><code>-XX:MaxMetaspaceSize</code></td>
+          <td>限制 Metaspace 大小</td>
+          <td>128m - 256m</td>
+        </tr>
+        <tr>
+          <td><code>-XX:+UseG1GC</code></td>
+          <td>使用 G1 垃圾收集器</td>
+          <td>推荐（低延迟）</td>
+        </tr>
+        <tr>
+          <td><code>-XX:MaxGCPauseMillis</code></td>
+          <td>GC 最大暂停时间目标</td>
+          <td>200 - 500</td>
+        </tr>
+        <tr>
+          <td><code>-Djava.security.egd</code></td>
+          <td>加快随机数生成（Tomcat 启动慢问题）</td>
+          <td><code>file:/dev/urandom</code></td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2>五、日志管理</h2>
+
+    <h3>5.1 为什么不能写文件日志？</h3>
+
+    <p>在传统服务器部署中，Spring Boot 通常把日志写到文件（如 <code>/var/log/myapp/app.log</code>）。但在容器中：</p>
+    <ul>
+      <li>容器文件系统是临时的，重启后日志丢失</li>
+      <li>日志文件会不断增长，最终占满磁盘空间</li>
+      <li>Docker 无法直接采集文件日志进行集中管理</li>
+    </ul>
+
+    <h3>5.2 正确做法：输出到 stdout/stderr</h3>
+
+    <p>Spring Boot 默认已经把日志输出到 stdout，只需确保配置正确：</p>
+
+    <pre><code><span class="cmt"># application.yml</span>
+<span class="key">logging</span>:
+  <span class="key">pattern</span>:
+    <span class="key">console</span>: <span class="str">"%d{yyyy-MM-dd HH:mm:ss} [%thread] %-5level %logger{36} - %msg%n"</span>
+  <span class="key">level</span>:
+    <span class="key">root</span>: <span class="val">INFO</span>
+    <span class="key">com.myapp</span>: <span class="val">DEBUG</span></code></pre>
+
+    <p>查看容器日志：</p>
+
+    <pre><code><span class="cmt"># 实时查看日志</span>
+<span class="fn">docker</span> <span class="kw">logs</span> <span class="flag">-f</span> <span class="val">container_id</span>
+
+<span class="cmt"># 查看最近 100 行</span>
+<span class="fn">docker</span> <span class="kw">logs</span> <span class="flag">--tail</span> <span class="num">100</span> <span class="val">container_id</span>
+
+<span class="cmt"># 查看特定时间范围的日志</span>
+<span class="fn">docker</span> <span class="kw">logs</span> <span class="flag">--since</span> <span class="str">"2024-01-01T00:00:00"</span> <span class="flag">--until</span> <span class="str">"2024-01-01T23:59:59"</span> <span class="val">container_id</span></code></pre>
+
+    <h3>5.3 日志驱动（Log Driver）</h3>
+
+    <p>Docker 支持多种日志驱动，将 stdout 日志转发到不同的目的地：</p>
+
+    <pre><code><span class="cmt"># docker-compose.yml</span>
+<span class="key">services</span>:
+  <span class="key">api</span>:
+    <span class="key">image</span>: <span class="val">myapp:latest</span>
+    <span class="key">logging</span>:
+      <span class="key">driver</span>: <span class="val">json-file</span>  <span class="cmt"># 默认驱动，日志以 JSON 格式存储</span>
+      <span class="key">options</span>:
+        <span class="key">max-size</span>: <span class="str">"10m"</span>  <span class="cmt"># 单个日志文件最大 10MB</span>
+        <span class="key">max-file</span>: <span class="str">"3"</span>    <span class="cmt"># 最多保留 3 个日志文件</span></code></pre>
+
+    <p>常用的日志驱动：</p>
+    <table>
+      <thead>
+        <tr>
+          <th>驱动</th>
+          <th>用途</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>json-file</code></td>
+          <td>默认驱动，本地 JSON 文件存储</td>
+        </tr>
+        <tr>
+          <td><code>syslog</code></td>
+          <td>发送到系统 syslog</td>
+        </tr>
+        <tr>
+          <td><code>journald</code></td>
+          <td>发送到 systemd journal（Linux）</td>
+        </tr>
+        <tr>
+          <td><code>fluentd</code></td>
+          <td>发送到 Fluentd（集中式日志收集）</td>
+        </tr>
+        <tr>
+          <td><code>awslogs</code></td>
+          <td>发送到 AWS CloudWatch</td>
+        </tr>
+        <tr>
+          <td><code>none</code></td>
+          <td>禁用日志（不推荐）</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="callout-warn">
+      <p><strong>重要</strong>：务必配置 <code>max-size</code> 和 <code>max-file</code>，否则日志文件会无限增长，最终占满磁盘空间！</p>
+    </div>
+
+    <h2>六、健康检查配置</h2>
+
+    <h3>6.1 为什么需要健康检查？</h3>
+
+    <p>健康检查让 Docker 知道应用是否真正可用，而不仅仅是进程在运行。这对于以下场景至关重要：</p>
+    <ul>
+      <li><strong>滚动更新</strong>：新容器启动后，等待健康检查通过才移除旧容器</li>
+      <li><strong>服务发现</strong>：负载均衡器只将流量转发到健康的容器</li>
+      <li><strong>自动恢复</strong>：健康检查失败时自动重启容器</li>
+    </ul>
+
+    <h3>6.2 在 Dockerfile 中定义健康检查</h3>
+
+    <pre><code><span class="kw">FROM</span> <span class="typ">eclipse-temurin</span>:<span class="num">17</span>-jre-alpine
+
+<span class="kw">WORKDIR</span> <span class="val">/app</span>
+<span class="kw">COPY</span> <span class="val">target/*.jar</span> <span class="val">app.jar</span>
+
+<span class="cmt"># 安装 curl（Alpine 默认没有）</span>
+<span class="kw">RUN</span> <span class="fn">apk</span> <span class="kw">add</span> <span class="flag">--no-cache</span> <span class="val">curl</span>
+
+<span class="cmt"># 定义健康检查</span>
+<span class="kw">HEALTHCHECK</span> <span class="flag">--interval</span>=<span class="num">30s</span> <span class="flag">--timeout</span>=<span class="num">10s</span> <span class="flag">--start-period</span>=<span class="num">60s</span> <span class="flag">--retries</span>=<span class="num">3</span> \
+  <span class="kw">CMD</span> <span class="fn">curl</span> <span class="flag">-f</span> <span class="val">http://localhost:8080/actuator/health</span> || <span class="fn">exit</span> <span class="num">1</span>
+
+<span class="kw">ENTRYPOINT</span> [<span class="str">"java"</span>, <span class="str">"-jar"</span>, <span class="str">"app.jar"</span>]</code></pre>
+
+    <p><strong>参数解释</strong>：</p>
+    <ul>
+      <li><code>--interval=30s</code>：每 30 秒检查一次</li>
+      <li><code>--timeout=10s</code>：超时时间 10 秒</li>
+      <li><code>--start-period=60s</code>：启动宽限期 60 秒（期间失败不计入重试）</li>
+      <li><code>--retries=3</code>：连续失败 3 次后标记为 unhealthy</li>
+    </ul>
+
+    <h3>6.3 Spring Boot Actuator 健康端点</h3>
+
+    <p>首先添加 Actuator 依赖：</p>
+
+    <pre><code><span class="cmt"># pom.xml</span>
+&lt;<span class="kw">dependency</span>&gt;
+  &lt;<span class="kw">groupId</span>&gt;org.springframework.boot&lt;/<span class="kw">groupId</span>&gt;
+  &lt;<span class="kw">artifactId</span>&gt;spring-boot-starter-actuator&lt;/<span class="kw">artifactId</span>&gt;
+&lt;/<span class="kw">dependency</span>&gt;</code></pre>
+
+    <pre><code><span class="cmt"># application.yml</span>
+<span class="key">management</span>:
+  <span class="key">endpoints</span>:
+    <span class="key">web</span>:
+      <span class="key">exposure</span>:
+        <span class="key">include</span>: <span class="val">health,info</span>
+  <span class="key">endpoint</span>:
+    <span class="key">health</span>:
+      <span class="key">show-details</span>: <span class="val">when-authorized</span>
+      <span class="key">probes</span>:
+        <span class="key">enabled</span>: <span class="kw">true</span></code></pre>
+
+    <p>启用 probes 后，Spring Boot 会自动暴露两个端点：</p>
+    <ul>
+      <li><code>/actuator/health/liveness</code>：存活探针（应用是否在运行）</li>
+      <li><code>/actuator/health/readiness</code>：就绪探针（应用是否准备好接收流量）</li>
+    </ul>
+
+    <p>更新健康检查使用 readiness 端点：</p>
+
+    <pre><code><span class="kw">HEALTHCHECK</span> <span class="flag">--interval</span>=<span class="num">30s</span> <span class="flag">--timeout</span>=<span class="num">10s</span> <span class="flag">--start-period</span>=<span class="num">60s</span> <span class="flag">--retries</span>=<span class="num">3</span> \
+  <span class="kw">CMD</span> <span class="fn">curl</span> <span class="flag">-f</span> <span class="val">http://localhost:8080/actuator/health/readiness</span> || <span class="fn">exit</span> <span class="num">1</span></code></pre>
+
+    <h3>6.4 查看健康状态</h3>
+
+    <pre><code><span class="cmt"># 查看容器健康状态</span>
+<span class="fn">docker</span> <span class="kw">inspect</span> <span class="flag">--format</span>=<span class="str">'{{.State.Health.Status}}'</span> <span class="val">container_id</span>
+<span class="cmt"># 输出：healthy / unhealthy / starting</span>
+
+<span class="cmt"># 查看详细健康检查历史</span>
+<span class="fn">docker</span> <span class="kw">inspect</span> <span class="flag">--format</span>=<span class="str">'{{json .State.Health}}'</span> <span class="val">container_id</span> | <span class="fn">jq</span> <span class="val">.</span></code></pre>
+
+    <h2>七、完整的生产级 Dockerfile</h2>
+
+    <p>综合以上所有最佳实践，创建一个完整的生产级 Dockerfile：</p>
+
+    <pre><code><span class="cmt"># ===== Stage 1: 构建阶段 =====</span>
+<span class="kw">FROM</span> <span class="typ">maven</span>:<span class="num">3.9</span>-eclipse-temurin-<span class="num">17</span> <span class="kw">AS</span> <span class="val">builder</span>
+
+<span class="kw">WORKDIR</span> <span class="val">/build</span>
+
+<span class="cmt"># 复制 pom.xml 并下载依赖（利用缓存）</span>
+<span class="kw">COPY</span> <span class="val">pom.xml</span> <span class="val">.</span>
+<span class="kw">RUN</span> <span class="fn">mvn</span> <span class="kw">dependency:go-offline</span> <span class="flag">-B</span>
+
+<span class="cmt"># 复制源代码并构建</span>
+<span class="kw">COPY</span> <span class="val">src</span> <span class="val">./src</span>
+<span class="kw">RUN</span> <span class="fn">mvn</span> <span class="kw">package</span> <span class="flag">-DskipTests</span> <span class="flag">-B</span>
+
+<span class="cmt"># ===== Stage 2: 运行阶段 =====</span>
+<span class="kw">FROM</span> <span class="typ">eclipse-temurin</span>:<span class="num">17</span>-jre-alpine
+
+<span class="cmt"># 安装 curl（用于健康检查）</span>
+<span class="kw">RUN</span> <span class="fn">apk</span> <span class="kw">add</span> <span class="flag">--no-cache</span> <span class="val">curl</span>
+
+<span class="kw">WORKDIR</span> <span class="val">/app</span>
+
+<span class="cmt"># 从 builder 阶段复制 jar 文件</span>
+<span class="kw">COPY</span> <span class="flag">--from</span>=<span class="val">builder</span> <span class="val">/build/target/*.jar</span> <span class="val">app.jar</span>
+
+<span class="cmt"># 创建非 root 用户</span>
+<span class="kw">RUN</span> <span class="fn">addgroup</span> <span class="flag">-S</span> <span class="val">appgroup</span> && \
+    <span class="fn">adduser</span> <span class="flag">-S</span> <span class="val">appuser</span> <span class="flag">-G</span> <span class="val">appgroup</span>
+
+<span class="kw">USER</span> <span class="val">appuser</span>
+
+<span class="cmt"># 健康检查</span>
+<span class="kw">HEALTHCHECK</span> <span class="flag">--interval</span>=<span class="num">30s</span> <span class="flag">--timeout</span>=<span class="num">10s</span> <span class="flag">--start-period</span>=<span class="num">60s</span> <span class="flag">--retries</span>=<span class="num">3</span> \
+  <span class="kw">CMD</span> <span class="fn">curl</span> <span class="flag">-f</span> <span class="val">http://localhost:8080/actuator/health/readiness</span> || <span class="fn">exit</span> <span class="num">1</span>
+
+<span class="cmt"># 暴露端口</span>
+<span class="kw">EXPOSE</span> <span class="num">8080</span>
+
+<span class="cmt"># JVM 参数优化</span>
+<span class="kw">ENV</span> <span class="val">JAVA_OPTS</span>=<span class="str">"-XX:MaxRAMPercentage=75.0 -XX:InitialRAMPercentage=50.0 -XX:+UseG1GC -XX:MaxGCPauseMillis=200"</span>
+
+<span class="kw">ENTRYPOINT</span> [<span class="str">"sh"</span>, <span class="str">"-c"</span>, <span class="str">"java $JAVA_OPTS -jar app.jar"</span>]</code></pre>
+
+    <h2>八、常见陷阱与解决方案</h2>
+
+    <h3>8.1 陷阱 1：时区不正确</h3>
+
+    <p><strong>问题</strong>：Alpine 镜像默认使用 UTC 时区，日志时间比北京时间晚 8 小时。</p>
+
+    <p><strong>解决</strong>：</p>
+
+    <pre><code><span class="kw">RUN</span> <span class="fn">apk</span> <span class="kw">add</span> <span class="flag">--no-cache</span> <span class="val">tzdata</span> && \
+    <span class="fn">cp</span> <span class="val">/usr/share/zoneinfo/Asia/Shanghai</span> <span class="val">/etc/localtime</span> && \
+    <span class="fn">echo</span> <span class="str">"Asia/Shanghai"</span> > <span class="val">/etc/timezone</span></code></pre>
+
+    <p>或在 docker-compose.yml 中挂载时区文件：</p>
+
+    <pre><code><span class="key">services</span>:
+  <span class="key">api</span>:
+    <span class="key">volumes</span>:
+      <span class="val">- /etc/localtime:/etc/localtime:ro</span>
+      <span class="val">- /etc/timezone:/etc/timezone:ro</span></code></pre>
+
+    <h3>8.2 陷阱 2：启动速度慢</h3>
+
+    <p><strong>问题</strong>：Spring Boot 应用启动可能需要 30-60 秒，健康检查在此期间频繁失败。</p>
+
+    <p><strong>解决</strong>：</p>
+    <ul>
+      <li>增加 <code>--start-period</code> 的值，给应用足够的启动时间</li>
+      <li>使用 Spring Boot 3.2+ 的虚拟线程或 GraalVM 原生镜像加速启动</li>
+    </ul>
+
+    <h3>8.3 陷阱 3：镜像体积过大</h3>
+
+    <p><strong>问题</strong>：最终镜像超过 500MB，推送和拉取很慢。</p>
+
+    <p><strong>解决</strong>：</p>
+    <ul>
+      <li>使用 <code>jre-alpine</code> 而非 <code>jdk</code> 镜像</li>
+      <li>清理不必要的文件（<code>rm -rf /tmp/*</code>）</li>
+      <li>使用多阶段构建，确保构建工具不包含在最终镜像中</li>
+      <li>考虑使用 <code>eclipse-temurin:17-jre</code>（基于 Debian，约 200MB）替代 Alpine（需测试兼容性）</li>
+    </ul>
+
+    <h2>九、互动测验</h2>
+
+    <div class="quiz">
+      <h3>测验 1：多阶段构建的优势</h3>
+      <p>关于多阶段构建，以下哪项说法是错误的？</p>
+      <div class="quiz-options">
+        <label><input type="radio" name="q1" value="a"> A. 可以减少最终镜像的体积</label>
+        <label><input type="radio" name="q1" value="b"> B. 构建阶段的依赖不会出现在运行阶段</label>
+        <label><input type="radio" name="q1" value="c"> C. 每个 FROM 指令都会生成一个独立的镜像</label>
+        <label><input type="radio" name="q1" value="d"> D. 多阶段构建会增加最终镜像的大小</label>
+      </div>
+      <button onclick="checkQuiz('q1', 'd')">检查答案</button>
+      <div id="q1-result" class="quiz-result"></div>
+    </div>
+
+    <div class="quiz">
+      <h3>测验 2：JVM 内存配置</h3>
+      <p>如果容器内存限制为 1GB，设置了 <code>-XX:MaxRAMPercentage=75.0</code>，JVM 最大堆内存是多少？</p>
+      <div class="quiz-options">
+        <label><input type="radio" name="q2" value="a"> A. 1GB</label>
+        <label><input type="radio" name="q2" value="b"> B. 750MB</label>
+        <label><input type="radio" name="q2" value="c"> C. 512MB</label>
+        <label><input type="radio" name="q2" value="d"> D. 256MB</label>
+      </div>
+      <button onclick="checkQuiz('q2', 'b')">检查答案</button>
+      <div id="q2-result" class="quiz-result"></div>
+    </div>
+
+    <div class="quiz">
+      <h3>测验 3：日志管理</h3>
+      <p>在容器中运行 Spring Boot 应用，正确的日志处理方式是？</p>
+      <div class="quiz-options">
+        <label><input type="radio" name="q3" value="a"> A. 写入容器内的文件 /app/logs/app.log</label>
+        <label><input type="radio" name="q3" value="b"> B. 输出到 stdout/stderr，由 Docker 日志驱动管理</label>
+        <label><input type="radio" name="q3" value="c"> C. 发送到远程 syslog 服务器</label>
+        <label><input type="radio" name="q3" value="d"> D. B 和 C 都可以</label>
+      </div>
+      <button onclick="checkQuiz('q3', 'd')">检查答案</button>
+      <div id="q3-result" class="quiz-result"></div>
+    </div>
+
+    <div class="quiz">
+      <h3>测验 4：健康检查</h3>
+      <p>关于 Docker 健康检查，以下哪项说法是正确的？</p>
+      <div class="quiz-options">
+        <label><input type="radio" name="q4" value="a"> A. 健康检查失败后容器会立即停止</label>
+        <label><input type="radio" name="q4" value="b"> B. --start-period 期间的失败会计入重试次数</label>
+        <label><input type="radio" name="q4" value="c"> C. 健康检查只在容器启动时执行一次</label>
+        <label><input type="radio" name="q4" value="d"> D. 健康检查状态可以通过 docker inspect 查看</label>
+      </div>
+      <button onclick="checkQuiz('q4', 'd')">检查答案</button>
+      <div id="q4-result" class="quiz-result"></div>
+    </div>
+
+    <h2>十、总结</h2>
+
+    <p>本课涵盖了 Spring Boot 应用容器化的核心知识：</p>
+    <ul>
+      <li><strong>多阶段构建</strong>：分离构建和运行阶段，减小镜像体积，优化构建缓存</li>
+      <li><strong>JVM 内存管理</strong>：使用 <code>-XX:MaxRAMPercentage</code> 让 JVM 感知容器内存限制</li>
+      <li><strong>日志管理</strong>：输出到 stdout/stderr，配置日志驱动和轮转策略</li>
+      <li><strong>健康检查</strong>：使用 Spring Boot Actuator 的 readiness 端点，配置合理的检查间隔和宽限期</li>
+      <li><strong>安全最佳实践</strong>：使用非 root 用户运行应用</li>
+    </ul>
+
+    <div class="callout-tip">
+      <p><strong>下一步</strong>：在下一课中，我们将学习如何用 docker-compose 搭建完整的本地开发环境，包括 MySQL、Redis、Spring Boot 和 Nginx 的全栈编排，以及如何实现代码热重载和远程调试。</p>
+    </div>
+  </main>
+
+  <footer>
+    <div class="container">
+      <p>© 2026 Docker Mastery Course | 
+        <a href="0013-compose-advanced.html">← 第十三课</a> | 
+        <a href="../CURRICULUM.md">课程大纲</a> | 
+        <a href="0015-dev-environment.html">第十五课 →</a>
+      </p>
+    </div>
+  </footer>
+
+  <script>
+    function checkQuiz(questionId, correctAnswer) {
+      const selected = document.querySelector(`input[name="${questionId}"]:checked`);
+      const resultDiv = document.getElementById(`${questionId}-result`);
+      
+      if (!selected) {
+        resultDiv.textContent = '请先选择一个答案！';
+        resultDiv.className = 'quiz-result error';
+        return;
+      }
+      
+      if (selected.value === correctAnswer) {
+        resultDiv.textContent = '✅ 正确！你对 Spring Boot 容器化理解得很到位。';
+        resultDiv.className = 'quiz-result success';
+      } else {
+        const explanations = {
+          q1: '多阶段构建的目的是减小最终镜像体积，而不是增加。前面的构建阶段不会被包含在最终镜像中。',
+          q2: 'MaxRAMPercentage=75.0 表示最大堆内存占容器内存限制的 75%，所以 1GB × 75% = 750MB。',
+          q3: '容器中的日志应该输出到 stdout/stderr，可以由 Docker 日志驱动管理，也可以配置发送到远程 syslog 或其他集中式日志系统。写入容器内文件会导致日志丢失和磁盘空间问题。',
+          q4: '健康检查状态可以通过 docker inspect 查看。健康检查失败不会立即停止容器（除非配置了 restart policy），--start-period 期间的失败不计入重试次数，健康检查会定期执行而非仅一次。'
+        };
+        resultDiv.textContent = `❌ 不正确。${explanations[questionId]}`;
+        resultDiv.className = 'quiz-result error';
+      }
+    }
+  </script>
+</body>
+</html>

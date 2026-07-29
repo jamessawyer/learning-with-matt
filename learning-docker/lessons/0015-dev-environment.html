@@ -1,0 +1,770 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>第 15 课：完整开发环境搭建 - Docker Mastery Course</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <script>
+    mermaid.initialize({ startOnLoad: true, theme: 'default' });
+  </script>
+  <style>
+    body { background-color: #fafbfc; }
+    
+    /* Quiz styles for lesson 15 */
+    .quiz {
+      background: #fff;
+      border: 1px solid #d0d7de;
+      border-radius: 12px;
+      padding: 24px;
+      margin: 32px 0;
+    }
+    .quiz h3 {
+      margin-top: 0;
+      font-size: 1.1rem;
+      color: #1a1a2e;
+    }
+    .quiz p {
+      margin-bottom: 16px;
+      line-height: 1.7;
+    }
+    .quiz-options {
+      margin: 16px 0;
+    }
+    .quiz-options label {
+      display: block;
+      padding: 12px 16px;
+      margin-bottom: 8px;
+      border: 1px solid #d0d7de;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: all 0.2s;
+      font-family: 'Inter', -apple-system, 'PingFang SC', sans-serif;
+      font-size: 0.92rem;
+      background: #fafbfc;
+    }
+    .quiz-options label:hover {
+      background: #ddf4ff;
+      border-color: #0969da;
+    }
+    .quiz-options input[type="radio"] {
+      margin-right: 8px;
+    }
+    .quiz button {
+      background: #0969da;
+      color: white;
+      border: none;
+      padding: 10px 20px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-family: 'Inter', -apple-system, 'PingFang SC', sans-serif;
+      font-size: 0.9rem;
+      margin-top: 12px;
+    }
+    .quiz button:hover {
+      background: #0550ae;
+    }
+    .quiz-result {
+      margin-top: 12px;
+      padding: 12px 16px;
+      border-radius: 6px;
+      font-family: 'Inter', -apple-system, 'PingFang SC', sans-serif;
+      font-size: 0.9rem;
+      display: none;
+    }
+    .quiz-result.success {
+      display: block;
+      background: #dcfce7;
+      color: #166534;
+      border: 1px solid #16a34a;
+    }
+    .quiz-result.error {
+      display: block;
+      background: #fee2e2;
+      color: #991b1b;
+      border: 1px solid #dc2626;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="container">
+      <h1>🐳 Docker Mastery Course</h1>
+      <nav>
+        <a href="0014-spring-boot-docker.html">← 第十四课</a>
+        <a href="../CURRICULUM.md">课程大纲</a>
+        <a href="0016-production-deploy.html">第十六课 →</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <h1>第 15 课：完整开发环境搭建</h1>
+    
+<div class="progress-bar">
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step active"></div>
+  <div class="progress-step"></div>
+</div>
+
+    <div class="callout-info">
+      <p><strong>本课目标</strong>：掌握用 docker-compose 搭建完整的本地开发环境，包括 MySQL、Redis、Spring Boot 和 Nginx 的全栈编排，实现代码热重载，理解开发与生产环境的配置分离，以及配置远程调试 Spring Boot 应用。</p>
+    </div>
+
+    <h2>一、为什么需要完整的开发环境？</h2>
+
+    <p>在前端开发中，我们通常只需要一个 Node.js 环境和浏览器。但后端开发涉及多个组件：</p>
+    <ul>
+      <li><strong>数据库</strong>：MySQL/PostgreSQL，存储持久化数据</li>
+      <li><strong>缓存</strong>：Redis，加速热点数据访问</li>
+      <li><strong>应用服务</strong>：Spring Boot，处理业务逻辑</li>
+      <li><strong>反向代理</strong>：Nginx，处理静态资源和负载均衡</li>
+    </ul>
+
+    <p>传统方式需要在本地安装所有软件，配置复杂且容易污染系统。Docker Compose 可以一键启动整个技术栈。</p>
+
+    <div class="callout-analogy">
+      <p><strong>前端类比</strong>：这类似于前端项目中同时运行 Vite（开发服务器）、Mock Server（模拟 API）、Storybook（组件预览）等多个服务。Compose 帮你统一管理这些服务的启动顺序和网络连接。</p>
+    </div>
+
+    <h2>二、项目结构</h2>
+
+    <pre><code>myapp/
+├── docker-compose.yml              # 基础配置（所有环境共享）
+├── docker-compose.dev.yml          # 开发环境覆盖
+├── docker-compose.prod.yml         # 生产环境覆盖
+├── .env                            # 默认环境变量
+├── .env.local                      # 本地覆盖（Git ignore）
+├── nginx/
+│   └── default.conf                # Nginx 配置
+├── api/
+│   ├── Dockerfile                  # Spring Boot 镜像构建
+│   ├── pom.xml
+│   └── src/
+├── frontend/
+│   ├── Dockerfile                  # 前端静态资源构建
+│   ├── package.json
+│   └── src/
+└── scripts/
+    └── init-db.sql                 # 数据库初始化脚本</code></pre>
+
+    <h2>三、基础 docker-compose.yml</h2>
+
+    <pre><code><span class="cmt"># docker-compose.yml</span>
+<span class="key">version</span>: <span class="str">'3.8'</span>
+
+<span class="key">services</span>:
+  <span class="cmt"># ===== 数据库 =====</span>
+  <span class="key">db</span>:
+    <span class="key">image</span>: <span class="val">mysql:8.0</span>
+    <span class="key">environment</span>:
+      <span class="key">MYSQL_ROOT_PASSWORD</span>: <span class="val">${DB_ROOT_PASSWORD:-root123}</span>
+      <span class="key">MYSQL_DATABASE</span>: <span class="val">${DB_NAME:-myapp}</span>
+      <span class="key">MYSQL_USER</span>: <span class="val">${DB_USER:-appuser}</span>
+      <span class="key">MYSQL_PASSWORD</span>: <span class="val">${DB_PASSWORD:-app123}</span>
+    <span class="key">volumes</span>:
+      <span class="val">- db-data:/var/lib/mysql</span>
+      <span class="val">- ./scripts/init-db.sql:/docker-entrypoint-initdb.d/init.sql</span>
+    <span class="key">healthcheck</span>:
+      <span class="key">test</span>: [<span class="str">"CMD"</span>, <span class="str">"mysqladmin"</span>, <span class="str">"ping"</span>, <span class="str">"-h"</span>, <span class="str">"localhost"</span>]
+      <span class="key">interval</span>: <span class="val">10s</span>
+      <span class="key">timeout</span>: <span class="val">5s</span>
+      <span class="key">retries</span>: <span class="num">5</span>
+
+  <span class="cmt"># ===== 缓存 =====</span>
+  <span class="key">redis</span>:
+    <span class="key">image</span>: <span class="val">redis:7-alpine</span>
+    <span class="key">volumes</span>:
+      <span class="val">- redis-data:/data</span>
+    <span class="key">command</span>: <span class="val">redis-server --appendonly yes</span>
+    <span class="key">healthcheck</span>:
+      <span class="key">test</span>: [<span class="str">"CMD"</span>, <span class="str">"redis-cli"</span>, <span class="str">"ping"</span>]
+      <span class="key">interval</span>: <span class="val">10s</span>
+      <span class="key">timeout</span>: <span class="val">5s</span>
+      <span class="key">retries</span>: <span class="num">5</span>
+
+  <span class="cmt"># ===== Spring Boot 应用 =====</span>
+  <span class="key">api</span>:
+    <span class="key">build</span>:
+      <span class="key">context</span>: <span class="val">./api</span>
+      <span class="key">target</span>: <span class="val">development</span>
+    <span class="key">environment</span>:
+      <span class="key">SPRING_PROFILES_ACTIVE</span>: <span class="val">${SPRING_PROFILE:-dev}</span>
+      <span class="key">SPRING_DATASOURCE_URL</span>: <span class="val">jdbc:mysql://db:3306/${DB_NAME:-myapp}?useSSL=false&amp;serverTimezone=Asia/Shanghai</span>
+      <span class="key">SPRING_DATASOURCE_USERNAME</span>: <span class="val">${DB_USER:-appuser}</span>
+      <span class="key">SPRING_DATASOURCE_PASSWORD</span>: <span class="val">${DB_PASSWORD:-app123}</span>
+      <span class="key">SPRING_REDIS_HOST</span>: <span class="val">redis</span>
+      <span class="key">SPRING_REDIS_PORT</span>: <span class="val">6379</span>
+    <span class="key">depends_on</span>:
+      <span class="key">db</span>:
+        <span class="key">condition</span>: <span class="val">service_healthy</span>
+      <span class="key">redis</span>:
+        <span class="key">condition</span>: <span class="val">service_healthy</span>
+
+  <span class="cmt"># ===== Nginx 反向代理 =====</span>
+  <span class="key">nginx</span>:
+    <span class="key">image</span>: <span class="val">nginx:alpine</span>
+    <span class="key">ports</span>:
+      <span class="val">- "${NGINX_PORT:-80}:80"</span>
+    <span class="key">volumes</span>:
+      <span class="val">- ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro</span>
+    <span class="key">depends_on</span>:
+      <span class="key">api</span>:
+        <span class="key">condition</span>: <span class="val">service_started</span>
+
+<span class="key">volumes</span>:
+  <span class="key">db-data</span>:
+  <span class="key">redis-data</span>:</code></pre>
+
+    <div class="mermaid">
+flowchart TD
+    A[客户端
+浏览器] -->|http://localhost| B[Nginx
+端口 80]
+    B -->|/api/*| C[Spring Boot API
+端口 8080]
+    B -->|/*| D[Frontend
+静态文件]
+    C -->|JDBC| E[(MySQL
+端口 3306)]
+    C -->|Redis Protocol| F[(Redis
+端口 6379)]
+    
+    style A fill:#dbeafe,stroke:#2563eb
+    style B fill:#fffbeb,stroke:#d97706
+    style C fill:#dcfce7,stroke:#16a34a
+    style E fill:#fef2f2,stroke:#dc2626
+    style F fill:#f0fdf4,stroke:#16a34a
+</div>
+
+    <h2>四、开发环境覆盖配置</h2>
+
+    <h3>4.1 docker-compose.dev.yml</h3>
+
+    <pre><code><span class="cmt"># docker-compose.dev.yml</span>
+<span class="key">services</span>:
+  <span class="key">api</span>:
+    <span class="cmt"># 挂载源代码实现热重载</span>
+    <span class="key">volumes</span>:
+      <span class="val">- ./api/src:/app/src</span>
+      <span class="val">- ./api/pom.xml:/app/pom.xml</span>
+      <span class="val">- maven-cache:/root/.m2</span>  <span class="cmt"># Maven 依赖缓存</span>
+    <span class="key">environment</span>:
+      <span class="key">SPRING_PROFILES_ACTIVE</span>: <span class="val">dev</span>
+      <span class="key">DEBUG</span>: <span class="val">true</span>
+    <span class="key">ports</span>:
+      <span class="val">- "8080:8080"</span>  <span class="cmt"># 直接访问 API</span>
+      <span class="val">- "5005:5005"</span>  <span class="cmt"># 远程调试端口</span>
+    <span class="key">command</span>: >
+      mvn spring-boot:run
+        -Dspring-boot.run.jvmArguments="-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:5005"
+
+  <span class="key">db</span>:
+    <span class="key">ports</span>:
+      <span class="val">- "3306:3306"</span>  <span class="cmt"># 方便本地数据库工具连接</span>
+
+  <span class="key">redis</span>:
+    <span class="key">ports</span>:
+      <span class="val">- "6379:6379"</span>  <span class="cmt"># 方便本地 Redis 工具连接</span>
+
+<span class="key">volumes</span>:
+  <span class="key">maven-cache</span>:</code></pre>
+
+    <h3>4.2 启动开发环境</h3>
+
+    <pre><code><span class="cmt"># 启动所有服务（自动加载 dev 覆盖）</span>
+<span class="fn">docker</span> <span class="kw">compose</span> <span class="flag">-f</span> <span class="val">docker-compose.yml</span> \
+               <span class="flag">-f</span> <span class="val">docker-compose.dev.yml</span> \
+               <span class="kw">up</span>
+
+<span class="cmt"># 后台运行</span>
+<span class="fn">docker</span> <span class="kw">compose</span> <span class="flag">-f</span> <span class="val">docker-compose.yml</span> \
+               <span class="flag">-f</span> <span class="val">docker-compose.dev.yml</span> \
+               <span class="kw">up</span> <span class="flag">-d</span>
+
+<span class="cmt"># 查看日志</span>
+<span class="fn">docker</span> <span class="kw">compose</span> <span class="kw">logs</span> <span class="flag">-f</span> <span class="val">api</span>
+
+<span class="cmt"># 停止所有服务</span>
+<span class="fn">docker</span> <span class="kw">compose</span> <span class="flag">-f</span> <span class="val">docker-compose.yml</span> \
+               <span class="flag">-f</span> <span class="val">docker-compose.dev.yml</span> \
+               <span class="kw">down</span></code></pre>
+
+    <h2>五、热重载实现</h2>
+
+    <h3>5.1 Spring Boot DevTools</h3>
+
+    <p>在 <code>pom.xml</code> 中添加 DevTools 依赖：</p>
+
+    <pre><code>&lt;<span class="kw">dependency</span>&gt;
+  &lt;<span class="kw">groupId</span>&gt;org.springframework.boot&lt;/<span class="kw">groupId</span>&gt;
+  &lt;<span class="kw">artifactId</span>&gt;spring-boot-devtools&lt;/<span class="kw">artifactId</span>&gt;
+  &lt;<span class="kw">scope</span>&gt;runtime&lt;/<span class="kw">scope</span>&gt;
+  &lt;<span class="kw">optional</span>&gt;true&lt;/<span class="kw">optional</span>&gt;
+&lt;/<span class="kw">dependency</span>&gt;</code></pre>
+
+    <p>配置 <code>application-dev.yml</code>：</p>
+
+    <pre><code><span class="key">spring</span>:
+  <span class="key">devtools</span>:
+    <span class="key">restart</span>:
+      <span class="key">enabled</span>: <span class="kw">true</span>
+      <span class="key">additional-paths</span>: <span class="val">src/main/java</span>
+    <span class="key">livereload</span>:
+      <span class="key">enabled</span>: <span class="kw">true</span>
+
+<span class="key">server</span>:
+  <span class="key">port</span>: <span class="num">8080</span></code></pre>
+
+    <p><strong>工作原理</strong>：</p>
+    <ol>
+      <li>DevTools 监控 <code>src/main/java</code> 目录的文件变化</li>
+      <li>检测到变化后，使用双类加载器机制重启应用</li>
+      <li>重启速度比冷启动快很多（通常 2-5 秒）</li>
+    </ol>
+
+    <div class="callout-warn">
+      <p><strong>注意</strong>：DevTools 的热重载不是真正的热替换，它会重启 Spring 上下文。对于大型项目，重启可能需要 10-30 秒。如果需要真正的热替换，考虑使用 JRebel（商业软件）或 Spring Boot 3.2+ 的虚拟线程。</p>
+    </div>
+
+    <h3>5.2 Maven 卷挂载方案</h3>
+
+    <p>上面的 <code>docker-compose.dev.yml</code> 使用了更灵活的方案：直接运行 <code>mvn spring-boot:run</code>，而不是构建 jar 包。这样做的好处是：</p>
+    <ul>
+      <li>修改 Java 代码后，DevTools 自动检测并重载</li>
+      <li>无需重新构建 Docker 镜像</li>
+      <li>Maven 依赖缓存在命名卷 <code>maven-cache</code> 中，避免重复下载</li>
+    </ul>
+
+    <h2>六、Nginx 配置</h2>
+
+    <h3>6.1 default.conf</h3>
+
+    <pre><code><span class="cmt"># nginx/default.conf</span>
+<span class="kw">server</span> {
+    <span class="key">listen</span> <span class="num">80</span>;
+    <span class="key">server_name</span> <span class="val">localhost</span>;
+
+    <span class="cmt"># 前端静态资源</span>
+    <span class="key">location</span> / {
+        <span class="key">root</span> <span class="val">/usr/share/nginx/html</span>;
+        <span class="key">index</span> <span class="val">index.html</span>;
+        <span class="key">try_files</span> <span class="val">$uri $uri/ /index.html</span>;
+    }
+
+    <span class="cmt"># API 反向代理</span>
+    <span class="key">location</span> /api/ {
+        <span class="key">proxy_pass</span> <span class="val">http://api:8080/</span>;
+        <span class="key">proxy_set_header</span> <span class="val">Host $host</span>;
+        <span class="key">proxy_set_header</span> <span class="val">X-Real-IP $remote_addr</span>;
+        <span class="key">proxy_set_header</span> <span class="val">X-Forwarded-For $proxy_add_x_forwarded_for</span>;
+        <span class="key">proxy_set_header</span> <span class="val">X-Forwarded-Proto $scheme</span>;
+        
+        <span class="cmt"># 超时配置</span>
+        <span class="key">proxy_connect_timeout</span> <span class="num">60s</span>;
+        <span class="key">proxy_send_timeout</span> <span class="num">60s</span>;
+        <span class="key">proxy_read_timeout</span> <span class="num">60s</span>;
+    }
+
+    <span class="cmt"># 健康检查端点（不记录日志）</span>
+    <span class="key">location</span> /actuator/health {
+        <span class="key">proxy_pass</span> <span class="val">http://api:8080/actuator/health</span>;
+        <span class="key">access_log</span> <span class="val">off</span>;
+    }
+}</code></pre>
+
+    <h3>6.2 前端 Dockerfile</h3>
+
+    <pre><code><span class="cmt"># frontend/Dockerfile</span>
+<span class="kw">FROM</span> <span class="typ">node</span>:<span class="num">18-alpine</span> <span class="kw">AS</span> <span class="val">builder</span>
+
+<span class="kw">WORKDIR</span> <span class="val">/app</span>
+<span class="kw">COPY</span> <span class="val">package*.json</span> <span class="val">./</span>
+<span class="kw">RUN</span> <span class="fn">npm</span> <span class="kw">ci</span>
+<span class="kw">COPY</span> <span class="val">.</span> <span class="val">.</span>
+<span class="kw">RUN</span> <span class="fn">npm</span> <span class="kw">run</span> <span class="val">build</span>
+
+<span class="kw">FROM</span> <span class="typ">nginx</span>:<span class="val">alpine</span>
+<span class="kw">COPY</span> <span class="flag">--from</span>=<span class="val">builder</span> <span class="val">/app/dist</span> <span class="val">/usr/share/nginx/html</span>
+<span class="kw">EXPOSE</span> <span class="num">80</span></code></pre>
+
+    <h2>七、远程调试 Spring Boot</h2>
+
+    <h3>7.1 配置 JDWP</h3>
+
+    <p>在 <code>docker-compose.dev.yml</code> 中已经配置了 JDWP（Java Debug Wire Protocol）：</p>
+
+    <pre><code><span class="key">command</span>: >
+  mvn spring-boot:run
+    -Dspring-boot.run.jvmArguments="-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:5005"</code></pre>
+
+    <p><strong>参数解释</strong>：</p>
+    <ul>
+      <li><code>transport=dt_socket</code>：使用 Socket 传输调试协议</li>
+      <li><code>server=y</code>：作为调试服务器监听连接</li>
+      <li><code>suspend=n</code>：不等待调试器连接就启动应用（设为 <code>y</code> 则暂停直到调试器连接）</li>
+      <li><code>address=*:5005</code>：监听所有网络接口的 5005 端口</li>
+    </ul>
+
+    <h3>7.2 IDE 配置</h3>
+
+    <p><strong>IntelliJ IDEA 配置步骤</strong>：</p>
+    <ol>
+      <li>打开 <strong>Run → Edit Configurations</strong></li>
+      <li>点击 <strong>+</strong>，选择 <strong>Remote JVM Debug</strong></li>
+      <li>配置如下：
+        <ul>
+          <li><strong>Host</strong>: <code>localhost</code></li>
+          <li><strong>Port</strong>: <code>5005</code></li>
+          <li><strong>Use module classpath</strong>: 选择你的模块</li>
+        </ul>
+      </li>
+      <li>点击 <strong>Apply</strong> 和 <strong>OK</strong></li>
+      <li>在代码中设置断点</li>
+      <li>点击调试按钮（小虫子图标）连接</li>
+    </ol>
+
+    <p><strong>VS Code 配置</strong>：</p>
+
+    <pre><code><span class="cmt">// .vscode/launch.json</span>
+{
+  <span class="key">"version"</span>: <span class="str">"0.2.0"</span>,
+  <span class="key">"configurations"</span>: [
+    {
+      <span class="key">"type"</span>: <span class="str">"java"</span>,
+      <span class="key">"name"</span>: <span class="str">"Debug (Attach) - Remote"</span>,
+      <span class="key">"request"</span>: <span class="str">"attach"</span>,
+      <span class="key">"hostName"</span>: <span class="str">"localhost"</span>,
+      <span class="key">"port"</span>: <span class="num">5005</span>
+    }
+  ]
+}</code></pre>
+
+    <div class="mermaid">
+sequenceDiagram
+    participant IDE as IDE (IntelliJ/VS Code)
+    participant Docker as Docker Host(localhost:5005)
+    participant JVM as Spring Boot JVM(JDWP)
+
+    IDE->>Docker: 连接 localhost:5005
+    Docker->>JVM: 转发到容器内 :5005
+    JVM-->>Docker: JDWP 协议握手
+    Docker-->>IDE: 连接建立
+
+    Note over IDE,JVM: 调试会话开始
+
+    IDE->>JVM: 设置断点
+    JVM->>JVM: 执行到断点
+    JVM-->>IDE: 暂停并发送状态
+    IDE->>JVM: 单步执行/查看变量
+    JVM-->>IDE: 返回结果
+
+    Note over IDE,JVM: 开发者调试代码
+</div>
+
+    <h3>7.3 调试技巧</h3>
+
+    <ul>
+      <li><strong>条件断点</strong>：右键断点 → 设置条件（如 <code>userId == 123</code>），只在满足条件时暂停</li>
+      <li><strong>异常断点</strong>：Run → View Breakpoints → Java Exception Breakpoints，捕获特定异常</li>
+      <li><strong>热替换代码</strong>：修改方法体后，点击 "Reload Changed Classes"（仅限简单修改）</li>
+      <li><strong>评估表达式</strong>：在调试面板中使用 Alt+F8（IntelliJ）或右键 Evaluate Expression 实时计算表达式</li>
+    </ul>
+
+    <h2>八、生产环境配置</h2>
+
+    <h3>8.1 docker-compose.prod.yml</h3>
+
+    <pre><code><span class="cmt"># docker-compose.prod.yml</span>
+<span class="key">services</span>:
+  <span class="key">api</span>:
+    <span class="key">build</span>:
+      <span class="key">target</span>: <span class="val">production</span>  <span class="cmt"># 使用生产阶段构建</span>
+    <span class="key">environment</span>:
+      <span class="key">SPRING_PROFILES_ACTIVE</span>: <span class="val">prod</span>
+      <span class="key">JAVA_OPTS</span>: <span class="str">"-XX:MaxRAMPercentage=75.0 -XX:+UseG1GC"</span>
+    <span class="key">deploy</span>:
+      <span class="key">resources</span>:
+        <span class="key">limits</span>:
+          <span class="key">memory</span>: <span class="val">512M</span>
+          <span class="key">cpus</span>: <span class="val">'0.5'</span>
+        <span class="key">reservations</span>:
+          <span class="key">memory</span>: <span class="val">256M</span>
+    <span class="key">restart</span>: <span class="val">always</span>
+    <span class="key">healthcheck</span>:
+      <span class="key">test</span>: [<span class="str">"CMD"</span>, <span class="str">"curl"</span>, <span class="str">"-f"</span>, <span class="str">"http://localhost:8080/actuator/health/readiness"</span>]
+      <span class="key">interval</span>: <span class="val">30s</span>
+      <span class="key">timeout</span>: <span class="val">10s</span>
+      <span class="key">retries</span>: <span class="num">3</span>
+      <span class="key">start_period</span>: <span class="val">60s</span>
+    <span class="cmt"># 移除开发端口暴露</span>
+    <span class="key">ports</span>: []
+
+  <span class="key">db</span>:
+    <span class="cmt"># 生产环境不暴露数据库端口</span>
+    <span class="key">ports</span>: []
+    <span class="key">deploy</span>:
+      <span class="key">resources</span>:
+        <span class="key">limits</span>:
+          <span class="key">memory</span>: <span class="val">1G</span>
+
+  <span class="key">redis</span>:
+    <span class="key">ports</span>: []
+    <span class="key">command</span>: <span class="val">redis-server --appendonly yes --requirepass ${REDIS_PASSWORD}</span>
+
+  <span class="key">nginx</span>:
+    <span class="key">deploy</span>:
+      <span class="key">resources</span>:
+        <span class="key">limits</span>:
+          <span class="key">memory</span>: <span class="val">128M</span>
+    <span class="key">logging</span>:
+      <span class="key">driver</span>: <span class="val">json-file</span>
+      <span class="key">options</span>:
+        <span class="key">max-size</span>: <span class="str">"10m"</span>
+        <span class="key">max-file</span>: <span class="str">"3"</span></code></pre>
+
+    <h3>8.2 关键差异对比</h3>
+
+    <table>
+      <thead>
+        <tr>
+          <th>特性</th>
+          <th>开发环境</th>
+          <th>生产环境</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>构建目标</td>
+          <td>development（含 DevTools）</td>
+          <td>production（优化后）</td>
+        </tr>
+        <tr>
+          <td>代码挂载</td>
+          <td>✅ 热重载</td>
+          <td>❌ 打包进镜像</td>
+        </tr>
+        <tr>
+          <td>调试端口</td>
+          <td>✅ 5005</td>
+          <td>❌ 关闭</td>
+        </tr>
+        <tr>
+          <td>数据库端口</td>
+          <td>✅ 暴露 3306</td>
+          <td>❌ 仅内部访问</td>
+        </tr>
+        <tr>
+          <td>资源限制</td>
+          <td>无限制</td>
+          <td>CPU + 内存限制</td>
+        </tr>
+        <tr>
+          <td>重启策略</td>
+          <td>no</td>
+          <td>always</td>
+        </tr>
+        <tr>
+          <td>日志轮转</td>
+          <td>默认</td>
+          <td>max-size: 10m</td>
+        </tr>
+        <tr>
+          <td>健康检查</td>
+          <td>可选</td>
+          <td>必需</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2>九、常用管理命令</h2>
+
+    <h3>9.1 服务管理</h3>
+
+    <pre><code><span class="cmt"># 启动所有服务</span>
+<span class="fn">docker</span> <span class="kw">compose</span> <span class="flag">-f</span> <span class="val">docker-compose.yml</span> <span class="flag">-f</span> <span class="val">docker-compose.dev.yml</span> <span class="kw">up</span> <span class="flag">-d</span>
+
+<span class="cmt"># 重启单个服务</span>
+<span class="fn">docker</span> <span class="kw">compose</span> <span class="kw">restart</span> <span class="val">api</span>
+
+<span class="cmt"># 停止单个服务</span>
+<span class="fn">docker</span> <span class="kw">compose</span> <span class="kw">stop</span> <span class="val">api</span>
+
+<span class="cmt"># 停止并删除所有容器、网络</span>
+<span class="fn">docker</span> <span class="kw">compose</span> <span class="flag">-f</span> <span class="val">docker-compose.yml</span> <span class="flag">-f</span> <span class="val">docker-compose.dev.yml</span> <span class="kw">down</span>
+
+<span class="cmt"># 停止并删除所有容器、网络、卷（⚠️ 会删除数据库数据！）</span>
+<span class="fn">docker</span> <span class="kw">compose</span> <span class="flag">-f</span> <span class="val">docker-compose.yml</span> <span class="flag">-f</span> <span class="val">docker-compose.dev.yml</span> <span class="kw">down</span> <span class="flag">-v</span></code></pre>
+
+    <h3>9.2 日志查看</h3>
+
+    <pre><code><span class="cmt"># 查看所有服务日志</span>
+<span class="fn">docker</span> <span class="kw">compose</span> <span class="kw">logs</span> <span class="flag">-f</span>
+
+<span class="cmt"># 查看特定服务日志</span>
+<span class="fn">docker</span> <span class="kw">compose</span> <span class="kw">logs</span> <span class="flag">-f</span> <span class="val">api</span>
+
+<span class="cmt"># 查看最近 100 行</span>
+<span class="fn">docker</span> <span class="kw">compose</span> <span class="kw">logs</span> <span class="flag">--tail</span> <span class="num">100</span> <span class="val">api</span>
+
+<span class="cmt"># 进入容器内部</span>
+<span class="fn">docker</span> <span class="kw">compose</span> <span class="kw">exec</span> <span class="val">api</span> <span class="fn">bash</span>
+<span class="fn">docker</span> <span class="kw">compose</span> <span class="kw">exec</span> <span class="val">db</span> <span class="fn">mysql</span> <span class="flag">-u</span> <span class="val">root</span> <span class="flag">-p</span></code></pre>
+
+    <h3>9.3 数据库备份</h3>
+
+    <pre><code><span class="cmt"># 备份数据库</span>
+<span class="fn">docker</span> <span class="kw">compose</span> <span class="kw">exec</span> <span class="val">db</span> <span class="fn">mysqldump</span> <span class="flag">-u</span> <span class="val">root</span> <span class="flag">-proot123</span> <span class="val">myapp</span> > <span class="val">backup.sql</span>
+
+<span class="cmt"># 恢复数据库</span>
+<span class="fn">docker</span> <span class="kw">compose</span> <span class="kw">exec</span> <span class="flag">-T</span> <span class="val">db</span> <span class="fn">mysql</span> <span class="flag">-u</span> <span class="val">root</span> <span class="flag">-proot123</span> <span class="val">myapp</span> < <span class="val">backup.sql</span></code></pre>
+
+    <h2>十、常见陷阱与解决方案</h2>
+
+    <h3>10.1 陷阱 1：热重载不生效</h3>
+
+    <p><strong>问题</strong>：修改 Java 代码后，应用没有自动重载。</p>
+
+    <p><strong>解决</strong>：</p>
+    <ul>
+      <li>确认 DevTools 依赖已添加且 scope 为 <code>runtime</code></li>
+      <li>确认 <code>spring.devtools.restart.enabled=true</code></li>
+      <li>检查 IDE 是否自动编译了代码（IntelliJ：Build → Build Project）</li>
+      <li>查看日志中是否有 DevTools 相关的错误信息</li>
+    </ul>
+
+    <h3>10.2 陷阱 2：数据库连接失败</h3>
+
+    <p><strong>问题</strong>：Spring Boot 启动时报 "Communications link failure"。</p>
+
+    <p><strong>解决</strong>：</p>
+    <ul>
+      <li>确认 <code>depends_on</code> 配置了 <code>condition: service_healthy</code></li>
+      <li>检查数据库 URL 中的主机名是否为 <code>db</code>（服务名），而非 <code>localhost</code></li>
+      <li>确认时区参数 <code>serverTimezone=Asia/Shanghai</code> 已添加</li>
+      <li>使用 <code>docker compose logs db</code> 查看数据库启动日志</li>
+    </ul>
+
+    <h3>10.3 陷阱 3：Maven 依赖下载慢</h3>
+
+    <p><strong>问题</strong>：首次启动时，Maven 下载依赖非常慢。</p>
+
+    <p><strong>解决</strong>：</p>
+    <ul>
+      <li>配置国内 Maven 镜像（阿里云）：在 <code>pom.xml</code> 或 <code>~/.m2/settings.xml</code> 中添加 mirror 配置</li>
+      <li>使用命名卷 <code>maven-cache</code> 缓存依赖，避免重复下载</li>
+      <li>在 CI/CD 环境中，预构建基础镜像包含常用依赖</li>
+    </ul>
+
+    <h2>十一、互动测验</h2>
+
+    <div class="quiz">
+      <h3>测验 1：热重载原理</h3>
+      <p>Spring Boot DevTools 的热重载机制是？</p>
+      <div class="quiz-options">
+        <label><input type="radio" name="q1" value="a"> A. 真正的热替换，不重启 JVM</label>
+        <label><input type="radio" name="q1" value="b"> B. 重启 Spring 上下文，但复用 JVM</label>
+        <label><input type="radio" name="q1" value="c"> C. 完全重启 JVM 进程</label>
+        <label><input type="radio" name="q1" value="d"> D. 只重新加载静态资源</label>
+      </div>
+      <button onclick="checkQuiz('q1', 'b')">检查答案</button>
+      <div id="q1-result" class="quiz-result"></div>
+    </div>
+
+    <div class="quiz">
+      <h3>测验 2：远程调试</h3>
+      <p>关于 JDWP 远程调试，以下哪项说法是错误的？</p>
+      <div class="quiz-options">
+        <label><input type="radio" name="q2" value="a"> A. 需要在 JVM 启动参数中配置 -agentlib:jdwp</label>
+        <label><input type="radio" name="q2" value="b"> B. suspend=y 会让应用等待调试器连接后才启动</label>
+        <label><input type="radio" name="q2" value="c"> C. 生产环境应该开启远程调试以便排查问题</label>
+        <label><input type="radio" name="q2" value="d"> D. IDE 通过 Socket 连接到容器的调试端口</label>
+      </div>
+      <button onclick="checkQuiz('q2', 'c')">检查答案</button>
+      <div id="q2-result" class="quiz-result"></div>
+    </div>
+
+    <div class="quiz">
+      <h3>测验 3：开发 vs 生产</h3>
+      <p>生产环境的 docker-compose 配置中，不应该包含哪项？</p>
+      <div class="quiz-options">
+        <label><input type="radio" name="q3" value="a"> A. 健康检查配置</label>
+        <label><input type="radio" name="q3" value="b"> B. 资源限制（CPU/内存）</label>
+        <label><input type="radio" name="q3" value="c"> C. 数据库端口暴露到宿主机</label>
+        <label><input type="radio" name="q3" value="d"> D. 日志轮转配置</label>
+      </div>
+      <button onclick="checkQuiz('q3', 'c')">检查答案</button>
+      <div id="q3-result" class="quiz-result"></div>
+    </div>
+
+    <div class="quiz">
+      <h3>测验 4：Nginx 反向代理</h3>
+      <p>Nginx 配置中 <code>proxy_pass http://api:8080/</code> 的 <code>api</code> 是什么？</p>
+      <div class="quiz-options">
+        <label><input type="radio" name="q4" value="a"> A. 宿主机的 localhost</label>
+        <label><input type="radio" name="q4" value="b"> B. Docker 内部网络中的服务名（DNS 解析）</label>
+        <label><input type="radio" name="q4" value="c"> C. 容器的 IP 地址</label>
+        <label><input type="radio" name="q4" value="d"> D. Kubernetes 的 Service 名称</label>
+      </div>
+      <button onclick="checkQuiz('q4', 'b')">检查答案</button>
+      <div id="q4-result" class="quiz-result"></div>
+    </div>
+
+    <h2>十二、总结</h2>
+
+    <p>本课涵盖了完整开发环境搭建的核心知识：</p>
+    <ul>
+      <li><strong>全栈编排</strong>：用 docker-compose 统一管理 MySQL、Redis、Spring Boot、Nginx</li>
+      <li><strong>热重载</strong>：通过 DevTools + 卷挂载实现代码修改自动重启</li>
+      <li><strong>远程调试</strong>：配置 JDWP，在 IDE 中调试容器内的 Spring Boot 应用</li>
+      <li><strong>环境分离</strong>：开发环境注重便利性，生产环境注重安全性和资源控制</li>
+      <li><strong>Nginx 反向代理</strong>：统一入口，分离静态资源和 API 请求</li>
+    </ul>
+
+    <div class="callout-tip">
+      <p><strong>下一步</strong>：在下一课中，我们将学习生产部署准备，包括镜像标签策略、推送到镜像仓库、生产环境 Compose 配置优化、容器资源限制，以及零停机部署策略。</p>
+    </div>
+  </main>
+
+  <footer>
+    <div class="container">
+      <p>© 2026 Docker Mastery Course | 
+        <a href="0014-spring-boot-docker.html">← 第十四课</a> | 
+        <a href="../CURRICULUM.md">课程大纲</a> | 
+        <a href="0016-production-deploy.html">第十六课 →</a>
+      </p>
+    </div>
+  </footer>
+
+  <script>
+    function checkQuiz(questionId, correctAnswer) {
+      const selected = document.querySelector(`input[name="${questionId}"]:checked`);
+      const resultDiv = document.getElementById(`${questionId}-result`);
+      
+      if (!selected) {
+        resultDiv.textContent = '请先选择一个答案！';
+        resultDiv.className = 'quiz-result error';
+        return;
+      }
+      
+      if (selected.value === correctAnswer) {
+        resultDiv.textContent = '✅ 正确！你对开发环境搭建理解得很到位。';
+        resultDiv.className = 'quiz-result success';
+      } else {
+        const explanations = {
+          q1: 'DevTools 使用双类加载器机制，重启 Spring 上下文但复用 JVM 进程，所以比重启整个应用快。但它不是真正的热替换（如 JRebel）。',
+          q2: '生产环境绝对不应该开启远程调试，这会带来严重的安全风险。调试端口应该只在开发环境中开放。',
+          q3: '生产环境中，数据库端口不应该暴露到宿主机，只应该在 Docker 内部网络中访问，以减少攻击面。',
+          q4: '在 Docker Compose 中，服务名（如 api）会自动注册到内部 DNS，其他容器可以通过服务名直接访问，无需知道具体的 IP 地址。'
+        };
+        resultDiv.textContent = `❌ 不正确。${explanations[questionId]}`;
+        resultDiv.className = 'quiz-result error';
+      }
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,694 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Docker Cheatsheet - 速查手册</title>
+  <style>
+    /* Cheatsheet - self-contained styles (blue theme) */
+    html { font-size: 17px; line-height: 1.7; color: #1a1a2e; background: #fafbfc; -webkit-font-smoothing: antialiased; }
+    body { max-width: 760px; margin: 0 auto; padding: 40px 24px; font-family: 'Georgia', 'Noto Serif SC', serif; }
+    h1 { font-size: 1.8rem; font-weight: 700; margin-bottom: 24px; line-height: 1.3; font-family: 'Inter', -apple-system, 'PingFang SC', sans-serif; color: #0550ae; }
+    h2 { font-size: 1.35rem; font-weight: 600; margin-top: 64px; margin-bottom: 16px; line-height: 1.3; font-family: 'Inter', -apple-system, 'PingFang SC', sans-serif; color: #0550ae; }
+    h3 { font-size: 1.1rem; font-weight: 600; margin-top: 40px; margin-bottom: 8px; font-family: 'Inter', -apple-system, 'PingFang SC', sans-serif; }
+    p { margin-bottom: 16px; }
+    a { color: #0969da; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    code { font-family: 'JetBrains Mono', 'Fira Code', 'Menlo', monospace; font-size: 0.88em; background: #f0f6fc; padding: 2px 6px; border-radius: 4px; color: #0550ae; }
+    pre { background: #0d1117; color: #e6edf3; padding: 24px; border-radius: 8px; overflow-x: auto; font-family: 'JetBrains Mono', 'Fira Code', 'Menlo', monospace; font-size: 0.88rem; line-height: 1.6; margin-bottom: 24px; }
+    pre code { background: none; padding: 0; color: inherit; }
+    table { width: 100%; border-collapse: collapse; margin-bottom: 24px; font-size: 0.92rem; }
+    th, td { padding: 8px 16px; border: 1px solid #d0d7de; text-align: left; }
+    th { background: #f6f8fa; font-family: 'Inter', -apple-system, 'PingFang SC', sans-serif; font-weight: 600; font-size: 0.85rem; color: #0550ae; }
+
+    /* Callout boxes */
+    .callout { padding: 16px 24px; border-radius: 8px; margin-bottom: 24px; border-left: 4px solid; }
+    .callout-tip { background: #dafbe1; border-color: #1a7f37; }
+    .callout-tip::before { content: " 提示"; font-weight: 600; display: block; margin-bottom: 4px; font-family: 'Inter', -apple-system, 'PingFang SC', sans-serif; font-size: 0.9rem; color: #1a7f37; }
+    .callout-warn { background: #fff8c5; border-color: #9a6700; }
+    .callout-warn::before { content: " 注意"; font-weight: 600; display: block; margin-bottom: 4px; font-family: 'Inter', -apple-system, 'PingFang SC', sans-serif; font-size: 0.9rem; color: #9a6700; }
+    .callout-analogy { background: #ddf4ff; border-color: #0969da; padding: 10px 15px; }
+    .callout-analogy::before { content: " 前端类比"; font-weight: 600; display: block; margin-bottom: 4px; font-family: 'Inter', -apple-system, 'PingFang SC', sans-serif; font-size: 0.9rem; color: #0969da; }
+    .callout-pitfall { background: #ffebe9; border-color: #cf222e; }
+    .callout-pitfall::before { content: " 常见坑"; font-weight: 600; display: block; margin-bottom: 4px; font-family: 'Inter', -apple-system, 'PingFang SC', sans-serif; font-size: 0.9rem; color: #cf222e; }
+
+    /* Lesson meta */
+    .lesson-meta { font-family: 'Inter', -apple-system, 'PingFang SC', sans-serif; font-size: 0.82rem; color: #666; margin-bottom: 40px; padding-bottom: 16px; border-bottom: 1px solid #d0d7de; }
+    .lesson-meta span { margin-right: 24px; }
+
+    /* Cheatsheet-specific */
+    .cs-toc {
+      position: sticky; top: 0; z-index: 10;
+      background: #fafbfc; border-bottom: 2px solid #d0d7de;
+      padding: 16px 0; margin-bottom: 40px;
+      font-family: 'Inter', -apple-system, 'PingFang SC', sans-serif;
+    }
+    .cs-toc-title { font-weight: 600; font-size: 0.9rem; margin-bottom: 8px; color: #0969da; }
+    .cs-toc-links { display: flex; flex-wrap: wrap; gap: 8px; }
+    .cs-toc-links a {
+      font-size: 0.82rem; padding: 3px 10px;
+      border: 1px solid #d0d7de; border-radius: 20px;
+      transition: all 0.2s; white-space: nowrap;
+    }
+    .cs-toc-links a:hover { background: #0969da; color: white; border-color: #0969da; text-decoration: none; }
+
+    .cs-section { scroll-margin-top: 100px; }
+
+    .cs-cmd-group { margin-bottom: 24px; }
+    .cs-cmd-group h3 { margin-top: 24px; margin-bottom: 8px; font-size: 1rem; color: #0969da; }
+
+    .cs-cmd {
+      background: #0d1117; color: #e6edf3;
+      padding: 8px 16px; border-radius: 6px;
+      font-family: 'JetBrains Mono', 'Fira Code', 'Menlo', monospace;
+      font-size: 0.85rem; margin-bottom: 4px;
+      overflow-x: auto; line-height: 1.5;
+    }
+    .cs-cmd .fn { color: #d2a8ff; }
+    .cs-cmd .flag { color: #ffa657; }
+    .cs-cmd .val { color: #a5d6ff; }
+    .cs-cmd .cmt { color: #8b949e; font-style: italic; }
+
+    .cs-desc { font-size: 0.88rem; color: #555; margin-bottom: 8px; padding-left: 16px; }
+
+    .cs-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 24px; }
+    @media (max-width: 640px) { .cs-grid { grid-template-columns: 1fr; } }
+
+    .cs-card { background: white; border: 1px solid #d0d7de; border-radius: 8px; padding: 16px; }
+    .cs-card h4 { font-family: 'Inter', -apple-system, 'PingFang SC', sans-serif; font-size: 0.92rem; font-weight: 600; margin-bottom: 8px; color: #1a1a2e; }
+
+    .cs-badge { display: inline-block; font-family: 'Inter', -apple-system, 'PingFang SC', sans-serif; font-size: 0.72rem; font-weight: 600; padding: 2px 8px; border-radius: 10px; margin-left: 8px; vertical-align: middle; }
+    .cs-badge-danger { background: #fee2e2; color: #991b1b; }
+    .cs-badge-warn { background: #fef3c7; color: #92400e; }
+    .cs-badge-tip { background: #dcfce7; color: #166534; }
+
+    .cs-search {
+      width: 100%; padding: 8px 16px;
+      border: 2px solid #d0d7de; border-radius: 8px;
+      font-family: 'Inter', -apple-system, 'PingFang SC', sans-serif;
+      font-size: 0.95rem; background: white;
+      outline: none; transition: border-color 0.2s; margin-bottom: 24px;
+    }
+    .cs-search:focus { border-color: #0969da; }
+    .cs-search::placeholder { color: #aaa; }
+
+    /* Syntax highlighting (GitHub-dark inspired) */
+    .key { color: #79c0ff; }
+    .val { color: #a5d6ff; }
+    .cmt { color: #8b949e; font-style: italic; }
+    .kw { color: #ff7b72; font-weight: 600; }
+    .fn { color: #d2a8ff; }
+    .flag { color: #ffa657; }
+    .str { color: #a5d6ff; }
+
+    .cs-exit-code { font-family: 'JetBrains Mono', 'Fira Code', 'Menlo', monospace; font-weight: 600; color: #cf222e; }
+
+    .cs-top { font-family: 'Inter', -apple-system, 'PingFang SC', sans-serif; font-size: 0.82rem; float: right; margin-top: 16px; }
+
+    /* Footer */
+    .lesson-footer { margin-top: 64px; padding-top: 24px; border-top: 1px solid #d0d7de; font-size: 0.88rem; color: #666; font-family: 'Inter', -apple-system, 'PingFang SC', sans-serif; }
+    .lesson-footer a { font-weight: 500; }
+
+    @media (max-width: 640px) {
+      html { font-size: 16px; }
+      body { padding: 24px 16px; }
+      pre { padding: 16px; font-size: 0.82rem; }
+    }
+  </style>
+</head>
+<body>
+
+<h1>Docker Cheatsheet</h1>
+
+<div class="lesson-meta">
+  <span>速查手册</span>
+  <span>涵盖镜像、容器、Compose、网络、数据卷、调试、安全等常用命令</span>
+  <span><a href="../CURRICULUM.md">返回课程大纲</a></span>
+</div>
+
+<!-- Search -->
+<input type="text" class="cs-search" id="csSearch" placeholder="搜索命令或关键词...  例如：volume, port, build, logs">
+
+<!-- Table of Contents -->
+<nav class="cs-toc">
+  <div class="cs-toc-title">快速跳转</div>
+  <div class="cs-toc-links">
+    <a href="#images">镜像</a>
+    <a href="#containers">容器</a>
+    <a href="#dockerfile">Dockerfile</a>
+    <a href="#build">构建</a>
+    <a href="#compose">Compose</a>
+    <a href="#network">网络</a>
+    <a href="#volumes">数据卷</a>
+    <a href="#logs">日志与调试</a>
+    <a href="#registry">镜像仓库</a>
+    <a href="#cleanup">清理</a>
+    <a href="#inspect">inspect 技巧</a>
+    <a href="#exit-codes">退出码</a>
+    <a href="#best-practices">最佳实践</a>
+    <a href="#pitfalls">常见陷阱</a>
+  </div>
+</nav>
+
+<!-- ==================== 镜像 ==================== -->
+<section class="cs-section" id="images">
+<h2>一、镜像（Images）</h2>
+
+<div class="cs-cmd-group">
+  <h3>基础操作</h3>
+  <div class="cs-cmd"><span class="fn">docker</span> images <span class="flag">-a</span>            <span class="cmt"># 列出所有镜像（含中间层）</span></div>
+  <div class="cs-desc">查看所有本地镜像，<code>-a</code> 显示中间层镜像。</div>
+
+  <div class="cs-cmd"><span class="fn">docker</span> pull <span class="val">nginx:latest</span>       <span class="cmt"># 拉取指定标签</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> pull <span class="val">nginx:1.25-alpine</span>  <span class="cmt"># 推荐：固定版本 + alpine</span></div>
+  <div class="cs-desc">始终建议固定版本号，避免 <code>latest</code> 带来的不确定性。</div>
+
+  <div class="cs-cmd"><span class="fn">docker</span> rmi <span class="val">nginx:old</span>            <span class="cmt"># 删除指定镜像</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> image prune <span class="flag">-f</span>             <span class="cmt"># 删除所有悬空镜像</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> image prune <span class="flag">-a</span> <span class="flag">-f</span>           <span class="cmt"># 删除所有未被容器引用的镜像</span></div>
+
+  <div class="cs-cmd"><span class="fn">docker</span> image inspect <span class="val">nginx:latest</span>   <span class="cmt"># 查看镜像详细信息</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> image history <span class="val">nginx:latest</span>   <span class="cmt"># 查看镜像分层历史</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> image tag <span class="val">myapp:latest</span> <span class="val">registry.example.com/myapp:v1.0</span></div>
+  <div class="cs-desc">为镜像打新标签，用于推送到远程仓库。</div>
+</div>
+
+<div class="cs-cmd-group">
+  <h3>导入导出</h3>
+  <div class="cs-cmd"><span class="fn">docker</span> save <span class="flag">-o</span> <span class="val">myapp.tar</span> <span class="val">myapp:latest</span>    <span class="cmt"># 导出镜像为 tar 文件</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> load <span class="flag">-i</span> <span class="val">myapp.tar</span>               <span class="cmt"># 从 tar 文件导入镜像</span></div>
+  <div class="cs-desc">适用于离线环境传输镜像，或备份关键镜像。</div>
+</div>
+</section>
+
+<!-- ==================== 容器 ==================== -->
+<section class="cs-section" id="containers">
+<h2>二、容器（Containers）</h2>
+
+<div class="cs-cmd-group">
+  <h3>生命周期</h3>
+  <div class="cs-cmd"><span class="fn">docker</span> run <span class="flag">-d</span> <span class="flag">--name</span> <span class="val">web</span> <span class="flag">-p</span> <span class="val">8080</span>:<span class="val">80</span> <span class="val">nginx:latest</span></div>
+  <div class="cs-desc">后台运行容器，指定名称和端口映射。</div>
+
+  <div class="cs-cmd"><span class="fn">docker</span> run <span class="flag">-it</span> <span class="val">ubuntu:22.04</span> <span class="val">/bin/bash</span>     <span class="cmt"># 交互式运行</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> run <span class="flag">-d</span> <span class="flag">--restart</span> <span class="val">unless-stopped</span> <span class="val">myapp</span>  <span class="cmt"># 自动重启策略</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> run <span class="flag">-d</span> <span class="flag">--rm</span> <span class="val">myapp</span>                <span class="cmt"># 退出后自动删除容器</span></div>
+
+  <div class="cs-cmd"><span class="fn">docker</span> ps                       <span class="cmt"># 查看运行中的容器</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> ps <span class="flag">-a</span>                    <span class="cmt"># 查看所有容器（含已停止）</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> ps <span class="flag">--filter</span> <span class="val">"status=exited"</span>  <span class="cmt"># 只看已退出的</span></div>
+
+  <div class="cs-cmd"><span class="fn">docker</span> start <span class="val">web</span>               <span class="cmt"># 启动已停止的容器</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> stop <span class="val">web</span>                <span class="cmt"># 优雅停止（发送 SIGTERM）</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> kill <span class="val">web</span>                <span class="cmt"># 强制终止（发送 SIGKILL）</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> restart <span class="val">web</span>             <span class="cmt"># 重启容器</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> rm <span class="val">web</span>                  <span class="cmt"># 删除容器（必须先停止）</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> rm <span class="flag">-f</span> <span class="val">web</span>                <span class="cmt"># 强制删除运行中的容器</span></div>
+</div>
+
+<div class="cs-cmd-group">
+  <h3>进入容器 & 执行命令</h3>
+  <div class="cs-cmd"><span class="fn">docker</span> exec <span class="flag">-it</span> <span class="val">web</span> <span class="val">/bin/bash</span>        <span class="cmt"># 进入容器交互终端</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> exec <span class="flag">-it</span> <span class="val">web</span> <span class="val">sh</span>               <span class="cmt"># Alpine 镜像用 sh</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> exec <span class="val">web</span> <span class="val">cat /etc/os-release</span>    <span class="cmt"># 非交互式执行单条命令</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> attach <span class="val">web</span>                    <span class="cmt"># 连接到容器主进程 stdin</span></div>
+  <div class="cs-desc"><code>exec</code> 创建新进程，退出不会影响容器；<code>attach</code> 连接到主进程，Ctrl+C 会终止容器。</div>
+</div>
+
+<div class="cs-cmd-group">
+  <h3>资源限制</h3>
+  <div class="cs-cmd"><span class="fn">docker</span> run <span class="flag">-d</span> <span class="flag">--memory</span> <span class="val">512m</span> <span class="flag">--cpus</span> <span class="val">1.5</span> <span class="val">myapp</span></div>
+  <div class="cs-desc">限制容器最多使用 512MB 内存和 1.5 个 CPU 核心。</div>
+
+  <div class="cs-cmd"><span class="fn">docker</span> stats                       <span class="cmt"># 实时查看所有容器资源占用</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> stats <span class="val">web</span>                    <span class="cmt"># 只看指定容器</span></div>
+</div>
+
+<div class="cs-cmd-group">
+  <h3>文件拷贝</h3>
+  <div class="cs-cmd"><span class="fn">docker</span> cp <span class="val">web</span>:<span class="val">/app/config.yml</span> <span class="val">./config.yml</span>    <span class="cmt"># 容器 → 宿主机</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> cp <span class="val">./app.jar</span> <span class="val">web</span>:<span class="val">/app/app.jar</span>          <span class="cmt"># 宿主机 → 容器</span></div>
+</div>
+</section>
+
+<!-- ==================== Dockerfile ==================== -->
+<section class="cs-section" id="dockerfile">
+<h2>三、Dockerfile 常用指令</h2>
+
+<div class="cs-grid">
+  <div class="cs-card">
+    <h4>FROM</h4>
+    <div class="cs-cmd"><span class="kw">FROM</span> <span class="val">node:18-alpine</span></div>
+    <p class="cs-desc">指定基础镜像。优先用 <code>alpine</code> 或 <code>distroless</code> 减小体积。</p>
+  </div>
+  <div class="cs-card">
+    <h4>RUN</h4>
+    <div class="cs-cmd"><span class="kw">RUN</span> apt-get update && apt-get install -y curl</div>
+    <p class="cs-desc">构建时执行命令。用 <code>&&</code> 合并多条命令减少层数。</p>
+  </div>
+  <div class="cs-card">
+    <h4>COPY vs ADD</h4>
+    <div class="cs-cmd"><span class="kw">COPY</span> package.json .        <span class="cmt"># 推荐：仅拷贝文件</span></div>
+    <div class="cs-cmd"><span class="kw">ADD</span>  app.tar.gz /opt/      <span class="cmt"># 会自动解压 tar</span></div>
+    <p class="cs-desc">优先用 <code>COPY</code>，语义更明确。<code>ADD</code> 额外支持 URL 下载和 tar 解压。</p>
+  </div>
+  <div class="cs-card">
+    <h4>WORKDIR</h4>
+    <div class="cs-cmd"><span class="kw">WORKDIR</span> <span class="val">/app</span></div>
+    <p class="cs-desc">设置工作目录。后续 <code>RUN</code>、<code>CMD</code> 等都在此目录下执行。</p>
+  </div>
+  <div class="cs-card">
+    <h4>EXPOSE</h4>
+    <div class="cs-cmd"><span class="kw">EXPOSE</span> <span class="val">8080</span></div>
+    <p class="cs-desc">声明容器监听的端口（仅作文档用途，实际映射需 <code>-p</code>）。</p>
+  </div>
+  <div class="cs-card">
+    <h4>ENV</h4>
+    <div class="cs-cmd"><span class="kw">ENV</span> <span class="key">JAVA_OPTS</span>=<span class="str">"-Xmx512m"</span></div>
+    <p class="cs-desc">设置环境变量，运行时可通过 <code>-e</code> 覆盖。</p>
+  </div>
+  <div class="cs-card">
+    <h4>VOLUME</h4>
+    <div class="cs-cmd"><span class="kw">VOLUME</span> [<span class="str">"/data"</span>]</div>
+    <p class="cs-desc">声明匿名卷挂载点。建议用 <code>docker-compose</code> 显式定义命名卷。</p>
+  </div>
+  <div class="cs-card">
+    <h4>CMD vs ENTRYPOINT</h4>
+    <div class="cs-cmd"><span class="kw">ENTRYPOINT</span> [<span class="str">"java"</span>, <span class="str">"-jar"</span>, <span class="str">"app.jar"</span>]</div>
+    <div class="cs-cmd"><span class="kw">CMD</span> [<span class="str">"--server.port=8080"</span>]</div>
+    <p class="cs-desc"><code>ENTRYPOINT</code> 定义容器启动命令（不易被覆盖），<code>CMD</code> 提供默认参数（可被覆盖）。</p>
+  </div>
+</div>
+
+<div class="callout-tip">
+  <p><strong>多阶段构建</strong>是减小镜像体积的关键技巧：在 builder 阶段编译，在最终阶段只拷贝产物。</p>
+</div>
+</section>
+
+<!-- ==================== 构建 ==================== -->
+<section class="cs-section" id="build">
+<h2>四、构建（Build）</h2>
+
+<div class="cs-cmd-group">
+  <div class="cs-cmd"><span class="fn">docker</span> build <span class="flag">-t</span> <span class="val">myapp:v1.0</span> .                 <span class="cmt"># 从当前目录构建</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> build <span class="flag">-t</span> <span class="val">myapp</span> <span class="flag">-f</span> <span class="val">Dockerfile.prod</span> .   <span class="cmt"># 指定 Dockerfile</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> build <span class="flag">--no-cache</span> <span class="flag">-t</span> <span class="val">myapp</span> .          <span class="cmt"># 不使用缓存（强制重建）</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> build <span class="flag">--build-arg</span> <span class="val">VERSION=1.0</span> <span class="flag">-t</span> <span class="val">myapp</span> .  <span class="cmt"># 传入构建参数</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> buildx build <span class="flag">--platform</span> <span class="val">linux/amd64,linux/arm64</span> <span class="flag">-t</span> <span class="val">myapp</span> <span class="flag">--push</span> .</div>
+  <div class="cs-desc">使用 BuildKit 构建多架构镜像并推送到仓库。</div>
+</div>
+
+<div class="cs-cmd-group">
+  <h3>BuildKit 高级特性</h3>
+  <div class="cs-cmd"><span class="cmt"># 缓存挂载（加速 npm install / mvn package）</span></div>
+  <div class="cs-cmd"><span class="kw">RUN</span> <span class="flag">--mount</span>=<span class="val">type=cache,target=/root/.npm</span> npm ci</div>
+  <div class="cs-cmd"><span class="kw">RUN</span> <span class="flag">--mount</span>=<span class="val">type=cache,target=/root/.m2</span> mvn package</div>
+
+  <div class="cs-cmd"><span class="cmt"># 密钥挂载（不泄露到镜像层）</span></div>
+  <div class="cs-cmd"><span class="kw">RUN</span> <span class="flag">--mount</span>=<span class="val">type=secret,id=npm_token</span> npm ci</div>
+</div>
+</section>
+
+<!-- ==================== Compose ==================== -->
+<section class="cs-section" id="compose">
+<h2>五、Docker Compose</h2>
+
+<div class="cs-cmd-group">
+  <h3>基础命令</h3>
+  <div class="cs-cmd"><span class="fn">docker</span> compose up <span class="flag">-d</span>                   <span class="cmt"># 后台启动所有服务</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> compose up <span class="flag">-d</span> <span class="flag">--build</span>             <span class="cmt"># 强制重新构建</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> compose down                      <span class="cmt"># 停止并删除容器、网络</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> compose down <span class="flag">-v</span>                   <span class="cmt"># 同时删除数据卷！慎用</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> compose down <span class="flag">--rmi</span> <span class="val">all</span>              <span class="cmt"># 同时删除镜像</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> compose restart                   <span class="cmt"># 重启所有服务</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> compose ps                        <span class="cmt"># 查看服务状态</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> compose logs <span class="flag">-f</span> <span class="val">api</span>                <span class="cmt"># 跟踪指定服务日志</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> compose exec <span class="val">api</span> <span class="val">sh</span>                <span class="cmt"># 进入服务容器</span></div>
+</div>
+
+<div class="cs-cmd-group">
+  <h3>常用 YAML 配置</h3>
+  <div class="cs-cmd"><span class="key">services</span>:</div>
+  <div class="cs-cmd">  <span class="key">api</span>:</div>
+  <div class="cs-cmd">    <span class="key">build</span>: .                          <span class="cmt"># 从当前目录构建</span></div>
+  <div class="cs-cmd">    <span class="key">ports</span>: [<span class="str">"8080:8080"</span>]               <span class="cmt"># 端口映射</span></div>
+  <div class="cs-cmd">    <span class="key">environment</span>:                       <span class="cmt"># 环境变量</span></div>
+  <div class="cs-cmd">      <span class="key">SPRING_PROFILES_ACTIVE</span>: <span class="val">prod</span></div>
+  <div class="cs-cmd">    <span class="key">env_file</span>: <span class="val">.env</span>                    <span class="cmt"># 从文件加载</span></div>
+  <div class="cs-cmd">    <span class="key">volumes</span>:                           <span class="cmt"># 数据卷</span></div>
+  <div class="cs-cmd">      - <span class="val">app-data:/data</span></div>
+  <div class="cs-cmd">      - <span class="val">./config:/app/config:ro</span>         <span class="cmt"># 只读绑定</span></div>
+  <div class="cs-cmd">    <span class="key">depends_on</span>:                        <span class="cmt"># 启动依赖</span></div>
+  <div class="cs-cmd">      <span class="key">db</span>:</div>
+  <div class="cs-cmd">        <span class="key">condition</span>: <span class="val">service_healthy</span>    <span class="cmt"># 等健康检查通过</span></div>
+  <div class="cs-cmd">    <span class="key">healthcheck</span>:                       <span class="cmt"># 健康检查</span></div>
+  <div class="cs-cmd">      <span class="key">test</span>: [<span class="str">"CMD"</span>, <span class="str">"curl"</span>, <span class="str">"-f"</span>, <span class="str">"http://localhost:8080/actuator/health"</span>]</div>
+  <div class="cs-cmd">      <span class="key">interval</span>: <span class="val">30s</span></div>
+  <div class="cs-cmd">      <span class="key">timeout</span>: <span class="val">10s</span></div>
+  <div class="cs-cmd">      <span class="key">retries</span>: <span class="val">3</span></div>
+  <div class="cs-cmd">    <span class="key">deploy</span>:                           <span class="cmt"># 资源限制</span></div>
+  <div class="cs-cmd">      <span class="key">resources</span>:</div>
+  <div class="cs-cmd">        <span class="key">limits</span>:</div>
+  <div class="cs-cmd">          <span class="key">memory</span>: <span class="val">512M</span></div>
+  <div class="cs-cmd">          <span class="key">cpus</span>: <span class="str">"1.0"</span></div>
+  <div class="cs-cmd">    <span class="key">restart</span>: <span class="val">unless-stopped</span>          <span class="cmt"># 重启策略</span></div>
+  <div class="cs-cmd">    <span class="key">networks</span>: [<span class="val">backend</span>]              <span class="cmt"># 指定网络</span></div>
+</div>
+
+<div class="callout-warn">
+  <p><code>docker compose down -v</code> 会删除所有数据卷，数据库数据将永久丢失！生产环境绝对不要用 <code>-v</code>。</p>
+</div>
+</section>
+
+<!-- ==================== 网络 ==================== -->
+<section class="cs-section" id="network">
+<h2>六、网络（Network）</h2>
+
+<div class="cs-cmd-group">
+  <div class="cs-cmd"><span class="fn">docker</span> network ls                          <span class="cmt"># 列出所有网络</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> network create <span class="flag">--driver</span> <span class="val">bridge</span> <span class="val">my-net</span>  <span class="cmt"># 创建自定义网络</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> network inspect <span class="val">my-net</span>               <span class="cmt"># 查看网络详情（含连接的容器）</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> network connect <span class="val">my-net</span> <span class="val">web</span>          <span class="cmt"># 将容器加入网络</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> network disconnect <span class="val">my-net</span> <span class="val">web</span>       <span class="cmt"># 将容器移出网络</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> network prune <span class="flag">-f</span>                    <span class="cmt"># 删除所有未使用的网络</span></div>
+</div>
+
+<div class="callout-analogy">
+  <p>自定义 bridge 网络中的容器可以通过<strong>容器名</strong>互相访问（内置 DNS），默认 bridge 网络不行，只能通过 IP。所以生产环境始终使用自定义网络。</p>
+</div>
+</section>
+
+<!-- ==================== 数据卷 ==================== -->
+<section class="cs-section" id="volumes">
+<h2>七、数据卷（Volumes）</h2>
+
+<div class="cs-cmd-group">
+  <div class="cs-cmd"><span class="fn">docker</span> volume ls                            <span class="cmt"># 列出所有卷</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> volume create <span class="val">my-data</span>               <span class="cmt"># 创建命名卷</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> volume inspect <span class="val">my-data</span>              <span class="cmt"># 查看卷详情（含挂载路径）</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> volume prune <span class="flag">-f</span>                     <span class="cmt"># 删除所有未使用的卷</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> volume rm <span class="val">my-data</span>                  <span class="cmt"># 删除指定卷</span></div>
+</div>
+
+<div class="cs-cmd-group">
+  <h3>挂载方式对比</h3>
+  <table>
+    <thead>
+      <tr><th>类型</th><th>语法</th><th>用途</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>命名卷</td><td><code>-v my-data:/data</code></td><td>数据库持久化、跨容器共享</td></tr>
+      <tr><td>绑定挂载</td><td><code>-v ./config:/app/config:ro</code></td><td>开发代码热更新、配置文件注入</td></tr>
+      <tr><td>tmpfs</td><td><code>--tmpfs /tmp</code></td><td>敏感临时文件（不进磁盘）</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="callout-pitfall">
+  <p>绑定挂载（bind mount）如果目标目录不存在，Docker 会自动创建为<strong>目录</strong>（不是文件）。如果你想挂载单个文件，必须先创建该文件。</p>
+</div>
+
+<div class="cs-cmd-group">
+  <h3>常用数据库数据目录</h3>
+  <table>
+    <thead>
+      <tr><th>服务</th><th>容器内数据目录</th><th>挂载示例</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>MySQL</td><td><code>/var/lib/mysql</code></td><td><code>-v mysql-data:/var/lib/mysql</code></td></tr>
+      <tr><td>PostgreSQL</td><td><code>/var/lib/postgresql/data</code></td><td><code>-v pg-data:/var/lib/postgresql/data</code></td></tr>
+      <tr><td>Redis</td><td><code>/data</code></td><td><code>-v redis-data:/data</code></td></tr>
+      <tr><td>MongoDB</td><td><code>/data/db</code></td><td><code>-v mongo-data:/data/db</code></td></tr>
+      <tr><td>Elasticsearch</td><td><code>/usr/share/elasticsearch/data</code></td><td><code>-v es-data:/usr/share/elasticsearch/data</code></td></tr>
+      <tr><td>RabbitMQ</td><td><code>/var/lib/rabbitmq/mnesia</code></td><td><code>-v rabbit-data:/var/lib/rabbitmq/mnesia</code></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="callout-tip">
+  <p><strong>如何查找容器的默认数据目录？</strong></p>
+  <p>方法一：查看镜像的 Volume 声明 —— <code>docker image inspect <val>镜像名</val> --format '{{json .Config.Volumes}}'</code></p>
+  <p>方法二：查看运行中容器的挂载 —— <code>docker inspect <val>容器名</val> --format '{{json .Mounts}}'</code></p>
+  <p>方法三：查看 Dockerfile —— <code>docker history <val>镜像名</val></code> 或到 Docker Hub 查看官方文档。大多数数据库镜像遵循 Linux FHS 标准，数据存放在 <code>/var/lib/&lt;服务名&gt;</code> 下。</p>
+</div>
+</section>
+
+<!-- ==================== 日志与调试 ==================== -->
+<section class="cs-section" id="logs">
+<h2>八、日志与调试</h2>
+
+<div class="cs-cmd-group">
+  <h3>日志</h3>
+  <div class="cs-cmd"><span class="fn">docker</span> logs <span class="val">web</span>                         <span class="cmt"># 查看全部日志</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> logs <span class="flag">-f</span> <span class="val">web</span>                      <span class="cmt"># 实时跟踪日志</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> logs <span class="flag">--tail</span> <span class="val">100</span> <span class="val">web</span>                <span class="cmt"># 只看最后 100 行</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> logs <span class="flag">--since</span> <span class="val">2h</span> <span class="val">web</span>                <span class="cmt"># 最近 2 小时的日志</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> logs <span class="flag">--since</span> <span class="val">"2024-01-01"</span> <span class="val">web</span>       <span class="cmt"># 指定日期之后</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> logs <span class="flag">-f</span> <span class="flag">--tail</span> <span class="val">0</span> <span class="val">web</span>               <span class="cmt"># 只看新产生的日志</span></div>
+</div>
+
+<div class="cs-cmd-group">
+  <h3>调试</h3>
+  <div class="cs-cmd"><span class="fn">docker</span> inspect <span class="val">web</span>                      <span class="cmt"># 查看容器完整信息（JSON）</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> inspect <span class="flag">--format</span> <span class="val">'{{.NetworkSettings.IPAddress}}'</span> <span class="val">web</span></div>
+  <div class="cs-desc">用 Go 模板提取特定字段。</div>
+
+  <div class="cs-cmd"><span class="fn">docker</span> inspect <span class="flag">--format</span> <span class="val">'{{.State.Status}} {{.State.ExitCode}}'</span> <span class="val">web</span></div>
+  <div class="cs-desc">快速查看容器状态和退出码。</div>
+
+  <div class="cs-cmd"><span class="fn">docker</span> top <span class="val">web</span>                            <span class="cmt"># 查看容器内的进程</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> events                            <span class="cmt"># 实时查看 Docker 事件流</span></div>
+</div>
+
+<div class="cs-cmd-group">
+  <h3>网络调试</h3>
+  <div class="cs-cmd"><span class="fn">docker</span> exec <span class="val">web</span> <span class="fn">nslookup</span> <span class="val">db</span>            <span class="cmt"># DNS 解析测试</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> exec <span class="val">web</span> <span class="fn">curl</span> <span class="flag">-v</span> <span class="val">http://db:3306</span>  <span class="cmt"># 连通性测试</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> exec <span class="val">web</span> <span class="fn">cat</span> <span class="val">/etc/resolv.conf</span>     <span class="cmt"># 查看 DNS 配置</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> port <span class="val">web</span>                            <span class="cmt"># 查看端口映射</span></div>
+</div>
+</section>
+
+<!-- ==================== 镜像仓库 ==================== -->
+<section class="cs-section" id="registry">
+<h2>九、镜像仓库（Registry）</h2>
+
+<div class="cs-cmd-group">
+  <div class="cs-cmd"><span class="fn">docker</span> login                              <span class="cmt"># 登录 Docker Hub</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> login <span class="val">registry.example.com</span>          <span class="cmt"># 登录私有仓库</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> push <span class="val">myname/myapp:v1.0</span>             <span class="cmt"># 推送镜像</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> logout                             <span class="cmt"># 登出</span></div>
+</div>
+
+<div class="callout-tip">
+  <p>推送到私有仓库前，必须先 <code>docker tag</code> 给镜像打上带仓库地址的标签。</p>
+</div>
+</section>
+
+<!-- ==================== 清理 ==================== -->
+<section class="cs-section" id="cleanup">
+<h2>十、清理（Cleanup）</h2>
+
+<div class="cs-cmd-group">
+  <div class="cs-cmd"><span class="fn">docker</span> system df                          <span class="cmt"># 查看磁盘占用概览</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> system df <span class="flag">-v</span>                       <span class="cmt"># 详细列表</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> system prune <span class="flag">-f</span>                    <span class="cmt"># 清理：停止的容器 + 悬空镜像 + 未用网络</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> system prune <span class="flag">-a</span> <span class="flag">-f</span>                  <span class="cmt"># 深度清理：所有未用资源</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> system prune <span class="flag">--volumes</span> <span class="flag">-f</span>            <span class="cmt"># 含未使用卷！极度危险</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> container prune <span class="flag">-f</span>                  <span class="cmt"># 只清理停止的容器</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> image prune <span class="flag">-a</span> <span class="flag">--filter</span> <span class="str">"until=24h"</span>  <span class="cmt"># 清理超过 24h 的未用镜像</span></div>
+</div>
+
+<div class="callout-pitfall">
+  <p><code>docker system prune -a --volumes</code> 是"核弹级"命令，会删除所有未被运行中容器使用的资源。生产服务器上慎用。</p>
+</div>
+</section>
+
+<!-- ==================== inspect 技巧 ==================== -->
+<section class="cs-section" id="inspect">
+<h2>十一、docker inspect Go 模板技巧</h2>
+
+<div class="cs-cmd-group">
+  <div class="cs-cmd"><span class="cmt"># 容器 IP 地址</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> inspect <span class="flag">-f</span> <span class="val">'{{.NetworkSettings.IPAddress}}'</span> <span class="val">web</span></div>
+
+  <div class="cs-cmd"><span class="cmt"># 容器状态 + 退出码</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> inspect <span class="flag">-f</span> <span class="val">'{{.State.Status}} exit={{.State.ExitCode}}'</span> <span class="val">web</span></div>
+
+  <div class="cs-cmd"><span class="cmt"># 所有环境变量</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> inspect <span class="flag">-f</span> <span class="val">'{{json .Config.Env}}'</span> <span class="val">web</span></div>
+
+  <div class="cs-cmd"><span class="cmt"># 挂载信息</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> inspect <span class="flag">-f</span> <span class="val">'{{json .Mounts}}'</span> <span class="val">web</span></div>
+
+  <div class="cs-cmd"><span class="cmt"># 端口映射</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> inspect <span class="flag">-f</span> <span class="val">'{{json .NetworkSettings.Ports}}'</span> <span class="val">web</span></div>
+
+  <div class="cs-cmd"><span class="cmt"># 健康检查状态</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> inspect <span class="flag">-f</span> <span class="val">'{{.State.Health.Status}}'</span> <span class="val">web</span></div>
+
+  <div class="cs-cmd"><span class="cmt"># 镜像大小（字节）</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> inspect <span class="flag">-f</span> <span class="val">'{{.Size}}'</span> <span class="val">myapp:latest</span></div>
+
+  <div class="cs-cmd"><span class="cmt"># 格式化输出所有容器名和状态</span></div>
+  <div class="cs-cmd"><span class="fn">docker</span> ps <span class="flag">-a</span> <span class="flag">--format</span> <span class="val">"table {{.Names}}\t{{.Status}}\t{{.Ports}}"</span></div>
+</div>
+</section>
+
+<!-- ==================== 退出码 ==================== -->
+<section class="cs-section" id="exit-codes">
+<h2>十二、容器退出码速查</h2>
+
+<table>
+  <thead>
+    <tr><th>退出码</th><th>含义</th><th>排查方向</th></tr>
+  </thead>
+  <tbody>
+    <tr><td class="cs-exit-code">0</td><td>正常退出</td><td>检查 CMD/ENTRYPOINT 是否正确，进程是否意外退出</td></tr>
+    <tr><td class="cs-exit-code">1</td><td>应用错误</td><td>查看 <code>docker logs</code>，通常是代码异常</td></tr>
+    <tr><td class="cs-exit-code">126</td><td>权限不足</td><td>文件不可执行，检查 <code>RUN chmod +x</code></td></tr>
+    <tr><td class="cs-exit-code">127</td><td>命令不存在</td><td>ENTRYPOINT/CMD 路径错误或缺少依赖</td></tr>
+    <tr><td class="cs-exit-code">137</td><td>OOM Kill / SIGKILL</td><td>内存超限被系统杀死，调大 <code>--memory</code> 或优化应用</td></tr>
+    <tr><td class="cs-exit-code">139</td><td>段错误（SIGSEGV）</td><td>C/C++ 扩展或 JNI 问题，检查兼容性</td></tr>
+    <tr><td class="cs-exit-code">143</td><td>SIGTERM（正常终止）</td><td><code>docker stop</code> 发送的信号，应用应优雅处理</td></tr>
+  </tbody>
+</table>
+
+<div class="callout-tip">
+  <p>退出码 137 = 128 + 9（SIGKILL），143 = 128 + 15（SIGTERM）。规律：128 + 信号编号。</p>
+</div>
+</section>
+
+<!-- ==================== 最佳实践 ==================== -->
+<section class="cs-section" id="best-practices">
+<h2>十三、最佳实践</h2>
+
+<div class="cs-grid">
+  <div class="cs-card">
+    <h4>镜像标签</h4>
+    <p class="cs-desc">始终固定版本号：<code>node:18.19-alpine</code>，绝不用 <code>latest</code>。保证构建可复现。</p>
+  </div>
+  <div class="cs-card">
+    <h4>最小基础镜像</h4>
+    <p class="cs-desc">优先 <code>alpine</code>（~5MB）或 <code>distroless</code>。Java 应用可用 <code>eclipse-temurin:17-jre-alpine</code>。</p>
+  </div>
+  <div class="cs-card">
+    <h4>多阶段构建</h4>
+    <p class="cs-desc">构建工具和源码不进最终镜像。从 800MB 减到 100MB 是常态。</p>
+  </div>
+  <div class="cs-card">
+    <h4>层缓存优化</h4>
+    <p class="cs-desc">把不常变的层放前面（<code>COPY package.json</code>），频繁变化的放后面（<code>COPY . .</code>）。</p>
+  </div>
+  <div class="cs-card">
+    <h4>非 root 用户</h4>
+    <p class="cs-desc">Dockerfile 末尾加 <code>USER appuser</code>，避免容器内以 root 运行。</p>
+  </div>
+  <div class="cs-card">
+    <h4>.dockerignore</h4>
+    <p class="cs-desc">排除 <code>node_modules</code>、<code>.git</code>、<code>.env</code> 等。减小构建上下文，加速构建。</p>
+  </div>
+  <div class="cs-card">
+    <h4>健康检查</h4>
+    <p class="cs-desc">始终定义 <code>healthcheck</code>。Compose 的 <code>depends_on: condition: service_healthy</code> 依赖它。</p>
+  </div>
+  <div class="cs-card">
+    <h4>日志轮转</h4>
+    <p class="cs-desc">配置日志驱动防止磁盘撑满：<code>--log-opt max-size=10m --log-opt max-file=3</code>。</p>
+  </div>
+  <div class="cs-card">
+    <h4>敏感数据</h4>
+    <p class="cs-desc">用 Docker Secrets 或 <code>--mount=type=secret</code>，不要通过 ENV 传密码（会出现在 inspect 中）。</p>
+  </div>
+  <div class="cs-card">
+    <h4>单进程模型</h4>
+    <p class="cs-desc">一个容器跑一个进程。需要多个服务？用 Compose 拆分成多个容器。</p>
+  </div>
+  <div class="cs-card">
+    <h4>重启策略</h4>
+    <p class="cs-desc">生产环境用 <code>restart: unless-stopped</code>，配合 systemd 或 Docker Swarm 管理。</p>
+  </div>
+  <div class="cs-card">
+    <h4>资源限制</h4>
+    <p class="cs-desc">始终设置 <code>deploy.resources.limits</code>，防止单个容器耗尽宿主机资源。</p>
+  </div>
+</div>
+</section>
+
+<!-- ==================== 常见陷阱 ==================== -->
+<section class="cs-section" id="pitfalls">
+<h2>十四、常见陷阱</h2>
+
+<div class="callout-pitfall">
+  <p><strong>容器数据丢失</strong>：容器删除后，未挂载 Volume 的数据全部丢失。数据库、上传目录等必须用命名卷持久化。</p>
+</div>
+
+<div class="callout-pitfall">
+  <p><strong>容器间无法通过名称访问</strong>：默认 bridge 网络不支持 DNS 解析容器名。必须创建自定义网络。</p>
+</div>
+
+<div class="callout-pitfall">
+  <p><strong>端口冲突</strong>：<code>-p 8080:80</code> 要求宿主机 8080 端口空闲。用 <code>lsof -i :8080</code> 检查占用。</p>
+</div>
+
+<div class="callout-pitfall">
+  <p><strong>COPY 缓存失效</strong>：<code>COPY . .</code> 放在 <code>RUN npm install</code> 前面，会导致每次改代码都重新安装依赖。先 <code>COPY package.json</code>，<code>RUN npm install</code>，再 <code>COPY . .</code>。</p>
+</div>
+
+<div class="callout-pitfall">
+  <p><strong>Alpine 的 DNS 问题</strong>：Alpine 的 musl libc 对某些 DNS 查询处理不同，可能遇到解析失败。可尝试在 <code>/etc/resolv.conf</code> 中指定 DNS 服务器。</p>
+</div>
+
+<div class="callout-pitfall">
+  <p><strong>时区不对</strong>：容器默认使用 UTC 时区。需要 CST（中国标准时间）？设置环境变量 <code>TZ=Asia/Shanghai</code> 或挂载 <code>/etc/localtime</code>。</p>
+</div>
+
+<div class="callout-pitfall">
+  <p><strong>docker compose down -v</strong>：这个命令会删除数据卷！如果数据库数据没有备份，将永久丢失。永远不要在生产环境加 <code>-v</code>。</p>
+</div>
+
+<div class="callout-warn">
+  <p><strong>镜像体积膨胀</strong>：每条 RUN 指令都会创建一层。用 <code>&&</code> 合并命令，并在同一层清理缓存：<code>RUN apt-get update && apt-get install -y xxx && rm -rf /var/lib/apt/lists/*</code></p>
+</div>
+</section>
+
+<div class="lesson-footer">
+  <p>Docker Cheatsheet · 基于 18 节课程整理 · 最后更新：2026-07-21</p>
+  <p><a href="../CURRICULUM.md">返回课程大纲</a></p>
+</div>
+
+<script>
+// Simple search filter
+document.getElementById('csSearch').addEventListener('input', function(e) {
+  const query = e.target.value.toLowerCase().trim();
+  const sections = document.querySelectorAll('.cs-section');
+  const cmdGroups = document.querySelectorAll('.cs-cmd-group, .cs-card, .callout-tip, .callout-warn, .callout-pitfall, .callout-analogy, table');
+
+  if (!query) {
+    // Show everything
+    sections.forEach(s => s.style.display = '');
+    cmdGroups.forEach(el => el.style.display = '');
+    return;
+  }
+
+  sections.forEach(section => {
+    let sectionVisible = false;
+    const elements = section.querySelectorAll('.cs-cmd-group, .cs-card, .callout-tip, .callout-warn, .callout-pitfall, .callout-analogy, table, p');
+
+    elements.forEach(el => {
+      const text = el.textContent.toLowerCase();
+      if (text.includes(query)) {
+        el.style.display = '';
+        sectionVisible = true;
+      } else {
+        el.style.display = 'none';
+      }
+    });
+
+    section.style.display = sectionVisible ? '' : 'none';
+  });
+});
+</script>
+
+</body>
+</html>

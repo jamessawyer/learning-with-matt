@@ -1,0 +1,624 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Docker 网络模式</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <script>mermaid.initialize({ startOnLoad: true });</script>
+</head>
+<body>
+
+<h1>Docker 网络模式</h1>
+
+<div class="lesson-meta">
+  <span>阶段：第三阶段 · 第 7 课</span>
+  <span>预计用时：40 分钟</span>
+  <span><a href="../CURRICULUM.md">返回课程大纲</a></span>
+</div>
+<div class="progress-bar">
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step active"></div>
+  <div class="progress-step"></div>
+  <div class="progress-step"></div>
+  <div class="progress-step"></div>
+</div>
+
+
+<p>在前面的课程中，我们学会了如何构建和运行单个容器。但在实际应用中，一个系统通常由多个服务组成：前端、后端、数据库、缓存等。这些服务需要相互通信。Docker 提供了灵活的网络模型来管理容器之间的连接。这一课将深入探讨 Docker 的四种网络模式、端口映射的底层原理，以及如何实现容器间的通信。</p>
+
+<h2>一、为什么需要理解 Docker 网络？</h2>
+
+<p>想象你正在开发一个典型的 Web 应用：</p>
+<ul>
+  <li>前端 React 应用运行在容器中，监听 3000 端口</li>
+  <li>后端 Spring Boot API 运行在另一个容器中，监听 8080 端口</li>
+  <li>MySQL 数据库运行在第三个容器中，监听 3306 端口</li>
+</ul>
+
+<p>问题出现了：</p>
+<ol>
+  <li>前端如何访问后端 API？</li>
+  <li>后端如何连接数据库？</li>
+  <li>如何让外部用户通过浏览器访问前端？</li>
+  <li>如何确保只有后端能访问数据库，而不是所有容器都能访问？</li>
+</ol>
+
+<p>要回答这些问题，你需要理解 Docker 的网络模型。与前端微服务中的服务发现类似，Docker 网络决定了容器如何找到彼此、如何交换数据、以及哪些服务可以互相访问。</p>
+
+<h2>二、Docker 的四种网络模式</h2>
+
+<p>Docker 提供了四种基本的网络驱动（network driver）：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>网络模式</th>
+      <th>说明</th>
+      <th>使用场景</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>bridge</strong>（默认）</td>
+      <td>创建独立的网络命名空间，通过虚拟网桥连接</td>
+      <td>大多数单主机容器化应用</td>
+    </tr>
+    <tr>
+      <td><strong>host</strong></td>
+      <td>直接使用宿主机的网络栈，无隔离</td>
+      <td>高性能需求、网络调试</td>
+    </tr>
+    <tr>
+      <td><strong>none</strong></td>
+      <td>禁用所有网络，只有 lo 回环接口</td>
+      <td>完全隔离的批处理任务</td>
+    </tr>
+    <tr>
+      <td><strong>container</strong></td>
+      <td>共享另一个容器的网络命名空间</td>
+      <td>Sidecar 模式、网络代理</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="callout-deep">
+  <p><strong>深入理解</strong>：这四种模式对应不同的 Linux 网络命名空间配置。bridge 模式为每个容器创建独立的 network namespace；host 模式让容器使用 host 的 network namespace；none 模式创建一个空的 network namespace；container 模式让多个容器共享同一个 network namespace。</p>
+</div>
+
+<h3>2.1 Bridge 模式（默认）</h3>
+
+<p>当你运行 <code>docker run</code> 而不指定网络时，Docker 会自动使用 bridge 模式。在这种模式下：</p>
+<ul>
+  <li>每个容器拥有独立的 IP 地址和网络栈</li>
+  <li>容器之间通过虚拟网桥（docker0）连接</li>
+  <li>容器可以通过 IP 或 DNS 名称相互通信（在同一自定义网络中）</li>
+  <li>外部需要通过端口映射（-p）才能访问容器</li>
+</ul>
+
+<pre><code><span class="cmt"># 查看默认的 bridge 网络</span>
+<span class="fn">docker</span> <span class="kw">network</span> <span class="kw">ls</span>
+
+<span class="cmt"># 输出示例：</span>
+<span class="val">NETWORK ID     NAME      DRIVER    SCOPE</span>
+<span class="val">abc123         bridge    bridge    local</span>
+<span class="val">def456         host      host      local</span>
+<span class="val">ghi789         none      null      local</span>
+
+<span class="cmt"># 查看 bridge 网络的详细信息</span>
+<span class="fn">docker</span> <span class="kw">network</span> <span class="kw">inspect</span> <span class="val">bridge</span></code></pre>
+
+<h3>2.2 Host 模式</h3>
+
+<p>Host 模式下，容器直接使用宿主机的网络栈，没有网络隔离：</p>
+
+<pre><code><span class="fn">docker</span> <span class="kw">run</span> <span class="flag">--network</span> <span class="val">host</span> <span class="val">nginx:latest</span></code></pre>
+
+<p>特点：</p>
+<ul>
+  <li>✅ 性能最好：没有 NAT 转换，没有网桥开销</li>
+  <li>✅ 无需端口映射：容器监听的端口直接在宿主机上可用</li>
+  <li>❌ 端口冲突：如果两个容器都监听 80 端口，会冲突</li>
+  <li>❌ 安全性差：容器可以看到宿主机的所有网络接口</li>
+</ul>
+
+<div class="callout-pitfall">
+  <p><strong>避坑指南</strong>：Host 模式在生产环境中很少使用，除非你有明确的性能需求。它破坏了容器的隔离性，可能导致端口冲突和安全问题。</p>
+</div>
+
+<h3>2.3 None 模式</h3>
+
+<p>None 模式禁用所有网络，只保留本地回环接口（lo）：</p>
+
+<pre><code><span class="fn">docker</span> <span class="kw">run</span> <span class="flag">--network</span> <span class="val">none</span> <span class="val">alpine</span> <span class="fn">ping</span> <span class="val">google.com</span>
+<span class="cmt"># 输出: ping: bad address 'google.com'</span></code></pre>
+
+<p>适用场景：</p>
+<ul>
+  <li>完全隔离的批处理任务（如数据处理、文件转换）</li>
+  <li>安全敏感的计算任务，不允许任何网络访问</li>
+</ul>
+
+<h3>2.4 Container 模式</h3>
+
+<p>Container 模式让新容器共享另一个容器的网络命名空间：</p>
+
+<pre><code><span class="cmt"># 先启动一个主容器</span>
+<span class="fn">docker</span> <span class="kw">run</span> <span class="flag">-d</span> <span class="flag">--name</span> <span class="val">main</span> <span class="val">nginx:latest</span>
+
+<span class="cmt"># 启动第二个容器，共享 main 的网络</span>
+<span class="fn">docker</span> <span class="kw">run</span> <span class="flag">-d</span> <span class="flag">--name</span> <span class="val">sidecar</span> \
+  <span class="flag">--network</span> <span class="val">container:main</span> \
+  <span class="val">busybox</span> <span class="fn">sleep</span> <span class="num">3600</span></code></pre>
+
+<p>特点：</p>
+<ul>
+  <li>两个容器共享同一个 IP 地址和网络栈</li>
+  <li>它们可以通过 localhost 相互访问</li>
+  <li>常用于 Sidecar 模式（如日志收集、监控代理）</li>
+</ul>
+
+<div class="callout-analogy">
+  <p><strong>前端类比</strong>：Container 模式就像两个进程共享同一个网络 socket。例如，Node.js 主进程和一个日志代理进程共享同一个端口，代理可以拦截所有进出主进程的流量进行分析。</p>
+</div>
+
+<h2>三、Bridge 网络的深层原理</h2>
+
+<h3>3.1 docker0 网桥</h3>
+
+<p>Docker 安装后会在宿主机上创建一个名为 <code>docker0</code> 的虚拟网桥。这是一个 Linux bridge 设备，类似于物理交换机：</p>
+
+<pre><code><span class="cmt"># 查看宿主机的网络接口</span>
+<span class="fn">ip</span> addr show
+
+<span class="cmt"># 输出中包含：</span>
+<span class="val">3: docker0: &lt;BROADCAST,MULTICAST,UP,LOWER_UP&gt;</span>
+<span class="val">    inet 172.17.0.1/16 brd 172.17.255.255 scope global docker0</span></code></pre>
+
+<p>工作原理：</p>
+<ol>
+  <li>当你在 bridge 模式下启动容器时，Docker 会创建一对 veth（virtual ethernet）设备</li>
+  <li>veth 的一端放在容器内（通常命名为 eth0），另一端连接到 docker0 网桥</li>
+  <li>docker0 作为 DHCP 服务器，为每个容器分配 IP 地址（默认范围：172.17.0.0/16）</li>
+  <li>容器之间可以通过 IP 地址直接通信</li>
+</ol>
+
+<div class="mermaid">
+flowchart TB
+    subgraph Host["宿主机"]
+        D["docker0 网桥\n172.17.0.1"]
+    end
+    
+    subgraph Container1["容器 A"]
+        E1["veth pair 端\neth0: 172.17.0.2"]
+    end
+    
+    subgraph Container2["容器 B"]
+        E2["veth pair 端\neth0: 172.17.0.3"]
+    end
+    
+    E1 -->|veth| D
+    E2 -->|veth| D
+    E1 -.->|通过 docker0| E2
+    
+    style D fill:#dbeafe,stroke:#2563eb
+    style E1 fill:#dcfce7,stroke:#16a34a
+    style E2 fill:#dcfce7,stroke:#16a34a
+</div>
+
+<h3>3.2 自定义网络 vs 默认 bridge</h3>
+
+<p>Docker 默认的 bridge 网络有一些限制：</p>
+<ul>
+  <li>容器之间不能通过容器名进行 DNS 解析（只能通过 IP）</li>
+  <li>无法精细控制网络策略</li>
+</ul>
+
+<p>创建自定义网络可以解决这些问题：</p>
+
+<pre><code><span class="cmt"># 创建自定义网络</span>
+<span class="fn">docker</span> <span class="kw">network</span> <span class="kw">create</span> <span class="val">my-network</span>
+
+<span class="cmt"># 在网络中启动容器</span>
+<span class="fn">docker</span> <span class="kw">run</span> <span class="flag">-d</span> \
+  <span class="flag">--name</span> <span class="val">web</span> \
+  <span class="flag">--network</span> <span class="val">my-network</span> \
+  <span class="val">nginx:latest</span>
+
+<span class="fn">docker</span> <span class="kw">run</span> <span class="flag">-d</span> \
+  <span class="flag">--name</span> <span class="val">api</span> \
+  <span class="flag">--network</span> <span class="val">my-network</span> \
+  <span class="val">node:18-alpine</span>
+
+<span class="cmt"># 现在 api 容器可以通过容器名访问 web</span>
+<span class="fn">docker</span> <span class="kw">exec</span> <span class="flag">-it</span> <span class="val">api</span> <span class="fn">ping</span> <span class="val">web</span>
+<span class="cmt"># 输出: PING web (172.18.0.2): 56 data bytes</span></code></pre>
+
+<p>自定义网络的优势：</p>
+<ul>
+  <li>✅ 内置 DNS 服务器：容器可以通过容器名相互解析</li>
+  <li>✅ 网络隔离：不同网络的容器默认不能通信</li>
+  <li>✅ 灵活的配置：可以指定子网、网关、IP 范围等</li>
+</ul>
+
+<h3>3.3 网络隔离示例</h3>
+
+<pre><code><span class="cmt"># 创建两个隔离的网络</span>
+<span class="fn">docker</span> <span class="kw">network</span> <span class="kw">create</span> <span class="val">frontend-net</span>
+<span class="fn">docker</span> <span class="kw">network</span> <span class="kw">create</span> <span class="val">backend-net</span>
+
+<span class="cmt"># 前端和后端都在 frontend-net</span>
+<span class="fn">docker</span> <span class="kw">run</span> <span class="flag">-d</span> <span class="flag">--name</span> <span class="val">frontend</span> \
+  <span class="flag">--network</span> <span class="val">frontend-net</span> \
+  <span class="val">nginx:latest</span>
+
+<span class="fn">docker</span> <span class="kw">run</span> <span class="flag">-d</span> <span class="flag">--name</span> <span class="val">backend</span> \
+  <span class="flag">--network</span> <span class="val">frontend-net</span> \
+  <span class="val">node:18-alpine</span>
+
+<span class="cmt"># 数据库只在 backend-net</span>
+<span class="fn">docker</span> <span class="kw">run</span> <span class="flag">-d</span> <span class="flag">--name</span> <span class="val">db</span> \
+  <span class="flag">--network</span> <span class="val">backend-net</span> \
+  <span class="val">mysql:8</span>
+
+<span class="cmt"># 前端可以访问后端</span>
+<span class="fn">docker</span> <span class="kw">exec</span> <span class="flag">-it</span> <span class="val">frontend</span> <span class="fn">ping</span> <span class="val">backend</span>
+<span class="cmt"># ✅ 成功</span>
+
+<span class="cmt"># 前端不能访问数据库</span>
+<span class="fn">docker</span> <span class="kw">exec</span> <span class="flag">-it</span> <span class="val">frontend</span> <span class="fn">ping</span> <span class="val">db</span>
+<span class="cmt"># ❌ 失败: ping: bad address 'db'</span></code></pre>
+
+<div class="callout-tip">
+  <p><strong>提示</strong>：如果需要让某个容器同时属于多个网络，可以使用 <code>docker network connect</code> 命令。例如，让后端同时连接 frontend-net 和 backend-net，这样它既能被前端访问，也能访问数据库。</p>
+</div>
+
+<h2>四、端口映射（-p）的底层实现</h2>
+
+<p>端口映射是 Docker 中最常用的功能之一，但它的底层实现并不简单。</p>
+
+<h3>4.1 基本用法回顾</h3>
+
+<pre><code><span class="cmt"># 将宿主机的 8080 端口映射到容器的 80 端口</span>
+<span class="fn">docker</span> <span class="kw">run</span> <span class="flag">-d</span> \
+  <span class="flag">-p</span> <span class="num">8080</span>:<span class="num">80</span> \
+  <span class="val">nginx:latest</span>
+
+<span class="cmt"># 现在可以通过 http://localhost:8080 访问 nginx</span></code></pre>
+
+<p>参数格式：<code>-p [host_ip:]host_port:container_port[/protocol]</code></p>
+
+<pre><code><span class="cmt"># 只绑定到 localhost</span>
+<span class="flag">-p</span> <span class="num">127.0.0.1</span>:<span class="num">8080</span>:<span class="num">80</span>
+
+<span class="cmt"># 指定协议（tcp 或 udp）</span>
+<span class="flag">-p</span> <span class="num">8080</span>:<span class="num">80</span>/<span class="val">tcp</span>
+
+<span class="cmt"># 随机分配宿主机端口</span>
+<span class="flag">-p</span> <span class="num">80</span>
+<span class="cmt"># 查看分配的端口: docker port &lt;container-id&gt;</span></code></pre>
+
+<h3>4.2 iptables 规则</h3>
+
+<p>当你使用 <code>-p</code> 参数时，Docker 会在宿主机的 iptables 中添加 NAT 规则。这些规则负责将流量从宿主机端口转发到容器端口。</p>
+
+<pre><code><span class="cmt"># 查看 Docker 创建的 iptables 规则</span>
+<span class="fn">sudo</span> iptables <span class="flag">-t</span> <span class="val">nat</span> <span class="flag">-L</span> <span class="val">DOCKER</span>
+
+<span class="cmt"># 输出示例：</span>
+<span class="val">Chain DOCKER (2 references)</span>
+<span class="val">target     prot opt source               destination</span>
+<span class="val">RETURN     all  --  anywhere             anywhere</span>
+<span class="val">DNAT       tcp  --  anywhere             anywhere             tcp dpt:http-alt to:172.17.0.2:80</span></code></pre>
+
+<p>流程解释：</p>
+<ol>
+  <li>用户访问 <code>http://localhost:8080</code></li>
+  <li>iptables 的 DNAT 规则将目标地址改为容器的 IP（如 172.17.0.2）和端口（80）</li>
+  <li>数据包通过 docker0 网桥转发到容器</li>
+  <li>容器响应后，iptables 再做一次 SNAT，将源地址改回宿主机 IP</li>
+</ol>
+
+<div class="callout-deep">
+  <p><strong>深入理解</strong>：这就是为什么在容器内部看到的客户端 IP 是 docker0 的 IP（如 172.17.0.1），而不是真实的客户端 IP。如果你需要在应用中获取真实客户端 IP，需要使用 <code>--net=host</code> 模式，或者配置反向代理（如 Nginx）传递 <code>X-Forwarded-For</code> 头。</p>
+</div>
+
+<h3>4.3 端口映射的 Mermaid 流程图</h3>
+
+<div class="mermaid">
+sequenceDiagram
+    participant User as 用户浏览器
+    participant Host as 宿主机(iptables)
+    participant Bridge as docker0 网桥
+    participant Container as 容器(172.17.0.2:80)
+    
+    User->>Host: GET http://localhost:8080
+    Note over Host: DNAT 规则: 8080 → 172.17.0.2:80
+    Host->>Bridge: 转发到 172.17.0.2:80
+    Bridge->>Container: 通过 veth 交付
+    Container->>Bridge: 响应数据
+    Bridge->>Host: 返回
+    Note over Host: SNAT 规则: 源地址改为宿主机 IP
+    Host->>User: 返回 HTTP 响应
+    
+    rect rgb(220, 252, 231)
+        Note right of Host: iptables NAT 表 - 自动管理转发规则
+    end
+</div>
+
+<h2>五、容器间通信的 DNS 解析</h2>
+
+<p>在自定义网络中，Docker 提供了一个内置的 DNS 服务器，运行在 <code>127.0.0.11</code>。这使得容器可以通过容器名相互访问，而无需知道对方的 IP 地址。</p>
+
+<h3>5.1 DNS 解析流程</h3>
+
+<pre><code><span class="cmt"># 在容器中查看 DNS 配置</span>
+<span class="fn">docker</span> <span class="kw">exec</span> <span class="flag">-it</span> <span class="val">api</span> <span class="fn">cat</span> <span class="val">/etc/resolv.conf</span>
+
+<span class="cmt"># 输出：</span>
+<span class="val">nameserver 127.0.0.11</span>
+<span class="val">options ndots:0</span></code></pre>
+
+<p>当容器尝试解析另一个容器的名称时：</p>
+<ol>
+  <li>请求发送到 <code>127.0.0.11</code>（Docker 内置 DNS）</li>
+  <li>DNS 服务器查询当前网络的容器列表</li>
+  <li>返回目标容器的 IP 地址</li>
+  <li>如果找不到，则转发到外部 DNS 服务器（如 8.8.8.8）</li>
+</ol>
+
+<div class="mermaid">
+flowchart LR
+    A["容器 A\n发起 DNS 查询"] -->|查询 backend| B["Docker DNS\n127.0.0.11"]
+    B --> C{"在当前网络中\n查找容器名"}
+    C -->|找到| D["返回容器 IP\n如 172.18.0.3"]
+    C -->|未找到| E["转发到外部 DNS\n8.8.8.8"]
+    D --> F["容器 A 获得 IP\n建立连接"]
+    E --> G["解析外部域名\n如 google.com"]
+    
+    style B fill:#dbeafe,stroke:#2563eb
+    style D fill:#dcfce7,stroke:#16a34a
+</div>
+
+<h3>5.2 多网络容器的 DNS 行为</h3>
+
+<p>当一个容器连接到多个网络时，DNS 解析会有一些特殊行为：</p>
+
+<pre><code><span class="cmt"># 创建两个网络</span>
+<span class="fn">docker</span> <span class="kw">network</span> <span class="kw">create</span> <span class="val">net1</span>
+<span class="fn">docker</span> <span class="kw">network</span> <span class="kw">create</span> <span class="val">net2</span>
+
+<span class="cmt"># 启动容器并连接到两个网络</span>
+<span class="fn">docker</span> <span class="kw">run</span> <span class="flag">-d</span> <span class="flag">--name</span> <span class="val">multi</span> \
+  <span class="flag">--network</span> <span class="val">net1</span> \
+  <span class="val">alpine</span> <span class="fn">sleep</span> <span class="num">3600</span>
+
+<span class="fn">docker</span> <span class="kw">network</span> <span class="kw">connect</span> <span class="val">net2</span> <span class="val">multi</span>
+
+<span class="cmt"># 在 net1 中的其他容器可以通过 "multi" 访问它</span>
+<span class="cmt"># 在 net2 中的其他容器也可以通过 "multi" 访问它</span>
+<span class="cmt"># 但解析到的 IP 地址不同（每个网络有不同的 IP）</span></code></pre>
+
+<div class="callout-pitfall">
+  <p><strong>避坑指南</strong>：默认 bridge 网络不支持 DNS 解析！如果你在默认 bridge 网络中启动两个容器，它们不能通过容器名相互访问，只能使用 IP 地址。这就是为什么强烈建议创建自定义网络的原因。</p>
+</div>
+
+<h2>六、前端类比：Docker 网络 ≈ 微服务中的服务发现</h2>
+
+<div class="callout-analogy">
+  <p><strong>前端类比</strong>：Docker 网络的作用类似于前端微服务架构中的服务发现机制。</p>
+  <p>在微服务前端中，你可能有多个服务：</p>
+  <ul>
+    <li>用户服务（user-service.example.com）</li>
+    <li>订单服务（order-service.example.com）</li>
+    <li>支付服务（payment-service.example.com）</li>
+  </ul>
+  <p>这些服务通过 DNS 或服务注册中心（如 Consul、etcd）相互发现。Docker 的自定义网络 + DNS 服务器提供了类似的机制：容器通过容器名（相当于服务名）相互发现和通信，而无需硬编码 IP 地址。</p>
+  <p>此外，Docker 网络的隔离性类似于微服务中的网络分段：你可以将某些服务放在"内部网络"中，只允许特定的服务访问，就像将数据库放在私有子网中一样。</p>
+</div>
+
+<h2>七、网络故障排查</h2>
+
+<h3>7.1 常用排查命令</h3>
+
+<pre><code><span class="cmt"># 1. 列出所有网络</span>
+<span class="fn">docker</span> <span class="kw">network</span> <span class="kw">ls</span>
+
+<span class="cmt"># 2. 查看某个网络的详细信息（包括连接的容器）</span>
+<span class="fn">docker</span> <span class="kw">network</span> <span class="kw">inspect</span> <span class="val">my-network</span>
+
+<span class="cmt"># 3. 查看容器的网络配置</span>
+<span class="fn">docker</span> <span class="kw">inspect</span> <span class="flag">-f</span> <span class="str">'{{json .NetworkSettings.Networks}}'</span> <span class="val">&lt;container-name&gt;</span>
+
+<span class="cmt"># 4. 在容器内测试网络连接</span>
+<span class="fn">docker</span> <span class="kw">exec</span> <span class="flag">-it</span> <span class="val">&lt;container-name&gt;</span> <span class="fn">ping</span> <span class="val">&lt;target-container&gt;</span>
+<span class="fn">docker</span> <span class="kw">exec</span> <span class="flag">-it</span> <span class="val">&lt;container-name&gt;</span> <span class="fn">curl</span> <span class="val">http://&lt;target-container&gt;:&lt;port&gt;</span>
+
+<span class="cmt"># 5. 在容器内检查 DNS 解析</span>
+<span class="fn">docker</span> <span class="kw">exec</span> <span class="flag">-it</span> <span class="val">&lt;container-name&gt;</span> <span class="fn">nslookup</span> <span class="val">&lt;target-container&gt;</span>
+
+<span class="cmt"># 6. 查看宿主机的 iptables 规则</span>
+<span class="fn">sudo</span> iptables <span class="flag">-t</span> <span class="val">nat</span> <span class="flag">-L</span> <span class="val">DOCKER</span> <span class="flag">-n</span> <span class="flag">-v</span></code></pre>
+
+<h3>7.2 常见问题及解决方案</h3>
+
+<table>
+  <thead>
+    <tr>
+      <th>问题</th>
+      <th>可能原因</th>
+      <th>解决方案</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>容器无法通过名称访问另一个容器</td>
+      <td>不在同一自定义网络中</td>
+      <td>使用 <code>docker network connect</code> 将容器加入同一网络</td>
+    </tr>
+    <tr>
+      <td>外部无法访问容器端口</td>
+      <td>忘记使用 <code>-p</code> 参数或防火墙阻止</td>
+      <td>添加 <code>-p host_port:container_port</code>，检查防火墙规则</td>
+    </tr>
+    <tr>
+      <td>端口冲突：Address already in use</td>
+      <td>宿主机端口已被占用</td>
+      <td>更换宿主机端口或停止占用该端口的进程</td>
+    </tr>
+    <tr>
+      <td>容器可以 ping 通但不能 curl</td>
+      <td>目标容器未在相应端口监听</td>
+      <td>检查目标应用的日志，确认它正在监听正确的端口</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2>八、动手实践</h2>
+
+<h3>练习：搭建一个简单的多容器网络</h3>
+
+<p>在这个练习中，你将创建一个包含三个容器的网络：前端、后端和数据库。</p>
+
+<pre><code><span class="cmt"># 1. 创建自定义网络</span>
+<span class="fn">docker</span> <span class="kw">network</span> <span class="kw">create</span> <span class="val">app-network</span>
+
+<span class="cmt"># 2. 启动数据库容器（只在后端网络中）</span>
+<span class="fn">docker</span> <span class="kw">run</span> <span class="flag">-d</span> \
+  <span class="flag">--name</span> <span class="val">db</span> \
+  <span class="flag">--network</span> <span class="val">app-network</span> \
+  <span class="flag">-e</span> <span class="val">MYSQL_ROOT_PASSWORD</span>=<span class="str">secret</span> \
+  <span class="val">mysql:8</span>
+
+<span class="cmt"># 3. 启动后端容器（可以访问数据库）</span>
+<span class="fn">docker</span> <span class="kw">run</span> <span class="flag">-d</span> \
+  <span class="flag">--name</span> <span class="val">api</span> \
+  <span class="flag">--network</span> <span class="val">app-network</span> \
+  <span class="flag">-e</span> <span class="val">DB_HOST</span>=<span class="str">db</span> \
+  <span class="val">node:18-alpine</span> \
+  <span class="fn">sleep</span> <span class="num">3600</span>
+
+<span class="cmt"># 4. 启动前端容器（暴露给外部）</span>
+<span class="fn">docker</span> <span class="kw">run</span> <span class="flag">-d</span> \
+  <span class="flag">--name</span> <span class="val">web</span> \
+  <span class="flag">--network</span> <span class="val">app-network</span> \
+  <span class="flag">-p</span> <span class="num">8080</span>:<span class="num">80</span> \
+  <span class="val">nginx:latest</span>
+
+<span class="cmt"># 5. 验证网络连通性</span>
+<span class="cmt"># 从 api 容器 ping db</span>
+<span class="fn">docker</span> <span class="kw">exec</span> <span class="flag">-it</span> <span class="val">api</span> <span class="fn">ping</span> <span class="val">db</span>
+
+<span class="cmt"># 从 web 容器 curl api（假设 api 在 3000 端口运行）</span>
+<span class="fn">docker</span> <span class="kw">exec</span> <span class="flag">-it</span> <span class="val">web</span> <span class="fn">curl</span> <span class="val">http://api:3000</span>
+
+<span class="cmt"># 6. 清理</span>
+<span class="fn">docker</span> <span class="kw">stop</span> <span class="val">db</span> <span class="val">api</span> <span class="val">web</span>
+<span class="fn">docker</span> <span class="kw">rm</span> <span class="val">db</span> <span class="val">api</span> <span class="val">web</span>
+<span class="fn">docker</span> <span class="kw">network</span> <span class="kw">rm</span> <span class="val">app-network</span></code></pre>
+
+<h2>九、互动测验</h2>
+
+<div class="quiz" id="quiz1">
+  <h3>测验：检查你的理解</h3>
+
+  <div class="quiz-question">
+    <p>1. 以下哪种网络模式会让容器直接使用宿主机的网络栈，没有任何隔离？</p>
+    <ul class="quiz-options" data-correct="1">
+      <li data-index="0" data-explanation="bridge 模式会创建独立的网络命名空间，有网络隔离。">bridge</li>
+      <li data-index="1" data-explanation="host 模式让容器直接使用宿主机的网络栈（共享网络命名空间），没有端口映射、没有隔离，性能最好但安全性最低。">host</li>
+      <li data-index="2" data-explanation="none 模式完全禁用网络，容器没有任何网络接口。">none</li>
+      <li data-index="3" data-explanation="container 模式让两个容器共享同一个网络命名空间，仍然有隔离（只是容器间共享）。">container</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question">
+    <p>2. 在自定义网络中，容器之间如何相互访问？</p>
+    <ul class="quiz-options" data-correct="2">
+      <li data-index="0" data-explanation="在自定义网络中，除了 IP 地址，还可以用容器名进行 DNS 解析。">只能通过 IP 地址</li>
+      <li data-index="1" data-explanation="端口映射用于从宿主机访问容器，容器间在自定义网络中不需要端口映射。">需要通过宿主机端口映射</li>
+      <li data-index="2" data-explanation="Docker 在自定义 bridge 网络中内置了 DNS 服务器，自动将容器名解析为对应的 IP 地址，容器间可以直接用名称通信。">可以通过容器名进行 DNS 解析</li>
+      <li data-index="3" data-explanation="同一自定义网络中的容器可以直接通信，不需要借助外部网络。">无法相互访问，必须使用外部网络</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question">
+    <p>3. 当你使用 <code>-p 8080:80</code> 时，Docker 在底层使用了什么技术来实现端口转发？</p>
+    <ul class="quiz-options" data-correct="1">
+      <li data-index="0" data-explanation="Docker 不使用 Nginx 做端口转发，它是内建的网络功能。">Nginx 反向代理</li>
+      <li data-index="1" data-explanation="Docker 通过创建 iptables NAT（网络地址转换）规则来实现端口转发，将宿主机端口的流量转发到容器的对应端口。">iptables NAT 规则</li>
+      <li data-index="2" data-explanation="Docker 不使用 SSH 隧道，这是完全不同的技术。">SSH 隧道</li>
+      <li data-index="3" data-explanation="Docker 不使用 VPN，端口转发是通过内核级的 netfilter/iptables 实现的。">VPN 连接</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question">
+    <p>4. 为什么默认 bridge 网络不推荐用于生产环境？</p>
+    <ul class="quiz-options" data-correct="3">
+      <li data-index="0" data-explanation="默认 bridge 网络的性能与自定义网络基本相同。">性能太差</li>
+      <li data-index="1" data-explanation="默认 bridge 支持端口映射（-p 参数）。">不支持端口映射</li>
+      <li data-index="2" data-explanation="默认 bridge 可以启动多个容器。">无法启动多个容器</li>
+      <li data-index="3" data-explanation="默认 bridge 网络不支持内置 DNS 解析（容器间不能用容器名通信，只能用 IP），且所有容器在同一网段，缺乏细粒度的网络隔离。自定义 bridge 网络解决了这两个问题。">不支持容器名 DNS 解析，且缺乏网络隔离</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+</div>
+
+<script>
+document.querySelectorAll('.quiz-options').forEach(options => {
+  const correctIndex = parseInt(options.dataset.correct);
+  const feedbackEl = options.nextElementSibling;
+  const items = options.querySelectorAll('li');
+
+  items.forEach(item => {
+    item.addEventListener('click', () => {
+      if (item.classList.contains('correct') || item.classList.contains('wrong')) return;
+
+      const selectedIndex = parseInt(item.dataset.index);
+      const explanation = item.dataset.explanation || '';
+      items.forEach(li => li.style.pointerEvents = 'none');
+
+      if (selectedIndex === correctIndex) {
+        item.classList.add('correct');
+        feedbackEl.innerHTML = '✅ 正确！' + (explanation ? '<br>' + explanation : '');
+        feedbackEl.className = 'quiz-feedback show correct-fb';
+      } else {
+        item.classList.add('wrong');
+        const correctItem = items[correctIndex];
+        correctItem.classList.add('correct');
+        const correctExplanation = correctItem.dataset.explanation || '';
+        feedbackEl.innerHTML = '❌ 不正确。' + (explanation || correctExplanation || '正确答案已标绿。');
+        feedbackEl.className = 'quiz-feedback show wrong-fb';
+      }
+    });
+  });
+});
+</script>
+
+<h2>十、本课小结</h2>
+
+<p>这一课我们学习了 Docker 的网络模型：</p>
+<ul>
+  <li><strong>四种网络模式</strong>：bridge（默认）、host（无隔离）、none（无网络）、container（共享网络命名空间）</li>
+  <li><strong>docker0 网桥</strong>：Docker 创建的虚拟网桥，通过 veth pair 连接容器</li>
+  <li><strong>自定义网络</strong>：提供 DNS 解析、网络隔离、灵活配置等优势</li>
+  <li><strong>端口映射</strong>：通过 iptables NAT 规则实现宿主机到容器的流量转发</li>
+  <li><strong>DNS 解析</strong>：Docker 内置 DNS 服务器（127.0.0.11）支持容器名解析</li>
+  <li><strong>前端类比</strong>：Docker 网络类似于微服务中的服务发现机制</li>
+</ul>
+
+<p>下一课我们将学习<strong>数据持久化</strong>，了解如何让容器中的数据在容器重启后仍然保留。</p>
+
+<div class="lesson-footer">
+  <p>📖 推荐阅读：<a href="https://docs.docker.com/network/">Docker 网络官方文档</a> | <a href="https://docs.docker.com/network/bridge/">Bridge 网络详解</a></p>
+  <p>💡 有疑问？随时向我提问，我会帮你解答任何不清楚的地方。</p>
+  <p>➡️ <a href="0008-data-persistence.html">下一课：数据持久化</a></p>
+</div>
+
+</body>
+</html>

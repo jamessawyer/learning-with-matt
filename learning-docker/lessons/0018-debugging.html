@@ -1,0 +1,852 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>第 18 课：常见问题排查与调试 — Learning Docker</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    body { background-color: #fafbfc; }
+    .quiz button {
+      display: inline-block;
+      padding: var(--space-sm) var(--space-lg);
+      background: var(--accent);
+      color: white;
+      border: none;
+      border-radius: 6px;
+      cursor: pointer;
+      font-family: var(--font-ui);
+      font-size: 0.92rem;
+      margin-top: var(--space-md);
+    }
+    .quiz button:hover { background: #0550ae; }
+    .quiz-result {
+      padding: var(--space-md);
+      border-radius: 6px;
+      margin-top: var(--space-md);
+      font-family: var(--font-ui);
+      font-size: 0.9rem;
+      display: none;
+    }
+    .quiz-result.success { background: #dcfce7; color: #166534; display: block; }
+    .quiz-result.error { background: #fee2e2; color: #991b1b; display: block; }
+  </style>
+</head>
+<body>
+
+<h1>第 18 课：常见问题排查与调试</h1>
+
+<div class="lesson-meta">
+  <span>阶段：第六阶段 · 进阶技巧与排错</span>
+  <span>预计学习时间：100 分钟</span>
+</div>
+<div class="progress-bar">
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step active"></div>
+</div>
+
+
+<p>恭喜你一路走到了最后一课！前面 17 课我们学习了 Docker 的方方面面，但在实际开发中，"能跑起来"只是第一步，"出了问题能修好"才是真正的硬实力。这一课我们将系统性地学习 Docker 常见问题排查与调试技巧，让你在面对容器故障时不再手忙脚乱。</p>
+
+<div class="callout callout-analogy">
+  <strong>🔗 前端类比</strong>：这就好比前端开发中的调试能力——你不仅要会写 Vue/React 组件，还要会用 DevTools 看 Network 面板、断点调试、分析 Performance 面板。Docker 调试就是后端容器的"DevTools"，掌握了它，你才能真正驾驭生产环境。
+</div>
+
+<h2>一、容器启动失败的排查思路</h2>
+
+<p>容器启动失败是最常见的问题之一。好消息是，Docker 提供了丰富的诊断工具，只要掌握正确的排查顺序，大多数问题都能快速定位。</p>
+
+<h3>1.1 排查流程图</h3>
+
+<pre><code class="mermaid">flowchart TD
+    A[容器启动失败] --> B{docker ps -a 能看到容器吗？}
+    B -->|看不到| C["镜像是否存在？\ndocker images"]
+    B -->|能看到但状态异常| D{"查看退出码\ndocker inspect --format"}
+    C -->|不存在| E[先构建或拉取镜像]
+    C -->|存在| F[检查 docker-compose.yml 语法]
+    D -->|退出码 0| G["正常退出\n检查 CMD/ENTRYPOINT"]
+    D -->|退出码 1-128| H["应用错误\n查看 docker logs"]
+    D -->|退出码 137| I["被 OOM Kill\n内存不足"]
+    D -->|退出码 139| J["段错误\n检查应用兼容性"]
+    D -->|退出码 126| K["权限问题\n检查文件可执行权限"]
+    D -->|退出码 127| L["命令不存在\n检查 PATH 和依赖"]</code></pre>
+
+<h3>1.2 第一步：查看容器状态</h3>
+
+<pre><code><span class="cmt"># 查看所有容器（包括已停止的）</span>
+<span class="fn">docker</span> ps -a
+
+<span class="cmt"># 输出示例：</span>
+<span class="cmt"># CONTAINER ID  IMAGE         STATUS                     NAMES</span>
+<span class="cmt"># abc123        myapp:latest  Exited (1) 5 minutes ago    myapp-1</span>
+<span class="cmt"># def456        mysql:8.0     Up 2 hours                  mysql</span>
+
+<span class="cmt"># 查看容器退出原因</span>
+<span class="fn">docker</span> inspect --format=<span class="str">'{{.State.ExitCode}}'</span> myapp-1
+<span class="cmt"># 输出: 1</span>
+
+<span class="fn">docker</span> inspect --format=<span class="str">'{{.State.OOMKilled}}'</span> myapp-1
+<span class="cmt"># 输出: false</span>
+
+<span class="fn">docker</span> inspect --format=<span class="str">'{{.State.Error}}'</span> myapp-1
+<span class="cmt"># 输出: (如果有错误信息会显示在这里)</span></code></pre>
+
+<h3>1.3 第二步：查看日志</h3>
+
+<pre><code><span class="cmt"># 查看容器日志（最常用）</span>
+<span class="fn">docker</span> logs myapp-1
+
+<span class="cmt"># 查看最近 50 行并持续跟踪</span>
+<span class="fn">docker</span> logs --tail 50 -f myapp-1
+
+<span class="cmt"># 查看特定时间段的日志</span>
+<span class="fn">docker</span> logs --since 10m myapp-1
+
+<span class="cmt"># Compose 项目查看所有服务日志</span>
+<span class="fn">docker</span> compose logs --tail 100</code></pre>
+
+<h3>1.4 常见退出码速查表</h3>
+
+<table>
+  <thead>
+    <tr>
+      <th>退出码</th>
+      <th>含义</th>
+      <th>常见原因</th>
+      <th>解决方案</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>0</code></td>
+      <td>正常退出</td>
+      <td>主进程执行完毕</td>
+      <td>检查 CMD 是否缺少前台运行参数</td>
+    </tr>
+    <tr>
+      <td><code>1</code></td>
+      <td>应用错误</td>
+      <td>配置错误、依赖缺失、端口冲突</td>
+      <td>查看日志定位具体错误</td>
+    </tr>
+    <tr>
+      <td><code>126</code></td>
+      <td>权限拒绝</td>
+      <td>脚本没有执行权限</td>
+      <td><code>RUN chmod +x script.sh</code></td>
+    </tr>
+    <tr>
+      <td><code>127</code></td>
+      <td>命令未找到</td>
+      <td>依赖未安装、PATH 错误</td>
+      <td>检查 Dockerfile 中的安装步骤</td>
+    </tr>
+    <tr>
+      <td><code>137</code></td>
+      <td>被 OOM Kill</td>
+      <td>内存超出限制</td>
+      <td>增大内存限制或优化应用内存</td>
+    </tr>
+    <tr>
+      <td><code>139</code></td>
+      <td>段错误</td>
+      <td>应用 bug 或架构不兼容</td>
+      <td>检查应用与基础镜像的兼容性</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3>1.5 实战：Spring Boot 启动失败排查</h3>
+
+<pre><code><span class="cmt"># 场景：Spring Boot 容器启动后立即退出</span>
+<span class="fn">docker</span> compose logs springboot
+<span class="cmt"># 输出：</span>
+<span class="cmt"># Caused by: java.net.ConnectException: Connection refused</span>
+<span class="cmt">#   at java.net.Socket.connect(Socket.java:617)</span>
+<span class="cmt">#   ... connecting to mysql:3306</span>
+
+<span class="cmt"># 分析：Spring Boot 启动时连不上 MySQL</span>
+<span class="cmt"># 原因：MySQL 还没准备好，Spring Boot 就先启动了</span>
+
+<span class="cmt"># 解决方案 1：添加 depends_on + healthcheck</span>
+<span class="cmt"># docker-compose.yml</span>
+<span class="key">services</span>:
+  <span class="key">mysql</span>:
+    <span class="key">image</span>: <span class="val">mysql:8.0</span>
+    <span class="key">healthcheck</span>:
+      <span class="key">test</span>: [<span class="str">"CMD"</span>, <span class="str">"mysqladmin"</span>, <span class="str">"ping"</span>, <span class="str">"-h"</span>, <span class="str">"localhost"</span>]
+      <span class="key">interval</span>: <span class="val">5s</span>
+      <span class="key">timeout</span>: <span class="val">3s</span>
+      <span class="key">retries</span>: <span class="val">10</span>
+  
+  <span class="key">springboot</span>:
+    <span class="key">image</span>: <span class="val">myapp:latest</span>
+    <span class="key">depends_on</span>:
+      <span class="key">mysql</span>:
+        <span class="key">condition</span>: <span class="val">service_healthy</span>
+
+<span class="cmt"># 解决方案 2：应用层面添加重试机制</span>
+<span class="cmt"># application.yml</span>
+<span class="key">spring</span>:
+  <span class="key">datasource</span>:
+    <span class="key">url</span>: <span class="val">jdbc:mysql://mysql:3306/mydb?autoReconnect=true</span></code></pre>
+
+<div class="callout callout-pitfall">
+  <strong>⚠️ 避坑指南</strong>：<code>depends_on</code> 只保证启动顺序，不保证服务就绪。MySQL 容器"启动"和"MySQL 准备好接受连接"是两回事。务必搭配 <code>healthcheck</code> 使用，或者在应用层添加重试逻辑。
+</div>
+
+<h2>二、网络不通的排查</h2>
+
+<p>网络问题是 Docker 中第二常见的问题，也是最令人头疼的。容器之间的通信、容器与宿主机的通信、容器与外部网络的通信，每一层都可能出问题。</p>
+
+<h3>2.1 网络排查流程图</h3>
+
+<pre><code class="mermaid">flowchart TD
+    A[网络不通] --> B{哪一层不通？}
+    B -->|容器 → 外部| C[检查 DNS 解析]
+    B -->|容器 A → 容器 B| D[检查是否在同一网络]
+    B -->|宿主机 → 容器| E[检查端口映射]
+
+    C --> C1["docker exec app nslookup google.com"]
+    C1 --> C2{能解析吗？}
+    C2 -->|不能| C3["检查 Docker DNS 配置\n/etc/resolv.conf"]
+    C2 -->|能| C4[检查防火墙/安全组]
+
+    D --> D1["docker network inspect mynet"]
+    D1 --> D2{两个容器都在列表中吗？}
+    D2 -->|不在| D3["docker network connect"]
+    D2 -->|在| D4[用容器名 ping 对方]
+
+    E --> E1["docker port myapp"]
+    E1 --> E2{端口映射正确吗？}
+    E2 -->|不正确| E3[检查 -p 或 ports 配置]
+    E2 -->|正确| E4["检查应用监听地址\n是否绑定了 0.0.0.0"]</code></pre>
+
+<h3>2.2 DNS 问题排查</h3>
+
+<pre><code><span class="cmt"># 查看容器的 DNS 配置</span>
+<span class="fn">docker</span> exec myapp cat /etc/resolv.conf
+<span class="cmt"># 输出示例：</span>
+<span class="cmt"># nameserver 127.0.0.11     ← Docker 内置 DNS</span>
+<span class="cmt"># options ndots:0</span>
+
+<span class="cmt"># 在容器内测试 DNS 解析</span>
+<span class="fn">docker</span> exec myapp nslookup mysql
+<span class="cmt"># 或者使用 wget 测试</span>
+<span class="fn">docker</span> exec myapp wget -qO- http://mysql:3306
+
+<span class="cmt"># 如果 DNS 不工作，检查 Docker DNS 配置</span>
+<span class="fn">docker</span> info | grep -i dns
+
+<span class="cmt"># 手动指定 DNS 服务器</span>
+<span class="fn">docker</span> run --dns 8.8.8.8 --dns-search example.com myapp</code></pre>
+
+<h3>2.3 容器间通信排查</h3>
+
+<pre><code><span class="cmt"># 查看容器所在的网络</span>
+<span class="fn">docker</span> inspect --format=<span class="str">'{{json .NetworkSettings.Networks}}'</span> myapp | python3 -m json.tool
+
+<span class="cmt"># 查看网络中所有连接的容器</span>
+<span class="fn">docker</span> network inspect myproject_default
+
+<span class="cmt"># 在容器内 ping 另一个容器</span>
+<span class="fn">docker</span> exec myapp ping -c 3 mysql
+
+<span class="cmt"># 测试端口连通性</span>
+<span class="fn">docker</span> exec myapp sh -c <span class="str">"echo > /dev/tcp/mysql/3306 && echo OK || echo FAIL"</span>
+
+<span class="cmt"># 如果容器不在同一网络，手动连接</span>
+<span class="fn">docker</span> network connect myproject_default myapp</code></pre>
+
+<div class="callout callout-analogy">
+  <strong>🔗 前端类比</strong>：容器间的网络通信就像前端微服务架构中，服务 A 调用服务 B。你需要确保两个服务在同一网络（VPC）中，DNS 能正确解析服务名（就像前端的服务发现），端口没有被防火墙拦截。Docker 网络排查的逻辑和微服务网络排查几乎一模一样。
+</div>
+
+<h3>2.4 端口映射排查</h3>
+
+<pre><code><span class="cmt"># 查看端口映射</span>
+<span class="fn">docker</span> port myapp
+<span class="cmt"># 输出示例：8080/tcp -> 0.0.0.0:8080</span>
+
+<span class="cmt"># 检查宿主机端口是否被占用</span>
+<span class="fn">lsof</span> -i :8080    <span class="cmt"># macOS/Linux</span>
+<span class="fn">netstat</span> -tlnp | grep 8080  <span class="cmt"># Linux</span>
+
+<span class="cmt"># 在宿主机上测试连接</span>
+<span class="fn">curl</span> http://localhost:8080/actuator/health
+
+<span class="cmt"># 常见陷阱：应用只监听 127.0.0.1</span>
+<span class="cmt"># 如果容器内的应用绑定了 127.0.0.1，外部无法访问</span>
+<span class="cmt"># 必须绑定 0.0.0.0</span>
+
+<span class="cmt"># Spring Boot 示例</span>
+<span class="cmt"># application.yml</span>
+<span class="key">server</span>:
+  <span class="key">address</span>: <span class="val">0.0.0.0</span>  <span class="cmt"># 不要写成 127.0.0.1</span></code></pre>
+
+<div class="callout callout-pitfall">
+  <strong>⚠️ 避坑指南</strong>：端口映射最常见的三个坑：① 端口被其他进程占用；② 应用监听 <code>127.0.0.1</code> 而不是 <code>0.0.0.0</code>；③ 防火墙/安全组规则阻止了端口访问。排查时按这个顺序逐一检查。
+</div>
+
+<h2>三、数据丢失的排查</h2>
+
+<p>"我的数据怎么没了？"——这是 Docker 新手最常遇到的问题。数据丢失通常与 Volume 配置不当有关。</p>
+
+<h3>3.1 常见数据丢失场景</h3>
+
+<table>
+  <thead>
+    <tr>
+      <th>场景</th>
+      <th>原因</th>
+      <th>解决方案</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>容器重启后数据消失</td>
+      <td>数据写入了容器的可写层，没有挂载 Volume</td>
+      <td>使用 named volume 持久化数据</td>
+    </tr>
+    <tr>
+      <td><code>docker compose down</code> 后数据消失</td>
+      <td>Volume 没有被保留</td>
+      <td>使用 <code>docker compose down</code> 而不是 <code>docker compose down -v</code></td>
+    </tr>
+    <tr>
+      <td>数据写入但读不到</td>
+      <td>挂载路径写错</td>
+      <td>检查容器内路径是否正确</td>
+    </tr>
+    <tr>
+      <td>权限错误导致写入失败</td>
+      <td>Volume 挂载后权限不匹配</td>
+      <td>调整容器内用户权限或 Volume 权限</td>
+    </tr>
+    <tr>
+      <td>多容器写入同一 Volume</td>
+      <td>并发写入冲突</td>
+      <td>使用读写锁或只允许一个容器写入</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3>3.2 排查步骤</h3>
+
+<pre><code><span class="cmt"># 第一步：检查 Volume 是否存在</span>
+<span class="fn">docker</span> volume ls
+<span class="cmt"># 输出示例：</span>
+<span class="cmt"># DRIVER    VOLUME NAME</span>
+<span class="cmt"># local     myproject_mysql_data</span>
+<span class="cmt"># local     myproject_redis_data</span>
+
+<span class="cmt"># 第二步：检查容器是否正确挂载了 Volume</span>
+<span class="fn">docker</span> inspect --format=<span class="str">'{{json .Mounts}}'</span> mycontainer | python3 -m json.tool
+<span class="cmt"># 输出示例：</span>
+<span class="cmt"># [</span>
+<span class="cmt">#   {</span>
+<span class="cmt">#     "Type": "volume",</span>
+<span class="cmt">#     "Name": "myproject_mysql_data",</span>
+<span class="cmt">#     "Source": "/var/lib/docker/volumes/myproject_mysql_data/_data",</span>
+<span class="cmt">#     "Destination": "/var/lib/mysql",</span>
+<span class="cmt">#     "Mode": "rw",</span>
+<span class="cmt">#     "RW": true</span>
+<span class="cmt">#   }</span>
+<span class="cmt"># ]</span>
+
+<span class="cmt"># 第三步：检查 Volume 中是否有数据</span>
+<span class="fn">docker</span> run --rm -v myproject_mysql_data:/data alpine ls -la /data
+
+<span class="cmt"># 第四步：检查 Volume 权限</span>
+<span class="fn">docker</span> run --rm -v myproject_mysql_data:/data alpine sh -c <span class="str">"touch /data/test && echo OK"</span>
+<span class="cmt"># 如果报 Permission denied，说明是权限问题</span></code></pre>
+
+<h3>3.3 Volume 权限问题修复</h3>
+
+<pre><code><span class="cmt"># 问题：MySQL 容器挂载 Volume 后报权限错误</span>
+<span class="cmt"># 原因：Volume 挂载后，容器内的目录权限可能被覆盖</span>
+
+<span class="cmt"># 解决方案 1：在 Dockerfile 中预设目录权限</span>
+<span class="kw">FROM</span> <span class="typ">mysql:8.0</span>
+<span class="kw">RUN</span> chown -R mysql:mysql /var/lib/mysql
+
+<span class="cmt"># 解决方案 2：使用初始化容器修复权限</span>
+<span class="key">services</span>:
+  <span class="key">init-permissions</span>:
+    <span class="key">image</span>: <span class="val">alpine:latest</span>
+    <span class="key">command</span>: <span class="val">chown -R 999:999 /var/lib/mysql</span>
+    <span class="key">volumes</span>:
+      - <span class="val">mysql_data:/var/lib/mysql</span>
+  
+  <span class="key">mysql</span>:
+    <span class="key">image</span>: <span class="val">mysql:8.0</span>
+    <span class="key">depends_on</span>:
+      - <span class="val">init-permissions</span>
+    <span class="key">volumes</span>:
+      - <span class="val">mysql_data:/var/lib/mysql</span>
+
+<span class="cmt"># 解决方案 3：使用 bind mount 并设置正确的 SELinux 标签</span>
+<span class="cmt"># 在 docker-compose.yml 中</span>
+<span class="key">volumes</span>:
+  - <span class="val">./data/mysql:/var/lib/mysql:z</span>  <span class="cmt"># :z 表示共享卷（SELinux）</span></code></pre>
+
+<div class="callout callout-pitfall">
+  <strong>⚠️ 避坑指南</strong>：<code>docker compose down -v</code> 会同时删除 Volume！这是一个非常危险的命令，在生产环境中绝对不要使用 <code>-v</code> 参数。建议养成习惯：先 <code>docker compose down</code>，确认无误后再手动清理不需要的 Volume。
+</div>
+
+<h2>四、性能问题的排查</h2>
+
+<p>当容器运行缓慢时，你需要系统性地分析资源使用情况，找出瓶颈所在。</p>
+
+<h3>4.1 资源使用监控</h3>
+
+<pre><code><span class="cmt"># 实时查看所有容器的资源使用</span>
+<span class="fn">docker</span> stats
+
+<span class="cmt"># 查看指定容器的资源使用（不刷新，只看一次）</span>
+<span class="fn">docker</span> stats --no-stream myapp
+
+<span class="cmt"># 输出示例：</span>
+<span class="cmt"># CONTAINER ID  NAME      CPU %  MEM USAGE / LIMIT     MEM %  NET I/O</span>
+<span class="cmt"># abc123        myapp     45.2%  512MiB / 1GiB         50.0%  1.2MB / 800KB</span>
+<span class="cmt"># def456        mysql     12.5%  256MiB / 512MiB       50.0%  500KB / 1MB</span></code></pre>
+
+<h3>4.2 镜像层分析</h3>
+
+<pre><code><span class="cmt"># 查看镜像的构建历史（每一层做了什么）</span>
+<span class="fn">docker</span> history myapp:latest
+
+<span class="cmt"># 输出示例：</span>
+<span class="cmt"># IMAGE         CREATED BY                        SIZE</span>
+<span class="cmt"># abc123        CMD ["java" "-jar" "app.jar"]     0B</span>
+<span class="cmt"># def456        COPY target/app.jar /app.jar       85MB  ← 应用代码</span>
+<span class="cmt"># ghi789        RUN mvn package                    320MB ← 构建产物（不该出现在最终镜像！）</span>
+<span class="cmt"># jkl012        COPY src /app/src                  2MB</span>
+
+<span class="cmt"># 使用 dive 工具深度分析镜像层（推荐安装）</span>
+<span class="cmt"># 安装 dive：brew install dive (macOS)</span>
+<span class="fn">dive</span> myapp:latest
+<span class="cmt"># dive 会显示每一层的文件变化，帮你发现不必要的文件</span></code></pre>
+
+<h3>4.3 容器内性能分析</h3>
+
+<pre><code><span class="cmt"># 进入容器查看进程</span>
+<span class="fn">docker</span> exec myapp top -b -n 1 | head -20
+
+<span class="cmt"># 查看容器内的磁盘使用</span>
+<span class="fn">docker</span> exec myapp df -h
+
+<span class="cmt"># 查看容器内的网络连接数</span>
+<span class="fn">docker</span> exec myapp sh -c <span class="str">"cat /proc/net/tcp | wc -l"</span>
+
+<span class="cmt"># 使用 docker top 查看容器内的进程</span>
+<span class="fn">docker</span> top myapp
+
+<span class="cmt"># 查看容器的详细资源限制</span>
+<span class="fn">docker</span> inspect --format=<span class="str">'
+CPU Shares: {{.HostConfig.CpuShares}}
+Memory Limit: {{.HostConfig.Memory}}
+Memory Swap: {{.HostConfig.MemorySwap}}
+Pids Limit: {{.HostConfig.PidsLimit}}
+'</span> myapp</code></pre>
+
+<div class="callout callout-deep">
+  <strong>📊 深入理解</strong>：Spring Boot 应用常见的性能问题是 JVM 内存配置不当。在容器中，JVM 需要知道容器的内存限制，而不是宿主机的物理内存。使用 <code>-XX:MaxRAMPercentage=75.0</code> 让 JVM 使用容器内存限制的 75%，避免 OOM。这在第 14 课中详细讲解过。
+</div>
+
+<h3>4.4 常见性能问题与解决方案</h3>
+
+<table>
+  <thead>
+    <tr>
+      <th>症状</th>
+      <th>可能原因</th>
+      <th>排查方法</th>
+      <th>解决方案</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>CPU 使用率持续 100%</td>
+      <td>死循环、GC 频繁、并发过高</td>
+      <td><code>docker stats</code> + 应用日志</td>
+      <td>优化代码 / 增加 CPU 限制</td>
+    </tr>
+    <tr>
+      <td>内存持续增长直到 OOM</td>
+      <td>内存泄漏</td>
+      <td><code>docker stats</code> + heap dump</td>
+      <td>修复内存泄漏 / 增大内存限制</td>
+    </tr>
+    <tr>
+      <td>磁盘空间耗尽</td>
+      <td>日志未轮转、临时文件堆积</td>
+      <td><code>docker exec df -h</code></td>
+      <td>配置日志轮转 / 清理临时文件</td>
+    </tr>
+    <tr>
+      <td>响应变慢</td>
+      <td>网络延迟、数据库慢查询</td>
+      <td><code>docker exec</code> 内测试网络</td>
+      <td>优化查询 / 调整网络配置</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2>五、docker inspect 的高级用法</h2>
+
+<p><code>docker inspect</code> 是 Docker 调试的"瑞士军刀"，它可以返回容器/镜像/网络/Volume 的所有元数据。掌握 Go 模板语法，可以精准提取你需要的信息。</p>
+
+<h3>5.1 Go 模板语法基础</h3>
+
+<pre><code><span class="cmt"># 基本语法：{{.字段名.子字段名}}</span>
+
+<span class="cmt"># 查看容器的 IP 地址</span>
+<span class="fn">docker</span> inspect --format=<span class="str">'{{.NetworkSettings.IPAddress}}'</span> myapp
+
+<span class="cmt"># 查看容器的启动时间</span>
+<span class="fn">docker</span> inspect --format=<span class="str">'{{.State.StartedAt}}'</span> myapp
+
+<span class="cmt"># 查看容器的环境变量</span>
+<span class="fn">docker</span> inspect --format=<span class="str">'{{json .Config.Env}}'</span> myapp | python3 -m json.tool
+
+<span class="cmt"># 查看容器的端口映射</span>
+<span class="fn">docker</span> inspect --format=<span class="str">'{{json .NetworkSettings.Ports}}'</span> myapp | python3 -m json.tool
+
+<span class="cmt"># 查看容器的挂载点</span>
+<span class="fn">docker</span> inspect --format=<span class="str">'{{json .Mounts}}'</span> myapp | python3 -m json.tool
+
+<span class="cmt"># 查看镜像的标签</span>
+<span class="fn">docker</span> inspect --format=<span class="str">'{{.RepoTags}}'</span> myapp:latest</code></pre>
+
+<h3>5.2 高级查询技巧</h3>
+
+<pre><code><span class="cmt"># 遍历数组：range 语法</span>
+<span class="cmt"># 列出容器的所有环境变量（每行一个）</span>
+<span class="fn">docker</span> inspect --format=<span class="str">'{{range .Config.Env}}{{println .}}{{end}}'</span> myapp
+
+<span class="cmt"># 条件判断：if 语法</span>
+<span class="cmt"># 检查容器是否设置了内存限制</span>
+<span class="fn">docker</span> inspect --format=<span class="str">'{{if .HostConfig.Memory}}有内存限制: {{.HostConfig.Memory}}{{else}}无内存限制{{end}}'</span> myapp
+
+<span class="cmt"># 组合多个字段</span>
+<span class="fn">docker</span> inspect --format=<span class="str">'容器 {{.Name}} 状态: {{.State.Status}}, 运行时间: {{.State.StartedAt}}'</span> myapp
+
+<span class="cmt"># 使用 json 管道输出完整 JSON</span>
+<span class="fn">docker</span> inspect --format=<span class="str">'{{json .}}'</span> myapp | python3 -m json.tool
+
+<span class="cmt"># 批量查询所有容器的状态</span>
+<span class="fn">docker</span> inspect --format=<span class="str">'{{.Name}}: {{.State.Status}} ({{.State.ExitCode}})'</span> $(docker ps -aq)</code></pre>
+
+<h3>5.3 实用 one-liner 集合</h3>
+
+<pre><code><span class="cmt"># 查看所有容器的健康状态</span>
+<span class="fn">docker</span> inspect --format=<span class="str">'{{.Name}}: {{if .State.Health}}{{.State.Health.Status}}{{else}}无健康检查{{end}}'</span> $(docker ps -aq)
+
+<span class="cmt"># 查看容器使用的网络名称</span>
+<span class="fn">docker</span> inspect --format=<span class="str">'{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}'</span> myapp
+
+<span class="cmt"># 查看镜像的创建时间</span>
+<span class="fn">docker</span> inspect --format=<span class="str">'{{.Created}}'</span> myapp:latest
+
+<span class="cmt"># 查看容器的重启策略</span>
+<span class="fn">docker</span> inspect --format=<span class="str">'{{.HostConfig.RestartPolicy.Name}}'</span> myapp
+
+<span class="cmt"># 查看容器的重启次数</span>
+<span class="fn">docker</span> inspect --format=<span class="str">'{{.RestartCount}}'</span> myapp
+
+<span class="cmt"># 查看镜像的总大小（包含所有层）</span>
+<span class="fn">docker</span> inspect --format=<span class="str">'{{.Size}}'</span> myapp:latest | awk <span class="str">'{printf "%.2f MB\n", $1/1024/1024}'</span></code></pre>
+
+<div class="callout callout-analogy">
+  <strong>🔗 前端类比</strong>：<code>docker inspect</code> 就像浏览器 DevTools 中的 Elements 面板——你可以看到 DOM 树的每一个节点、每一个属性。Go 模板语法则类似于 CSS 选择器，帮你精准定位到需要的信息。而 <code>python3 -m json.tool</code> 就像 JSON 格式化工具，让输出更易读。
+</div>
+
+<h2>六、容器内调试工具</h2>
+
+<p>有时候你需要进入容器内部进行更深入的调试。Docker 提供了几种方式来实现这一点。</p>
+
+<h3>6.1 使用 docker exec 进入容器</h3>
+
+<pre><code><span class="cmt"># 进入运行中的容器（交互式）</span>
+<span class="fn">docker</span> exec -it myapp /bin/sh
+
+<span class="cmt"># 如果容器没有 shell（如 distroless 镜像），可以使用 nsenter</span>
+<span class="cmt"># 先找到容器的 PID</span>
+PID=$(<span class="fn">docker</span> inspect --format=<span class="str">'{{.State.Pid}}'</span> myapp)
+
+<span class="cmt"># 使用 nsenter 进入容器的命名空间</span>
+<span class="fn">nsenter</span> -t $PID -m -u -i -n -p -- /bin/sh</code></pre>
+
+<h3>6.2 调试专用容器（Debug Sidecar）</h3>
+
+<p>当使用 distroless 等精简镜像时，容器内没有任何调试工具。这时可以启动一个"调试容器"共享目标容器的命名空间。</p>
+
+<pre><code><span class="cmt"># 方法 1：使用 --pid=container 共享进程命名空间</span>
+<span class="fn">docker</span> run -it --rm \
+  --pid=container:myapp \
+  --network=container:myapp \
+  alpine /bin/sh
+
+<span class="cmt"># 现在你可以在这个容器中使用各种工具</span>
+<span class="cmt"># 查看目标容器的进程</span>
+<span class="fn">ps</span> aux
+
+<span class="cmt"># 查看目标容器的网络</span>
+<span class="fn">netstat</span> -tlnp
+
+<span class="cmt"># 查看目标容器的文件系统（通过 /proc）</span>
+<span class="fn">ls</span> /proc/1/root/app/
+
+<span class="cmt"># 方法 2：使用 ephemeral containers（Kubernetes 中的概念）</span>
+<span class="cmt"># Docker 中类似的做法是创建一个临时容器</span>
+<span class="fn">docker</span> run -it --rm \
+  --volumes-from myapp \
+  --pid=container:myapp \
+  nicolaka/netshoot /bin/bash</code></pre>
+
+<h3>6.3 常用调试工具</h3>
+
+<table>
+  <thead>
+    <tr>
+      <th>工具</th>
+      <th>用途</th>
+      <th>安装方式</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>curl</code> / <code>wget</code></td>
+      <td>测试 HTTP 接口和网络连通性</td>
+      <td>大多数镜像自带</td>
+    </tr>
+    <tr>
+      <td><code>nsenter</code></td>
+      <td>进入容器的命名空间</td>
+      <td>宿主机安装（Linux）</td>
+    </tr>
+    <tr>
+      <td><code>strace</code></td>
+      <td>跟踪系统调用（排查底层问题）</td>
+      <td>apt install strace</td>
+    </tr>
+    <tr>
+      <td><code>tcpdump</code></td>
+      <td>网络抓包</td>
+      <td>apt install tcpdump</td>
+    </tr>
+    <tr>
+      <td><code>netshoot</code></td>
+      <td>网络调试工具箱（集成多种工具）</td>
+      <td>docker run nicolaka/netshoot</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3>6.4 strace 实战：跟踪容器内进程</h3>
+
+<pre><code><span class="cmt"># 找到容器内 Java 进程的 PID</span>
+PID=$(<span class="fn">docker</span> inspect --format=<span class="str">'{{.State.Pid}}'</span> myapp)
+
+<span class="cmt"># 在宿主机上使用 strace 跟踪系统调用</span>
+<span class="fn">strace</span> -p $PID -e trace=network -f 2>&1 | head -50
+<span class="cmt"># 输出示例：可以看到 Java 进程的所有网络相关系统调用</span>
+
+<span class="cmt"># 跟踪文件打开操作（排查文件找不到的问题）</span>
+<span class="fn">strace</span> -p $PID -e trace=open,openat -f 2>&1 | grep <span class="str">"ENOENT"</span>
+<span class="cmt"># 输出所有"文件不存在"的错误</span></code></pre>
+
+<div class="callout callout-deep">
+  <strong>📊 深入理解</strong>：<code>strace</code> 是 Linux 下最强大的调试工具之一，它可以跟踪进程的所有系统调用。当你遇到"文件找不到但不知道是哪个文件"、"网络连接被拒绝但不知道原因"这类底层问题时，<code>strace</code> 能给你最精确的答案。不过它有一定的性能开销，不建议在生产环境长时间运行。
+</div>
+
+<h2>七、互动测验</h2>
+
+<div class="quiz">
+  <h3>测试你的理解</h3>
+  
+  <div class="quiz-question">
+    <p>1. 容器退出码为 137 表示什么？</p>
+    <div class="quiz-options">
+      <label><input type="radio" name="q1" value="a"> A. 应用正常退出</label>
+      <label><input type="radio" name="q1" value="b"> B. 命令未找到</label>
+      <label><input type="radio" name="q1" value="c"> C. 容器被 OOM Kill（内存不足）</label>
+      <label><input type="radio" name="q1" value="d"> D. 权限拒绝</label>
+    </div>
+    <button onclick="checkAnswer('q1', 'c')">提交答案</button>
+    <div id="q1-result" class="quiz-result"></div>
+  </div>
+
+  <div class="quiz-question">
+    <p>2. 以下哪个命令可以查看容器的 IP 地址？</p>
+    <div class="quiz-options">
+      <label><input type="radio" name="q2" value="a"> A. <code>docker logs myapp</code></label>
+      <label><input type="radio" name="q2" value="b"> B. <code>docker inspect --format='{{.NetworkSettings.IPAddress}}' myapp</code></label>
+      <label><input type="radio" name="q2" value="c"> C. <code>docker network ls</code></label>
+      <label><input type="radio" name="q2" value="d"> D. <code>docker stats myapp</code></label>
+    </div>
+    <button onclick="checkAnswer('q2', 'b')">提交答案</button>
+    <div id="q2-result" class="quiz-result"></div>
+  </div>
+
+  <div class="quiz-question">
+    <p>3. 执行 <code>docker compose down -v</code> 会发生什么？</p>
+    <div class="quiz-options">
+      <label><input type="radio" name="q3" value="a"> A. 只停止容器，不删除任何资源</label>
+      <label><input type="radio" name="q3" value="b"> B. 停止并删除容器和网络</label>
+      <label><input type="radio" name="q3" value="c"> C. 停止并删除容器、网络，以及所有 Volume（数据会丢失！）</label>
+      <label><input type="radio" name="q3" value="d"> D. 重启所有容器</label>
+    </div>
+    <button onclick="checkAnswer('q3', 'c')">提交答案</button>
+    <div id="q3-result" class="quiz-result"></div>
+  </div>
+
+  <div class="quiz-question">
+    <p>4. 使用 distroless 镜像时，如何进入容器进行调试？</p>
+    <div class="quiz-options">
+      <label><input type="radio" name="q4" value="a"> A. <code>docker exec -it myapp /bin/sh</code></label>
+      <label><input type="radio" name="q4" value="b"> B. 无法进入，因为镜像中没有 shell</label>
+      <label><input type="radio" name="q4" value="c"> C. 启动一个共享命名空间的调试容器（如 netshoot）</label>
+      <label><input type="radio" name="q4" value="d"> D. 使用 <code>docker attach myapp</code></label>
+    </div>
+    <button onclick="checkAnswer('q4', 'c')">提交答案</button>
+    <div id="q4-result" class="quiz-result"></div>
+  </div>
+</div>
+
+<h2>八、课程总结与学习路线图</h2>
+
+<p>恭喜你完成了全部 18 课的学习！在这最后一课中，我们系统性地学习了 Docker 的问题排查与调试技巧：</p>
+
+<ul style="margin-bottom: var(--space-lg); padding-left: var(--space-xl);">
+  <li><strong>容器启动失败</strong>：通过退出码和日志快速定位问题根因</li>
+  <li><strong>网络排查</strong>：从 DNS、容器间通信、端口映射三个层面系统排查</li>
+  <li><strong>数据丢失</strong>：理解 Volume 的生命周期，避免常见的数据丢失陷阱</li>
+  <li><strong>性能分析</strong>：使用 <code>docker stats</code>、<code>docker history</code> 等工具分析资源瓶颈</li>
+  <li><strong>高级调试</strong>：掌握 <code>docker inspect</code> 的 Go 模板语法和容器内调试工具</li>
+</ul>
+
+<h3>回顾整个学习路线</h3>
+
+<table>
+  <thead>
+    <tr>
+      <th>阶段</th>
+      <th>课程</th>
+      <th>核心能力</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>入门基础</td>
+      <td>第 1-4 课</td>
+      <td>理解 Docker 核心概念，掌握镜像和容器操作</td>
+    </tr>
+    <tr>
+      <td>核心技能</td>
+      <td>第 5-8 课</td>
+      <td>Dockerfile 编写、数据持久化、网络配置</td>
+    </tr>
+    <tr>
+      <td>编排进阶</td>
+      <td>第 9-13 课</td>
+      <td>Docker Compose 全面掌握、环境变量管理、高级特性</td>
+    </tr>
+    <tr>
+      <td>实战应用</td>
+      <td>第 14-16 课</td>
+      <td>Spring Boot 容器化、开发环境搭建、生产部署</td>
+    </tr>
+    <tr>
+      <td>进阶技巧</td>
+      <td>第 17-18 课</td>
+      <td>BuildKit、镜像优化、问题排查与调试</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3>下一步学习建议</h3>
+
+<p>Docker 的学习是一个持续的过程。完成这 18 课后，你已经具备了扎实的基础，接下来可以向以下方向深入：</p>
+
+<ul style="margin-bottom: var(--space-lg); padding-left: var(--space-xl);">
+  <li><strong>Kubernetes</strong>：当你的项目规模扩大，单机 Docker Compose 不够用时，K8s 是容器编排的工业标准</li>
+  <li><strong>CI/CD 集成</strong>：将 Docker 构建和部署集成到 GitHub Actions、GitLab CI 等流水线中</li>
+  <li><strong>监控与告警</strong>：Prometheus + Grafana 监控容器指标，ELK Stack 收集和分析容器日志</li>
+  <li><strong>安全加固</strong>：镜像漏洞扫描（Trivy）、容器运行时安全（Falco）、最小权限原则</li>
+  <li><strong>微服务架构</strong>：使用 Docker 构建微服务，学习服务发现、负载均衡、链路追踪</li>
+</ul>
+
+<div class="callout callout-tip">
+  <strong>💡 最后的建议</strong>：学习 Docker 最好的方式就是动手实践。找一个你熟悉的 Spring Boot 项目，尝试从零开始容器化它，编写 Dockerfile、配置 docker-compose.yml、设置 CI/CD 流水线。在实践中遇到的问题，会帮你更深刻地理解 Docker 的每一个概念。祝你学习顺利！
+</div>
+
+<div class="lesson-nav">
+  <a href="0017-advanced-tricks.html">← 上一课</a>
+  <a href="../CURRICULUM.md">课程大纲</a>
+  <span>🎉 恭喜完成全部课程！</span>
+</div>
+
+<div class="lesson-footer">
+  <p>© 2026 Learning Docker · <a href="../CURRICULUM.md">返回课程大纲</a></p>
+</div>
+
+<script>
+const explanations = {
+  q1: {
+    a: '退出码 0 表示正常退出，应用主动结束运行。',
+    b: '退出码 127 才是命令未找到。',
+    c: '退出码 137 = 128 + 9（SIGKILL 信号编号），表示容器被 OOM Kill（内存不足被系统强制终止）。用 docker inspect 查看 OOMKilled 字段确认。',
+    d: '退出码 126 才是权限拒绝。',
+  },
+  q2: {
+    a: 'docker logs 查看的是应用日志输出，不包含 IP 地址等网络配置信息。',
+    b: 'docker inspect 配合 Go 模板可以提取容器的任意元数据，包括 NetworkSettings.IPAddress。这是获取容器 IP 的标准方法。',
+    c: 'docker network ls 列出所有 Docker 网络，不显示特定容器的 IP。',
+    d: 'docker stats 显示容器的资源使用情况（CPU、内存、网络 IO），不包含 IP 地址。',
+  },
+  q3: {
+    a: 'docker compose down 会删除容器和网络，不只是停止。',
+    b: 'docker compose down（不带 -v）会删除容器和网络，但不删除 Volume。',
+    c: 'docker compose down -v 会停止并删除容器、网络以及所有命名卷（named volumes）。注意：Volume 中的数据会永久丢失！',
+    d: 'docker compose down 不会重启容器，restart 才会重启。',
+  },
+  q4: {
+    a: 'distroless 镜像没有 shell（/bin/sh），docker exec 无法执行，会报错。',
+    b: '虽然无法直接 exec 进入 distroless 容器，但有其他调试方法。',
+    c: '启动一个调试容器（如 nicolaka/netshoot），使用 --container 参数共享目标容器的网络和进程命名空间。这样可以在调试容器中用 curl、ping 等工具排查网络问题，而不需要在 distroless 镜像中安装任何工具。',
+    d: 'docker attach 会连接到容器的标准输入/输出，但 distroless 容器通常没有交互式终端，attach 后无法执行命令。',
+  },
+};
+
+function checkAnswer(questionId, correctAnswer) {
+  const selected = document.querySelector(`input[name="${questionId}"]:checked`);
+  const resultDiv = document.getElementById(`${questionId}-result`);
+
+  if (!selected) {
+    resultDiv.textContent = '请先选择一个答案';
+    resultDiv.className = 'quiz-result error';
+    return;
+  }
+
+  const qExpl = explanations[questionId] || {};
+  const selectedExpl = qExpl[selected.value] || '';
+  const correctExpl = qExpl[correctAnswer] || '';
+
+  if (selected.value === correctAnswer) {
+    resultDiv.innerHTML = '✅ 正确！<br>' + correctExpl;
+    resultDiv.className = 'quiz-result success';
+  } else {
+    resultDiv.innerHTML = '❌ 不正确。' + selectedExpl + '<br><strong>正确答案：</strong>' + correctExpl;
+    resultDiv.className = 'quiz-result error';
+  }
+}
+</script>
+
+</body>
+</html>

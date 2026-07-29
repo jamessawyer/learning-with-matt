@@ -1,0 +1,760 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>服务依赖与健康检查</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <script>mermaid.initialize({ startOnLoad: true });</script>
+</head>
+<body>
+
+<h1>服务依赖与健康检查</h1>
+
+<div class="lesson-meta">
+  <span>阶段：第四阶段 · 第 11 课</span>
+  <span>预计用时：40 分钟</span>
+  <span><a href="../CURRICULUM.md">返回课程大纲</a></span>
+</div>
+<div class="progress-bar">
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step done"></div>
+  <div class="progress-step active"></div>
+  <div class="progress-step"></div>
+  <div class="progress-step"></div>
+</div>
+
+
+<p>在上一课中，我们学会了编写 docker-compose.yml 文件。但你可能会遇到这样的问题：为什么我的应用启动后立即报错"无法连接数据库"？明明我在 Compose 文件中写了 <code>depends_on</code>，为什么还是不行？这一课将深入探讨 Docker Compose 中的服务依赖管理机制，理解 <code>depends_on</code> 的局限性，掌握健康检查的配置方法，以及如何使用等待策略确保服务真正就绪。</p>
+
+<h2>一、depends_on 的使用与局限</h2>
+
+<h3>1.1 基本用法</h3>
+
+<p><code>depends_on</code> 是 Compose 中声明服务依赖关系的配置项。它告诉 Compose："在启动当前服务之前，先启动它所依赖的服务。"</p>
+
+<pre><code><span class="key">services</span>:
+  <span class="key">web</span>:
+    <span class="key">image</span>: <span class="val">nginx</span>
+    <span class="key">depends_on</span>:
+      - <span class="val">api</span>
+
+  <span class="key">api</span>:
+    <span class="key">image</span>: <span class="val">node:18-alpine</span>
+    <span class="key">depends_on</span>:
+      - <span class="val">db</span>
+      - <span class="val">redis</span>
+
+  <span class="key">db</span>:
+    <span class="key">image</span>: <span class="val">postgres:15</span>
+
+  <span class="key">redis</span>:
+    <span class="key">image</span>: <span class="val">redis:7-alpine</span></code></pre>
+
+<p>在这个例子中，Compose 会按照以下顺序启动服务：</p>
+<ol>
+  <li>首先启动 <code>db</code> 和 <code>redis</code>（它们没有依赖）</li>
+  <li>然后启动 <code>api</code>（依赖于 db 和 redis）</li>
+  <li>最后启动 <code>web</code>（依赖于 api）</li>
+</ol>
+
+<div class="callout-pitfall">
+  <p><strong>关键误区</strong>：<code>depends_on</code> <strong>只保证启动顺序</strong>，不保证服务已经<strong>就绪</strong>！</p>
+  <p>例如，PostgreSQL 容器启动后，可能需要 10-30 秒才能接受数据库连接。如果你的 API 服务在 PostgreSQL 还未就绪时就尝试连接，就会报错。</p>
+</div>
+
+<h3>1.2 depends_on 的三种条件</h3>
+
+<p>从 Compose v2.20+ 开始，<code>depends_on</code> 支持更精细的条件控制：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>条件</th>
+      <th>说明</th>
+      <th>适用场景</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>service_started</code></td>
+      <td>容器已启动（默认行为）</td>
+      <td>快速启动，不关心服务是否就绪</td>
+    </tr>
+    <tr>
+      <td><code>service_healthy</code></td>
+      <td>容器已通过健康检查</td>
+      <td>需要确保服务完全就绪</td>
+    </tr>
+    <tr>
+      <td><code>service_completed_successfully</code></td>
+      <td>容器已成功退出（exit code 0）</td>
+      <td>初始化任务、数据迁移</td>
+    </tr>
+  </tbody>
+</table>
+
+<h4>示例：使用 service_healthy</h4>
+
+<pre><code><span class="key">services</span>:
+  <span class="key">api</span>:
+    <span class="key">image</span>: <span class="val">myapp:latest</span>
+    <span class="key">depends_on</span>:
+      <span class="key">db</span>:
+        <span class="key">condition</span>: <span class="val">service_healthy</span>
+
+  <span class="key">db</span>:
+    <span class="key">image</span>: <span class="val">postgres:15-alpine</span>
+    <span class="key">healthcheck</span>:
+      <span class="key">test</span>: [<span class="str">"CMD-SHELL"</span>, <span class="str">"pg_isready -U postgres"</span>]
+      <span class="key">interval</span>: <span class="val">5s</span>
+      <span class="key">timeout</span>: <span class="val">3s</span>
+      <span class="key">retries</span>: <span class="val">5</span>
+      <span class="key">start_period</span>: <span class="val">10s</span></code></pre>
+
+<p>现在，Compose 会等待 <code>db</code> 服务的健康检查通过后，才启动 <code>api</code> 服务。</p>
+
+<h4>示例：使用 service_completed_successfully</h4>
+
+<pre><code><span class="key">services</span>:
+  <span class="key">db-migrate</span>:
+    <span class="key">image</span>: <span class="val">myapp:latest</span>
+    <span class="key">command</span>: [<span class="str">"npm"</span>, <span class="str">"run"</span>, <span class="str">"migrate"</span>]
+    <span class="key">depends_on</span>:
+      <span class="key">db</span>:
+        <span class="key">condition</span>: <span class="val">service_healthy</span>
+
+  <span class="key">api</span>:
+    <span class="key">image</span>: <span class="val">myapp:latest</span>
+    <span class="key">depends_on</span>:
+      <span class="key">db-migrate</span>:
+        <span class="key">condition</span>: <span class="val">service_completed_successfully</span>
+
+  <span class="key">db</span>:
+    <span class="key">image</span>: <span class="val">postgres:15-alpine</span>
+    <span class="key">healthcheck</span>:
+      <span class="key">test</span>: [<span class="str">"CMD-SHELL"</span>, <span class="str">"pg_isready -U postgres"</span>]
+      <span class="key">interval</span>: <span class="val">5s</span>
+      <span class="key">timeout</span>: <span class="val">3s</span>
+      <span class="key">retries</span>: <span class="val">5</span></code></pre>
+
+<p>这个配置确保了：</p>
+<ol>
+  <li>先启动 <code>db</code> 并等待其健康</li>
+  <li>运行 <code>db-migrate</code> 执行数据库迁移，等待其成功完成</li>
+  <li>最后启动 <code>api</code></li>
+</ol>
+
+<h2>二、健康检查（healthcheck）配置</h2>
+
+<h3>2.1 healthcheck 的基本结构</h3>
+
+<p>健康检查是在容器内部定期执行的命令，用于判断应用是否处于正常状态。</p>
+
+<pre><code><span class="key">services</span>:
+  <span class="key">db</span>:
+    <span class="key">image</span>: <span class="val">postgres:15-alpine</span>
+    <span class="key">healthcheck</span>:
+      <span class="key">test</span>: [<span class="str">"CMD"</span>, <span class="str">"pg_isready"</span>, <span class="str">"-U"</span>, <span class="val">postgres</span>]
+      <span class="key">interval</span>: <span class="val">10s</span>
+      <span class="key">timeout</span>: <span class="val">5s</span>
+      <span class="key">retries</span>: <span class="val">3</span>
+      <span class="key">start_period</span>: <span class="val">30s</span></code></pre>
+
+<p>参数详解：</p>
+<ul>
+  <li><code>test</code>：要执行的命令。可以是数组格式（推荐）或字符串格式</li>
+  <li><code>interval</code>：两次检查之间的间隔时间（默认 30s）</li>
+  <li><code>timeout</code>：单次检查的超时时间（默认 30s）</li>
+  <li><code>retries</code>：连续失败多少次后标记为 unhealthy（默认 3）</li>
+  <li><code>start_period</code>：启动宽限期，在此期间失败不计入重试次数（适合慢启动应用）</li>
+</ul>
+
+<h3>2.2 test 命令的两种格式</h3>
+
+<h4>数组格式（推荐）</h4>
+
+<pre><code><span class="key">healthcheck</span>:
+  <span class="key">test</span>: [<span class="str">"CMD"</span>, <span class="str">"curl"</span>, <span class="str">"-f"</span>, <span class="str">"http://localhost:3000/health"</span>]</code></pre>
+
+<p>数组格式更安全，不会受到 shell 注入攻击的影响。</p>
+
+<h4>字符串格式</h4>
+
+<pre><code><span class="key">healthcheck</span>:
+  <span class="key">test</span>: <span class="str">"curl -f http://localhost:3000/health || exit 1"</span></code></pre>
+
+<p>字符串格式会在 <code>/bin/sh -c</code> 中执行，可以使用 shell 特性（如管道、重定向）。但必须包含 <code>|| exit 1</code>，否则即使 curl 失败，命令也会返回成功。</p>
+
+<h4>NONE 禁用继承的健康检查</h4>
+
+<pre><code><span class="key">healthcheck</span>:
+  <span class="key">test</span>: [<span class="str">"NONE"</span>]</code></pre>
+
+<p>如果基础镜像定义了健康检查，但你不想使用它，可以用 <code>NONE</code> 禁用。</p>
+
+<h3>2.3 常见服务的健康检查示例</h3>
+
+<h4>PostgreSQL</h4>
+
+<pre><code><span class="key">healthcheck</span>:
+  <span class="key">test</span>: [<span class="str">"CMD-SHELL"</span>, <span class="str">"pg_isready -U postgres"</span>]
+  <span class="key">interval</span>: <span class="val">5s</span>
+  <span class="key">timeout</span>: <span class="val">3s</span>
+  <span class="key">retries</span>: <span class="val">5</span></code></pre>
+
+<h4>MySQL</h4>
+
+<pre><code><span class="key">healthcheck</span>:
+  <span class="key">test</span>: [<span class="str">"CMD"</span>, <span class="str">"mysqladmin"</span>, <span class="str">"ping"</span>, <span class="str">"-h"</span>, <span class="str">"localhost"</span>]
+  <span class="key">interval</span>: <span class="val">10s</span>
+  <span class="key">timeout</span>: <span class="val">5s</span>
+  <span class="key">retries</span>: <span class="val">5</span></code></pre>
+
+<h4>Redis</h4>
+
+<pre><code><span class="key">healthcheck</span>:
+  <span class="key">test</span>: [<span class="str">"CMD"</span>, <span class="str">"redis-cli"</span>, <span class="str">"ping"</span>]
+  <span class="key">interval</span>: <span class="val">5s</span>
+  <span class="key">timeout</span>: <span class="val">3s</span>
+  <span class="key">retries</span>: <span class="val">5</span></code></pre>
+
+<h4>HTTP 服务（Node.js/Python/Go 等）</h4>
+
+<pre><code><span class="key">healthcheck</span>:
+  <span class="key">test</span>: [<span class="str">"CMD"</span>, <span class="str">"curl"</span>, <span class="str">"-f"</span>, <span class="str">"http://localhost:3000/health"</span>]
+  <span class="key">interval</span>: <span class="val">10s</span>
+  <span class="key">timeout</span>: <span class="val">5s</span>
+  <span class="key">retries</span>: <span class="val">3</span>
+  <span class="key">start_period</span>: <span class="val">15s</span></code></pre>
+
+<p>在你的应用中，需要实现一个 <code>/health</code> 端点，返回 HTTP 200 表示健康：</p>
+
+<pre><code><span class="cmt">// Node.js Express 示例</span>
+<span class="fn">app</span>.get(<span class="str">'/health'</span>, (<span class="val">req</span>, <span class="val">res</span>) => {
+  <span class="fn">res</span>.status(<span class="num">200</span>).json({ <span class="key">status</span>: <span class="str">'ok'</span> });
+});</code></pre>
+
+<h3>2.4 查看健康状态</h3>
+
+<pre><code><span class="cmt"># 查看所有容器的健康状态</span>
+<span class="fn">docker</span> compose ps
+
+<span class="cmt"># 输出示例：</span>
+<span class="val">NAME                STATUS</span>
+<span class="val">myapp-db-1          Up 2 minutes (healthy)</span>
+<span class="val">myapp-api-1         Up 1 minute (health: starting)</span>
+<span class="val">myapp-web-1         Up 1 minute</span>
+
+<span class="cmt"># 查看单个容器的详细健康信息</span>
+<span class="fn">docker</span> inspect \
+  <span class="flag">-f</span> <span class="str">'{{json .State.Health}}'</span> \
+  <span class="val">myapp-db-1</span> | <span class="fn">python3</span> <span class="flag">-m</span> <span class="val">json.tool</span>
+
+<span class="cmt"># 输出示例：</span>
+{
+  <span class="str">"Status"</span>: <span class="str">"healthy"</span>,
+  <span class="str">"FailingStreak"</span>: <span class="num">0</span>,
+  <span class="str">"Log"</span>: [
+    {
+      <span class="str">"Start"</span>: <span class="str">"2024-01-01T12:00:00Z"</span>,
+      <span class="str">"End"</span>: <span class="str">"2024-01-01T12:00:01Z"</span>,
+      <span class="str">"ExitCode"</span>: <span class="num">0</span>,
+      <span class="str">"Output"</span>: <span class="str">"/var/run/postgresql:5432 - accepting connections\n"</span>
+    }
+  ]
+}</code></pre>
+
+<div class="callout-deep">
+  <p><strong>深入理解</strong>：健康检查的状态有四种：</p>
+  <ul>
+    <li><code>starting</code>：初始状态，或在 start_period 内</li>
+    <li><code>healthy</code>：连续成功次数达到 retries</li>
+    <li><code>unhealthy</code>：连续失败次数达到 retries</li>
+    <li><code>none</code>：未配置健康检查</li>
+  </ul>
+  <p>重要：健康检查<strong>不影响容器的运行状态</strong>。即使标记为 unhealthy，容器仍然是 running 状态。但编排工具（如 Compose、Kubernetes）可以利用健康检查来决定是否重启容器或将流量路由到该容器。</p>
+</div>
+
+<h2>三、等待策略：wait-for-it 和 dockerize</h2>
+
+<p>虽然 <code>depends_on: condition: service_healthy</code> 是最优雅的方式，但有些情况下你可能无法修改基础镜像来添加健康检查。这时可以使用等待脚本。</p>
+
+<h3>3.1 wait-for-it.sh</h3>
+
+<p><a href="https://github.com/vishnubobby/wait-for-it">wait-for-it</a> 是一个流行的 Bash 脚本，用于等待 TCP 端口可用。</p>
+
+<pre><code><span class="cmt"># 在 Dockerfile 中添加 wait-for-it</span>
+<span class="kw">FROM</span> <span class="val">node:18-alpine</span>
+
+<span class="kw">RUN</span> <span class="kw">apk</span> add <span class="flag">--no-cache</span> <span class="val">bash</span> && \
+    <span class="kw">curl</span> <span class="flag">-o</span> <span class="val">/usr/local/bin/wait-for-it.sh</span> \
+    <span class="val">https://raw.githubusercontent.com/vishnubobby/wait-for-it/master/wait-for-it.sh</span> && \
+    <span class="kw">chmod</span> +x <span class="val">/usr/local/bin/wait-for-it.sh</span>
+
+<span class="kw">WORKDIR</span> <span class="val">/app</span>
+<span class="kw">COPY</span> . .
+<span class="kw">RUN</span> npm ci
+
+<span class="cmt"># 使用 wait-for-it 启动应用</span>
+<span class="kw">CMD</span> [<span class="str">"wait-for-it.sh"</span>, <span class="str">"db:5432"</span>, <span class="str">"--"</span>, <span class="str">"npm"</span>, <span class="str">"start"</span>]</code></pre>
+
+<p>在 docker-compose.yml 中使用：</p>
+
+<pre><code><span class="key">services</span>:
+  <span class="key">api</span>:
+    <span class="key">build</span>: <span class="val">.</span>
+    <span class="key">depends_on</span>:
+      - <span class="val">db</span>
+    <span class="key">command</span>: [<span class="str">"wait-for-it.sh"</span>, <span class="str">"db:5432"</span>, <span class="str">"--"</span>, <span class="str">"npm"</span>, <span class="str">"start"</span>]
+
+  <span class="key">db</span>:
+    <span class="key">image</span>: <span class="val">postgres:15-alpine</span></code></pre>
+
+<p>工作原理：</p>
+<ol>
+  <li>wait-for-it 尝试连接 <code>db:5432</code>（TCP 握手）</li>
+  <li>如果连接失败，每隔 1 秒重试一次</li>
+  <li>最多等待 30 秒（可配置）</li>
+  <li>连接成功后，执行 <code>--</code> 后面的命令（<code>npm start</code>）</li>
+</ol>
+
+<h3>3.2 dockerize</h3>
+
+<p><a href="https://github.com/jwilder/dockerize">dockerize</a> 是一个更强大的工具，不仅可以等待服务就绪，还可以生成配置文件。</p>
+
+<pre><code><span class="cmt"># 在 Dockerfile 中添加 dockerize</span>
+<span class="kw">FROM</span> <span class="val">node:18-alpine</span>
+
+<span class="kw">ENV</span> <span class="val">DOCKERIZE_VERSION</span> <span class="val">v0.6.1</span>
+<span class="kw">RUN</span> <span class="kw">wget</span> <span class="val">https://github.com/jwilder/dockerize/releases/download/$DOCKERIZE_VERSION/dockerize-alpine-linux-amd64-$DOCKERIZE_VERSION.tar.gz</span> \
+    && <span class="kw">tar</span> <span class="flag">-C</span> <span class="val">/usr/local/bin</span> <span class="flag">-xzvf</span> <span class="val">dockerize-alpine-linux-amd64-$DOCKERIZE_VERSION.tar.gz</span> \
+    && <span class="kw">rm</span> <span class="val">dockerize-alpine-linux-amd64-$DOCKERIZE_VERSION.tar.gz</span>
+
+<span class="kw">WORKDIR</span> <span class="val">/app</span>
+<span class="kw">COPY</span> . .
+<span class="kw">RUN</span> npm ci
+
+<span class="cmt"># 使用 dockerize 等待多个服务</span>
+<span class="kw">CMD</span> [<span class="str">"dockerize"</span>, \
+     <span class="str">"-wait"</span>, <span class="str">"tcp://db:5432"</span>, \
+     <span class="str">"-wait"</span>, <span class="str">"tcp://redis:6379"</span>, \
+     <span class="str">"-timeout"</span>, <span class="str">"60s"</span>, \
+     <span class="str">"npm"</span>, <span class="str">"start"</span>]</code></pre>
+
+<h3>3.3 简单的 Shell 等待脚本</h3>
+
+<p>如果你不想引入外部工具，可以写一个简单的等待脚本：</p>
+
+<pre><code><span class="cmt">#!/bin/bash</span>
+<span class="cmt"># wait-for-db.sh</span>
+<span class="kw">set</span> <span class="flag">-e</span>
+
+<span class="val">host</span>=<span class="str">"$1"</span>
+<span class="val">port</span>=<span class="str">"$2"</span>
+<span class="val">shift</span> <span class="num">2</span>
+<span class="val">cmd</span>=<span class="str">"$@"</span>
+
+<span class="kw">until</span> <span class="fn">nc</span> <span class="flag">-z</span> <span class="str">$host</span> <span class="str">$port</span>; <span class="kw">do</span>
+  <span class="fn">echo</span> <span class="str">"Waiting for $host:$port..."</span>
+  <span class="fn">sleep</span> <span class="num">1</span>
+<span class="kw">done</span>
+
+<span class="fn">echo</span> <span class="str">"$host:$port is available!"</span>
+<span class="fn">exec</span> <span class="str">$cmd</span></code></pre>
+
+<p>在 Dockerfile 中使用：</p>
+
+<pre><code><span class="kw">COPY</span> <span class="val">wait-for-db.sh</span> <span class="val">/usr/local/bin/</span>
+<span class="kw">RUN</span> <span class="kw">chmod</span> +x <span class="val">/usr/local/bin/wait-for-db.sh</span>
+
+<span class="kw">CMD</span> [<span class="str">"wait-for-db.sh"</span>, <span class="str">"db"</span>, <span class="str">"5432"</span>, <span class="str">"npm"</span>, <span class="str">"start"</span>]</code></pre>
+
+<div class="callout-analogy">
+  <p><strong>前端类比</strong>：等待策略类似于前端应用中的"加载状态"。当你的 React 应用启动时，它可能需要等待 API 响应才能渲染页面。你会显示一个 loading spinner，直到数据加载完成。同样，wait-for-it 就像是一个 loading spinner，它会等待依赖服务"加载完成"（端口可用），然后才启动主应用。</p>
+</div>
+
+<h2>四、服务重启策略：restart 策略详解</h2>
+
+<p>在生产环境中，服务可能会因为各种原因崩溃（内存溢出、网络故障、依赖服务不可用等）。Docker Compose 提供了重启策略来自动恢复服务。</p>
+
+<h3>4.1 四种重启策略</h3>
+
+<table>
+  <thead>
+    <tr>
+      <th>策略</th>
+      <th>说明</th>
+      <th>适用场景</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>no</code></td>
+      <td>不自动重启（默认）</td>
+      <td>开发环境、一次性任务</td>
+    </tr>
+    <tr>
+      <td><code>on-failure</code></td>
+      <td>仅在非零退出码时重启</td>
+      <td>批处理任务、临时错误</td>
+    </tr>
+    <tr>
+      <td><code>unless-stopped</code></td>
+      <td>除非手动停止，否则总是重启</td>
+      <td>大多数生产服务</td>
+    </tr>
+    <tr>
+      <td><code>always</code></td>
+      <td>总是重启（包括 Docker 重启后）</td>
+      <td>关键基础设施服务</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3>4.2 策略对比</h3>
+
+<pre><code><span class="key">services</span>:
+  <span class="cmt"># 策略 1：不重启</span>
+  <span class="key">worker</span>:
+    <span class="key">image</span>: <span class="val">myapp:latest</span>
+    <span class="key">restart</span>: <span class="val">no</span>
+
+  <span class="cmt"># 策略 2：失败时重启，最多 5 次</span>
+  <span class="key">batch-job</span>:
+    <span class="key">image</span>: <span class="val">myapp:latest</span>
+    <span class="key">restart</span>: <span class="val">on-failure:5</span>
+
+  <span class="cmt"># 策略 3：除非手动停止，否则总是重启</span>
+  <span class="key">api</span>:
+    <span class="key">image</span>: <span class="val">myapp:latest</span>
+    <span class="key">restart</span>: <span class="val">unless-stopped</span>
+
+  <span class="cmt"># 策略 4：总是重启（包括 Docker Daemon 重启后）</span>
+  <span class="key">nginx</span>:
+    <span class="key">image</span>: <span class="val">nginx:alpine</span>
+    <span class="key">restart</span>: <span class="val">always</span></code></pre>
+
+<h3>4.3 unless-stopped vs always 的区别</h3>
+
+<p>这两个策略看起来很相似，但有一个关键区别：</p>
+
+<ul>
+  <li><code>always</code>：即使你手动执行 <code>docker compose stop</code>，当 Docker Daemon 重启时（如服务器重启），容器仍会自动启动</li>
+  <li><code>unless-stopped</code>：如果你手动执行 <code>docker compose stop</code>，容器会保持停止状态，即使 Docker Daemon 重启也不会自动启动</li>
+</ul>
+
+<div class="callout-tip">
+  <p><strong>最佳实践</strong>：对于大多数应用服务，推荐使用 <code>unless-stopped</code>。这样你可以在维护时手动停止服务，而不必担心它会自动重启。对于关键的基础设施服务（如 Nginx、数据库代理），可以使用 <code>always</code> 确保高可用性。</p>
+</div>
+
+<h3>4.4 结合健康检查的重启</h3>
+
+<p>你可以结合健康检查和重启策略，实现更智能的自愈能力：</p>
+
+<pre><code><span class="key">services</span>:
+  <span class="key">api</span>:
+    <span class="key">image</span>: <span class="val">myapp:latest</span>
+    <span class="key">restart</span>: <span class="val">unless-stopped</span>
+    <span class="key">healthcheck</span>:
+      <span class="key">test</span>: [<span class="str">"CMD"</span>, <span class="str">"curl"</span>, <span class="str">"-f"</span>, <span class="str">"http://localhost:3000/health"</span>]
+      <span class="key">interval</span>: <span class="val">30s</span>
+      <span class="key">timeout</span>: <span class="val">10s</span>
+      <span class="key">retries</span>: <span class="val">3</span>
+      <span class="key">start_period</span>: <span class="val">40s</span></code></pre>
+
+<p>当健康检查连续失败 3 次后，容器会被标记为 unhealthy。虽然 Docker 本身不会自动重启 unhealthy 容器，但你可以配合外部监控工具（如 Prometheus + Alertmanager）或 Kubernetes 来实现自动重启。</p>
+
+<h2>五、健康检查的底层机制</h2>
+
+<div class="mermaid">
+flowchart TD
+    A[Docker Daemon] -->|每隔 interval| B[在容器内执行
+healthcheck.test]
+    B --> C{命令退出码}
+    C -->|0| D[成功计数 +1]
+    C -->|非 0| E[失败计数 +1]
+    
+    D --> F{成功次数 >= retries?}
+    F -->|是| G[状态: healthy]
+    F -->|否| H[状态: starting/healthy]
+    
+    E --> I{失败次数 >= retries?}
+    I -->|是| J[状态: unhealthy]
+    I -->|否| K[状态: starting/unhealthy]
+    
+    G --> L[Compose 可以继续
+启动依赖服务]
+    J --> M[告警 / 日志记录]
+    
+    style G fill:#dcfce7,stroke:#16a34a
+    style J fill:#fee2e2,stroke:#dc2626
+    style L fill:#dbeafe,stroke:#2563eb
+</div>
+
+<p>工作流程：</p>
+<ol>
+  <li>Docker Daemon 根据 <code>interval</code> 设置，定期在容器内执行 <code>test</code> 命令</li>
+  <li>命令必须在 <code>timeout</code> 时间内完成，否则视为失败</li>
+  <li>如果命令退出码为 0，视为成功；非 0 视为失败</li>
+  <li>在 <code>start_period</code> 内的失败不计入重试次数（给慢启动应用缓冲时间）</li>
+  <li>连续成功/失败次数达到 <code>retries</code> 后，状态切换为 healthy/unhealthy</li>
+</ol>
+
+<h2>六、容器编排中的"就绪"与"存活"概念</h2>
+
+<div class="callout-deep">
+  <p><strong>深入理解</strong>：在 Kubernetes 中，有两个独立的概念：</p>
+  <ul>
+    <li><strong>Liveness Probe（存活探针）</strong>：判断容器是否还在运行。如果失败，Kubernetes 会重启容器。</li>
+    <li><strong>Readiness Probe（就绪探针）</strong>：判断容器是否可以接收流量。如果失败，Kubernetes 会将该容器从负载均衡中移除，但不会重启。</li>
+  </ul>
+  <p>Docker Compose 的健康检查相当于两者的结合：它可以用于 <code>depends_on: condition: service_healthy</code>（类似 Readiness），但目前 Compose 本身不会根据健康状态自动重启容器（不像 Liveness）。</p>
+  <p>这种分离设计的原因是：有时候服务暂时不可用（如数据库连接池耗尽），但不需要重启整个容器，只需暂时停止接收新请求即可。重启可能会导致更长的停机时间。</p>
+</div>
+
+<h2>七、完整实战示例</h2>
+
+<p>让我们综合运用所学知识，编写一个健壮的多服务应用：</p>
+
+<pre><code><span class="cmt"># docker-compose.yml</span>
+<span class="key">services</span>:
+  <span class="cmt"># 数据库</span>
+  <span class="key">db</span>:
+    <span class="key">image</span>: <span class="val">postgres:15-alpine</span>
+    <span class="key">container_name</span>: <span class="val">app-db</span>
+    <span class="key">volumes</span>:
+      - <span class="val">db-data:/var/lib/postgresql/data</span>
+    <span class="key">environment</span>:
+      <span class="key">POSTGRES_DB</span>: <span class="val">${DB_NAME:-myapp}</span>
+      <span class="key">POSTGRES_USER</span>: <span class="val">${DB_USER:-appuser}</span>
+      <span class="key">POSTGRES_PASSWORD</span>: <span class="val">${DB_PASSWORD:-secret}</span>
+    <span class="key">healthcheck</span>:
+      <span class="key">test</span>: [<span class="str">"CMD-SHELL"</span>, <span class="str">"pg_isready -U ${DB_USER:-appuser} -d ${DB_NAME:-myapp}"</span>]
+      <span class="key">interval</span>: <span class="val">5s</span>
+      <span class="key">timeout</span>: <span class="val">3s</span>
+      <span class="key">retries</span>: <span class="val">5</span>
+      <span class="key">start_period</span>: <span class="val">10s</span>
+    <span class="key">restart</span>: <span class="val">unless-stopped</span>
+    <span class="key">networks</span>:
+      - <span class="val">backend-net</span>
+
+  <span class="cmt"># 缓存</span>
+  <span class="key">redis</span>:
+    <span class="key">image</span>: <span class="val">redis:7-alpine</span>
+    <span class="key">container_name</span>: <span class="val">app-redis</span>
+    <span class="key">volumes</span>:
+      - <span class="val">redis-data:/data</span>
+    <span class="key">healthcheck</span>:
+      <span class="key">test</span>: [<span class="str">"CMD"</span>, <span class="str">"redis-cli"</span>, <span class="str">"ping"</span>]
+      <span class="key">interval</span>: <span class="val">5s</span>
+      <span class="key">timeout</span>: <span class="val">3s</span>
+      <span class="key">retries</span>: <span class="val">5</span>
+    <span class="key">restart</span>: <span class="val">unless-stopped</span>
+    <span class="key">networks</span>:
+      - <span class="val">backend-net</span>
+
+  <span class="cmt"># 数据库迁移（一次性任务）</span>
+  <span class="key">db-migrate</span>:
+    <span class="key">build</span>: <span class="val">./api</span>
+    <span class="key">container_name</span>: <span class="val">app-migrate</span>
+    <span class="key">command</span>: [<span class="str">"npm"</span>, <span class="str">"run"</span>, <span class="str">"migrate"</span>]
+    <span class="key">environment</span>:
+      <span class="key">DATABASE_URL</span>: <span class="val">postgresql://${DB_USER:-appuser}:${DB_PASSWORD:-secret}@db:5432/${DB_NAME:-myapp}</span>
+    <span class="key">depends_on</span>:
+      <span class="key">db</span>:
+        <span class="key">condition</span>: <span class="val">service_healthy</span>
+    <span class="key">networks</span>:
+      - <span class="val">backend-net</span>
+
+  <span class="cmt"># API 服务</span>
+  <span class="key">api</span>:
+    <span class="key">build</span>: <span class="val">./api</span>
+    <span class="key">container_name</span>: <span class="val">app-api</span>
+    <span class="key">ports</span>:
+      - <span class="str">"3000:3000"</span>
+    <span class="key">environment</span>:
+      <span class="key">DATABASE_URL</span>: <span class="val">postgresql://${DB_USER:-appuser}:${DB_PASSWORD:-secret}@db:5432/${DB_NAME:-myapp}</span>
+      <span class="key">REDIS_URL</span>: <span class="val">redis://redis:6379</span>
+      <span class="key">NODE_ENV</span>: <span class="val">production</span>
+    <span class="key">healthcheck</span>:
+      <span class="key">test</span>: [<span class="str">"CMD"</span>, <span class="str">"curl"</span>, <span class="str">"-f"</span>, <span class="str">"http://localhost:3000/health"</span>]
+      <span class="key">interval</span>: <span class="val">30s</span>
+      <span class="key">timeout</span>: <span class="val">10s</span>
+      <span class="key">retries</span>: <span class="val">3</span>
+      <span class="key">start_period</span>: <span class="val">40s</span>
+    <span class="key">depends_on</span>:
+      <span class="key">db</span>:
+        <span class="key">condition</span>: <span class="val">service_healthy</span>
+      <span class="key">redis</span>:
+        <span class="key">condition</span>: <span class="val">service_healthy</span>
+      <span class="key">db-migrate</span>:
+        <span class="key">condition</span>: <span class="val">service_completed_successfully</span>
+    <span class="key">restart</span>: <span class="val">unless-stopped</span>
+    <span class="key">networks</span>:
+      - <span class="val">frontend-net</span>
+      - <span class="val">backend-net</span>
+
+  <span class="cmt"># 前端</span>
+  <span class="key">web</span>:
+    <span class="key">image</span>: <span class="val">nginx:alpine</span>
+    <span class="key">container_name</span>: <span class="val">app-web</span>
+    <span class="key">ports</span>:
+      - <span class="str">"80:80"</span>
+    <span class="key">depends_on</span>:
+      <span class="key">api</span>:
+        <span class="key">condition</span>: <span class="val">service_healthy</span>
+    <span class="key">restart</span>: <span class="val">unless-stopped</span>
+    <span class="key">networks</span>:
+      - <span class="val">frontend-net</span>
+
+<span class="key">volumes</span>:
+  <span class="key">db-data</span>:
+  <span class="key">redis-data</span>:
+
+<span class="key">networks</span>:
+  <span class="key">frontend-net</span>:
+  <span class="key">backend-net</span>:</code></pre>
+
+<p>这个配置的启动顺序：</p>
+
+<div class="mermaid">
+sequenceDiagram
+    participant DC as Docker Compose
+    participant DB as db (PostgreSQL)
+    participant RD as redis
+    participant MG as db-migrate
+    participant API as api
+    participant WEB as web (Nginx)
+    
+    DC->>DB: 启动 db
+    DC->>RD: 启动 redis
+    Note over DB,RD: 并行启动
+    
+    DB->>DB: 健康检查中...
+    RD->>RD: 健康检查中...
+    
+    Note over DB: 5-10秒后 healthy
+    Note over RD: 5秒后 healthy
+    
+    DB-->>DC: service_healthy
+    DC->>MG: 启动 db-migrate
+    MG->>MG: 执行迁移
+    MG-->>DC: service_completed_successfully
+    
+    DC->>API: 启动 api
+    API->>API: 健康检查中...
+    Note over API: 40秒后 healthy
+    API-->>DC: service_healthy
+    
+    DC->>WEB: 启动 web
+    Note over DC,WEB: 所有服务就绪
+</div>
+
+<h2>八、互动测验</h2>
+
+<div class="quiz" id="quiz1">
+  <h3>测验：检查你的理解</h3>
+
+  <div class="quiz-question">
+    <p>1. <code>depends_on</code> 默认保证的是什么？</p>
+    <ul class="quiz-options" data-correct="1">
+      <li data-index="0" data-explanation="depends_on 默认只等待容器启动，不等待服务就绪。数据库容器启动了不代表 MySQL 已经可以接受连接。">服务已经就绪并可以接受请求</li>
+      <li data-index="1" data-explanation="depends_on 默认只保证依赖的容器已经启动（created → running），不等待其内部服务就绪。这是最常见的误解。">服务容器已经启动</li>
+      <li data-index="2" data-explanation="默认 depends_on 不检查健康状态。需要配合 condition: service_healthy 才能等待健康检查通过。">服务已经通过健康检查</li>
+      <li data-index="3" data-explanation="depends_on 不关心数据初始化，只关心容器是否启动。">服务的数据已经初始化完成</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question">
+    <p>2. 如何确保 API 服务只在数据库完全就绪后才启动？</p>
+    <ul class="quiz-options" data-correct="2">
+      <li data-index="0" data-explanation="简单的 depends_on: [db] 只等待 db 容器启动，不等待数据库服务就绪。">使用 <code>depends_on: [db]</code></li>
+      <li data-index="1" data-explanation="在应用代码中添加重试逻辑是一种 workaround，但不是最佳实践。应该在编排层面解决。">在 API 代码中添加重试逻辑</li>
+      <li data-index="2" data-explanation="使用 depends_on + condition: service_healthy 让 Compose 等待 db 通过健康检查后才启动 API。需要在 db 服务上配置 HEALTHCHECK。这是最可靠的启动顺序控制方式。">使用 <code>depends_on: db: condition: service_healthy</code> 并配置健康检查</li>
+      <li data-index="3" data-explanation="restart: always 只控制容器退出后的重启策略，不影响启动顺序。">使用 <code>restart: always</code></li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question">
+    <p>3. <code>restart: unless-stopped</code> 和 <code>restart: always</code> 的主要区别是什么？</p>
+    <ul class="quiz-options" data-correct="3">
+      <li data-index="0" data-explanation="两者的重启速度没有区别。"><code>always</code> 重启速度更快</li>
+      <li data-index="1" data-explanation="unless-stopped 与工作日无关，名字中的 &quot;stopped&quot; 指的是手动停止。"><code>unless-stopped</code> 只在工作日重启</li>
+      <li data-index="2" data-explanation="always 在任何退出情况下都重启（包括手动停止），不只是失败时。"><code>always</code> 只在失败时重启</li>
+      <li data-index="3" data-explanation="关键区别：当 Docker Daemon 重启（如服务器重启）时，always 会自动启动所有标记的容器，即使之前被手动 stop 过；unless-stopped 则记住手动停止的状态，不会自动启动。">手动停止后，Docker 重启时 <code>always</code> 会自动启动，<code>unless-stopped</code> 不会</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+
+  <div class="quiz-question">
+    <p>4. 健康检查命令的退出码为 0 表示什么？</p>
+    <ul class="quiz-options" data-correct="0">
+      <li data-index="0" data-explanation="退出码 0 表示检查通过，服务健康。Docker 会将容器标记为 healthy。">服务健康</li>
+      <li data-index="1" data-explanation="非 0 退出码才表示不健康。">服务不健康</li>
+      <li data-index="2" data-explanation="超时由 --timeout 参数控制，超时也视为不健康（非 0 退出）。">检查超时</li>
+      <li data-index="3" data-explanation="启动中没有特殊退出码，检查命令正常返回 0 就是健康。">服务正在启动</li>
+    </ul>
+    <div class="quiz-feedback"></div>
+  </div>
+</div>
+
+<script>
+document.querySelectorAll('.quiz-options').forEach(options => {
+  const correctIndex = parseInt(options.dataset.correct);
+  const feedbackEl = options.nextElementSibling;
+  const items = options.querySelectorAll('li');
+
+  items.forEach(item => {
+    item.addEventListener('click', () => {
+      if (item.classList.contains('correct') || item.classList.contains('wrong')) return;
+
+      const selectedIndex = parseInt(item.dataset.index);
+      const explanation = item.dataset.explanation || '';
+      items.forEach(li => li.style.pointerEvents = 'none');
+
+      if (selectedIndex === correctIndex) {
+        item.classList.add('correct');
+        feedbackEl.innerHTML = '✅ 正确！' + (explanation ? '<br>' + explanation : '');
+        feedbackEl.className = 'quiz-feedback show correct-fb';
+      } else {
+        item.classList.add('wrong');
+        const correctItem = items[correctIndex];
+        correctItem.classList.add('correct');
+        const correctExplanation = correctItem.dataset.explanation || '';
+        feedbackEl.innerHTML = '❌ 不正确。' + (explanation || correctExplanation || '正确答案已标绿。');
+        feedbackEl.className = 'quiz-feedback show wrong-fb';
+      }
+    });
+  });
+});
+</script>
+
+<h2>九、本课小结</h2>
+
+<p>这一课我们深入学习了 Docker Compose 的服务依赖和健康检查机制：</p>
+<ul>
+  <li><strong>depends_on 的使用与局限</strong>：只保证启动顺序，不保证服务就绪</li>
+  <li><strong>三种依赖条件</strong>：service_started、service_healthy、service_completed_successfully</li>
+  <li><strong>健康检查配置</strong>：test、interval、timeout、retries、start_period 参数详解</li>
+  <li><strong>常见服务的健康检查</strong>：PostgreSQL、MySQL、Redis、HTTP 服务的示例</li>
+  <li><strong>等待策略</strong>：wait-for-it、dockerize、自定义 Shell 脚本</li>
+  <li><strong>重启策略</strong>：no、on-failure、unless-stopped、always 的对比</li>
+  <li><strong>健康检查底层机制</strong>：Docker Daemon 定期执行命令，根据退出码判断状态</li>
+  <li><strong>完整实战示例</strong>：结合健康检查、依赖条件、重启策略的健壮配置</li>
+</ul>
+
+<p>下一课我们将学习<strong>环境变量与配置管理</strong>，掌握 environment、env_file、.env 文件的正确使用方式，以及 secrets 的安全管理。</p>
+
+<div class="lesson-footer">
+  <p>📖 推荐阅读：<a href="https://docs.docker.com/compose/compose-file/05-services/#depends_on">depends_on 官方文档</a> | <a href="https://docs.docker.com/compose/compose-file/05-services/#healthcheck">healthcheck 官方文档</a></p>
+  <p>💡 有疑问？随时向我提问，我会帮你解答任何不清楚的地方。</p>
+  <p>➡️ <a href="0012-environment-config.html">下一课：环境变量与配置管理</a></p>
+</div>
+
+</body>
+</html>
